@@ -2,6 +2,7 @@
 
 `bots/` に Python で売買 bot を書いて push すると、Cloudflare Python Workers (paper / live) で動く。
 構成と使い方は `README.md`、デプロイと運用は `docs/ops.md`、価格の取得元は `docs/market-data.md`。
+Cloudflare の代わりに VPS (AWS など) で動かす入口が `tbf/server/`、手順は `docs/vps.md`。
 
 ## 話し方
 
@@ -11,8 +12,9 @@
 
 - **main へのマージ = paper → live のデプロイ。** main に直接 push しない。PR を作るのは頼まれたときだけ。
   デプロイが動かないのは、文書・`.claude/`・`docs/`・`deploy/` だけの変更のとき (`deploy.yml` の `paths-ignore`)。
+  VPS で自動更新を有効にしていれば、main へのマージは VPS (live を含む) の更新にもなる (`docs/vps.md`)。
 - **本番の操作は人間がやる。** `wrangler deploy` (dry-run 以外) / `rollback` / `secret`、D1 のリモート操作、
-  `npm run deploy:*` / `db:migrate:*`、bot の停止・再開 (`/api/bots/<id>/halt`・`/resume`) は実行しない。
+  `npm run deploy:*` / `db:migrate:*`、VPS での `deploy/setup-bot-server.sh`、bot の停止・再開 (`/api/bots/<id>/halt`・`/resume`) は実行しない。
   必要だと思ったら、理由とコマンドを添えて伝える。
 - **`deploy` に `"live"` を足すのは、人間が明示的に指示したときだけ。** 新しい bot は `["paper"]` まで。
 - **歯止めの固定値は変えない。** コードに「採用基準の固定値。変更には人間の承認が必要」とある値

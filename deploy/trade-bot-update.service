@@ -1,0 +1,11 @@
+# /etc/systemd/system/trade-bot-update.service (deploy/setup-bot-server.sh が AUTO_UPDATE=on のとき配置する)
+[Unit]
+Description=trade-bot-factory auto update (pull origin/main)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/trade-bot-factory/deploy/auto-update.sh
+# 再起動 + 新しい版の tick 完了の確認 (mode ごとに最大 3 分) + 失敗時の戻し
+TimeoutStartSec=900

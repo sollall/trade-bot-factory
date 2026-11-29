@@ -31,6 +31,7 @@
 | バックテスト | `tbf/backtest/` | 足 i の確定で判断し足 i+1 の始値で約定 (先読みなし)。ファンディング・清算・本番と同じリスク停止も再現 |
 | Worker 本体 | `tbf/worker/` | cron 処理・D1 永続化・ブローカー (paper/live)・通知・ダッシュボード・API |
 | Cloudflare 入口 | `worker/entry.py` | D1 / fetch / Request / Response を `tbf.worker` に橋渡しするだけの薄い層 |
+| VPS 入口 | `tbf/server/` | sqlite / 毎分のループ / 小さな HTTP サーバーで同じ `tbf.worker` を動かす (`docs/vps.md`) |
 | ビルド | `scripts/build_worker.py` | `tbf/`・`bots/`・`entry.py` を `.build/` に集め、bot 一覧 `bot_registry.py` を生成 |
 
 フレームワークは **標準ライブラリだけ** で書かれていて、Cloudflare 上でもローカルでも同じコードが動きます。
@@ -259,6 +260,19 @@ Cloudflare Access で Worker のドメインを保護するのがおすすめで
 長期の推移やアラートは、OSS の監視スタック (Prometheus + Grafana + Uptime Kuma, `deploy/monitoring/`) で見られます。
 `HEARTBEAT_URL` を設定すると cron が完了するたびに ping するので、Healthchecks.io などで「止まった」ことを検知できます。
 → [docs/ops.md](docs/ops.md)
+
+## VPS (AWS など) で動かす
+
+Cloudflare の代わりに、常時起動のサーバーでも同じ bot を動かせます (D1 の代わりに sqlite、cron の代わりに毎分のループ)。
+外に出る IP を固定できるので、取引所の鍵を IP で制限できます。
+
+```bash
+sudo bash deploy/setup-bot-server.sh                # サーバーで実行。初回の設置も更新もこれ (paper)
+sudo AUTO_UPDATE=on bash deploy/setup-bot-server.sh  # 以後は main が進むたびにサーバーが自分で更新する
+python -m tbf.server run --mode paper --db data/bot.sqlite    # 手元で試す (http://127.0.0.1:8787/)
+```
+
+手順と注意 (Cloudflare と両方で live にしない、など) は [docs/vps.md](docs/vps.md)。
 
 ## チェーン間アビトラ (常時起動サーバー, シャドーモード)
 
