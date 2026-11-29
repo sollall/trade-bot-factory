@@ -9,7 +9,7 @@ Cloudflare Workers の代わりに、常時起動のサーバー 1 台で同じ 
 | DB | D1 | sqlite ファイル (`/var/lib/trade-bot-<mode>/bot.sqlite`) |
 | 毎分の実行 | cron | サーバー内のループ (毎分 0 秒) |
 | 設定・鍵 | wrangler の vars / secrets | `/etc/trade-bot/<mode>.env` (root だけ読める) |
-| デプロイ | main へのマージで自動 | サーバーでスクリプトを実行 (手動) |
+| デプロイ | main へのマージで自動 (GitHub Actions) | サーバーでスクリプトを実行。自動更新を有効にすれば、サーバーが main を見に行って更新 |
 | 外に出る IP | 共有で毎回変わる | 固定にできる (取引所の鍵を IP で制限できる) |
 
 **先に知っておくこと**
@@ -17,7 +17,7 @@ Cloudflare Workers の代わりに、常時起動のサーバー 1 台で同じ 
 - **DB は Cloudflare と別**です。VPS の bot は `capital` からの新しい口座で始まり、Cloudflare 側の成績・持ち高は引き継ぎません。
 - **同じ bot を Cloudflare と VPS の両方で live にしない。** 同じ取引所口座に二重に発注します。
   live を VPS に移すなら、Cloudflare 側を手仕舞って止めてから (手順は下)。paper は両方で動かして構いません。
-- main にマージしても VPS は更新されません。更新はサーバーでスクリプトを実行したときだけです。
+- 既定では、main にマージしても VPS は更新されません。自動更新を有効にすると、**main へのマージが VPS の更新にもなります** (下の「自動更新」)。
 
 ## AWS で用意するもの
 
@@ -79,6 +79,27 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
   ```
   取引所側で処理済みなら `ALLOW_UNMANAGED=<bot id>` を付けてスクリプトを実行すると通せます。
 
+## 自動更新 (サーバーが main を見に行く)
+
+```bash
+sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # 有効にする
+sudo AUTO_UPDATE=off bash /opt/trade-bot-factory/deploy/setup-bot-server.sh    # 止める
+systemctl list-timers trade-bot-update.timer      # 次にいつ見に行くか
+journalctl -u trade-bot-update -n 100             # 何をしたか
+```
+
+5 分おきにサーバーが GitHub の main を見て、進んでいたら上の「更新する」と同じ手順で更新します (`deploy/auto-update.sh`)。
+サーバーから取りに行くだけなので、外から入る口を開ける必要も、GitHub に鍵を置く必要もありません。
+
+- **失敗したら直前の版に戻り、その版は二度試しません。** main が次に進んだら、また試します。結果は `WEBHOOK_URL` に通知します。
+- **文書だけの変更では再起動しません** (`*.md`・`docs/`・`.claude/`・`.github/`)。Cloudflare と違い、`deploy/` の変更は反映します。
+- **手動で版を指定して戻したとき** (`REF=<commit>`) は、main が次に進むまで自動更新は保留になります。
+  直したコミットを main に入れれば、また自動で進みます。
+- **GitHub Actions のテストは待ちません。** main に入った時点で更新します。テストは PR の CI で通してからマージしてください。
+- **live に承認を挟む仕組みはありません。** live を対象にしていれば、main へのマージがそのまま live の更新です
+  (順番は paper → live で、paper で新しい版の動作を確認できなければ live には進みません)。
+  承認を挟みたい場合は、自動更新を使わず手動で更新してください。
+
 ## live を VPS で動かす前に
 
 1. **Cloudflare 側の live を先に片付ける。** 動かしたい bot を Cloudflare の live で手仕舞って止め、
@@ -93,7 +114,8 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
    cd /opt/trade-bot-factory && sudo -u tradebot python3 -m tbf.server check --mode live --net   # Binance に届くか
    ```
 
-以後の更新も `MODES="paper live"` を付けます (付けないと paper だけ更新され、コードは共通なので live は次の再起動で新しい版になります)。
+`MODES` は一度指定するとサーバーが覚えます (`/etc/trade-bot/modes`)。以後の更新 (手動・自動) は省略しても paper と live の両方が対象です。
+live を外すときは、手仕舞ってから `sudo systemctl disable --now trade-bot@live` し、`MODES=paper` で実行し直します。
 
 ## バックアップ
 

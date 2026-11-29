@@ -268,6 +268,7 @@ Cloudflare の代わりに、常時起動のサーバーでも同じ bot を動�
 
 ```bash
 sudo bash deploy/setup-bot-server.sh                # サーバーで実行。初回の設置も更新もこれ (paper)
+sudo AUTO_UPDATE=on bash deploy/setup-bot-server.sh  # 以後は main が進むたびにサーバーが自分で更新する
 python -m tbf.server run --mode paper --db data/bot.sqlite    # 手元で試す (http://127.0.0.1:8787/)
 ```
 

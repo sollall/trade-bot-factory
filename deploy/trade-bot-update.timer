@@ -1,0 +1,10 @@
+# /etc/systemd/system/trade-bot-update.timer
+[Unit]
+Description=trade-bot-factory auto update every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

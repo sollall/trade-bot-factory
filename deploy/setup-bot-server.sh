@@ -3,6 +3,9 @@
 #   sudo bash deploy/setup-bot-server.sh                      # paper だけ
 #   sudo MODES="paper live" bash deploy/setup-bot-server.sh   # live も (docs/vps.md を読んでから)
 #   sudo REF=<commit> bash deploy/setup-bot-server.sh         # 版を指定 (手動で戻すとき)
+# MODES は一度指定するとサーバーが覚える (/etc/trade-bot/modes)。以後は省略しても同じものを更新する。
+#   sudo AUTO_UPDATE=on bash deploy/setup-bot-server.sh       # main が進んだら自動で更新する (止めるときは off)
+# 自動更新 (deploy/auto-update.sh) もこのスクリプトを呼ぶ。
 # 更新のときは: 新しい版を取り込み → チェック → 再起動 → 新しい版の tick 完了を確認。だめなら直前の版に戻す。
 # 事前に: VPS 作成時に SSH 公開鍵を登録しておくこと (パスワードログインは無効化する)
 set -euo pipefail
@@ -10,7 +13,13 @@ set -euo pipefail
 REPO_URL="${REPO_URL:-https://github.com/sollall/trade-bot-factory.git}"
 BRANCH="${BRANCH:-main}"
 REF="${REF:-}"
-MODES="${MODES:-paper}"
+MODES="${MODES:-$(cat /etc/trade-bot/modes 2>/dev/null || echo paper)}"
+# 自動更新用: 1 なら OS まわり (パッケージ更新・SSH・ファイアウォール) を触らない
+SKIP_SYSTEM="${SKIP_SYSTEM:-}"
+# on / off: main を 5 分おきに見に行って自動で更新する (deploy/auto-update.sh)。省略なら今のまま
+AUTO_UPDATE="${AUTO_UPDATE:-}"
+# 自動更新が「この版は試さない」と覚えておく場所 (失敗した版・手動で版を指定したときの main の先頭)
+SKIP_FILE=/var/lib/trade-bot-update/skip
 ALLOW_UNMANAGED="${ALLOW_UNMANAGED:-}"
 APP_DIR=/opt/trade-bot-factory
 RUN_USER=tradebot
@@ -19,6 +28,7 @@ if [ "$(id -u)" -ne 0 ]; then echo "run as root"; exit 1; fi
 for m in $MODES; do
   case "$m" in paper|live) ;; *) echo "MODES は paper / live だけです: $m"; exit 1 ;; esac
 done
+case "$AUTO_UPDATE" in ""|on|off) ;; *) echo "AUTO_UPDATE は on / off です"; exit 1 ;; esac
 if [ ! -s /root/.ssh/authorized_keys ] && ! ls /home/*/.ssh/authorized_keys >/dev/null 2>&1; then
   echo "SSH 公開鍵が登録されていません。パスワードログインを無効化すると締め出されるので中止します"; exit 1
 fi
@@ -27,10 +37,11 @@ port_of() { [ "$1" = live ] && echo 8788 || echo 8787; }
 env_port() { local p; p="$(grep -E '^PORT=' "/etc/trade-bot/$1.env" | tail -1 | cut -d= -f2 || true)"; echo "${p:-$(port_of "$1")}"; }
 as_bot() { (cd "$APP_DIR" && sudo -u "$RUN_USER" python3 "$@"); }
 
+if [ -z "$SKIP_SYSTEM" ]; then
 echo "== パッケージ更新と自動セキュリティ更新"
 apt-get update -y
 DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
-DEBIAN_FRONTEND=noninteractive apt-get install -y git python3 ufw unattended-upgrades fail2ban
+DEBIAN_FRONTEND=noninteractive apt-get install -y git python3 curl ufw unattended-upgrades fail2ban
 dpkg-reconfigure -f noninteractive unattended-upgrades
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { echo "Python 3.12 以上が必要です (Ubuntu 24.04 を使ってください)"; exit 1; }
 
@@ -49,6 +60,7 @@ ufw default deny incoming
 ufw default allow outgoing
 ufw allow OpenSSH
 ufw --force enable
+fi
 
 echo "== 実行ユーザー (ログイン不可) とコード"
 id "$RUN_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$RUN_USER"
@@ -65,6 +77,10 @@ NEW="$(git -C "$APP_DIR" rev-parse HEAD)"
 chown -R root:root "$APP_DIR"
 chmod -R go-w "$APP_DIR"
 
+# 自動更新に「この版は試さない」と伝える。main が次に進めば、また自動で更新される
+install -d -m 0755 "$(dirname "$SKIP_FILE")"
+skip_version() { echo "$1" > "$SKIP_FILE"; }
+
 restore_prev() {
   if [ -n "$PREV" ] && [ "$PREV" != "$NEW" ]; then
     git -C "$APP_DIR" checkout -q --detach "$PREV"
@@ -74,6 +90,7 @@ restore_prev() {
 
 echo "== 環境変数ファイル"
 install -d -m 0700 -o root -g root /etc/trade-bot
+echo "$MODES" > /etc/trade-bot/modes
 for m in $MODES; do
   f="/etc/trade-bot/$m.env"
   if [ ! -f "$f" ]; then
@@ -97,6 +114,7 @@ echo "== チェック (bot の読み込み・持ち高の取り残し)"
 for m in $MODES; do
   if ! as_bot -m tbf.server check --mode "$m" --db "/var/lib/trade-bot-$m/bot.sqlite" --allow "$ALLOW_UNMANAGED"; then
     restore_prev
+    skip_version "$NEW"
     echo "[$m] チェックに失敗したので中止します (動いているものはそのまま)"; exit 1
   fi
 done
@@ -115,6 +133,7 @@ for m in $MODES; do
 done
 
 if [ -n "$FAILED" ]; then
+  skip_version "$NEW"
   echo "[$FAILED] 新しい版の動作を確認できませんでした: journalctl -u trade-bot@$FAILED -n 100"
   if [ -n "$PREV" ] && [ "$PREV" != "$NEW" ]; then
     restore_prev
@@ -126,6 +145,25 @@ if [ -n "$FAILED" ]; then
   exit 1
 fi
 
+if [ -n "$REF" ]; then
+  # 版を指定したときは、自動更新がすぐ main の先頭に戻してしまわないようにする
+  skip_version "$(git -C "$APP_DIR" rev-parse "origin/$BRANCH")"
+else
+  rm -f "$SKIP_FILE"
+fi
+
+if [ "$AUTO_UPDATE" = on ] || [ -f /etc/systemd/system/trade-bot-update.timer ]; then
+  install -m 0644 "$APP_DIR/deploy/trade-bot-update.service" "$APP_DIR/deploy/trade-bot-update.timer" /etc/systemd/system/
+  systemctl daemon-reload
+fi
+if [ "$AUTO_UPDATE" = on ]; then
+  systemctl enable --now trade-bot-update.timer
+  echo "自動更新を有効にしました (5 分おきに origin/$BRANCH を見ます)"
+elif [ "$AUTO_UPDATE" = off ]; then
+  systemctl disable --now trade-bot-update.timer 2>/dev/null || true
+  echo "自動更新を止めました"
+fi
+
 cat <<MSG
 
 完了: ${NEW:0:12} が動いています ($MODES)。
@@ -135,4 +173,5 @@ cat <<MSG
   外への到達確認: cd $APP_DIR && sudo -u $RUN_USER python3 -m tbf.server check --mode paper --net
   ダッシュボード: 手元で ssh -L 8787:127.0.0.1:8787 <このサーバー> → http://localhost:8787/
   更新:           sudo bash $APP_DIR/deploy/setup-bot-server.sh
+  自動更新:       sudo AUTO_UPDATE=on bash $APP_DIR/deploy/setup-bot-server.sh   (状態: systemctl list-timers trade-bot-update.timer)
 MSG
