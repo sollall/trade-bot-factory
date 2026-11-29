@@ -92,8 +92,41 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 ```
 
 ダッシュボード「trade-bot-factory」が最初から入っています。数字が出るまで 1〜2 分かかります。
-Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。
+Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。出先から見たいときは次の節。
 アラートの一覧は `-L 9090:127.0.0.1:9090` も付けて http://localhost:9090/alerts (中身は `docs/ops.md`)。
+
+## 出先から見る (Tailscale)
+
+SSH トンネルなしで、出先のスマホや PC から Grafana を開けるようにします。Tailscale は自分の端末同士だけがつながる
+専用の網を作るもので、サーバーから外へつなぎに行くので **AWS のファイアウォールは SSH のみのまま**で済みます。
+ドメインは要りません。
+
+1. [Tailscale](https://tailscale.com/) のアカウントを作り、見るのに使うスマホ・PC にアプリを入れてログインする
+2. サーバーに入れて、同じアカウントでログインする:
+   ```bash
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo tailscale up              # 表示された URL をブラウザで開いてログイン
+   ```
+3. Grafana を網の中に出す:
+   ```bash
+   sudo tailscale serve --bg 3000         # https://<サーバーの名前>.<網の名前>.ts.net → サーバー内の Grafana
+   sudo tailscale serve status            # 出している URL を確認
+   ```
+   初回は「HTTPS を有効にしてください」と URL が出ることがあります。開いて有効にしてから、もう一度実行します。
+4. Tailscale をつないだ端末のブラウザで、`serve status` に出た URL を開く (admin / Grafana のパスワード)
+
+- **`tailscale funnel` は使わない。** 名前は似ていますが、こちらはインターネット全体に公開します。使うのは `serve` だけです。
+- **Grafana のパスワードは残す。** 端末を失くしたときの二重の鍵です。失くした端末は Tailscale の管理画面から外します。
+- **サーバーの鍵の期限を切らさない。** Tailscale の端末は既定で数か月ごとに再ログインが要ります。
+  サーバーは管理画面で「Disable key expiry」にしておくと、ある日つながらなくなるのを防げます。
+- 止めるとき: `sudo tailscale serve reset`
+- bot のダッシュボードも同じやり方で出せます (`sudo tailscale serve --bg --https=8443 8787` → `https://<同じ名前>:8443/`)。
+  こちらは bot の停止・再開ができるので、**`ADMIN_TOKEN` を必ず設定**しておきます。
+- SSH も網の中の名前で入れます (`ssh ubuntu@<サーバーの名前>`)。これに慣れたら、AWS 側の SSH (22) を閉じることもできます。
+  ただし Tailscale が止まると入れなくなるので、AWS のコンソールから入る手段 (EC2 Instance Connect など) を確かめてからにしてください。
+
+> この節のコマンドは実機で確かめていません。Tailscale のバージョンで `serve` の書き方が変わることがあるので、
+> 通らなければ `tailscale serve --help` を見てください。
 
 ## 更新する・戻す
 
