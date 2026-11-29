@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Mapping, Optional
 
 from tbf.core.instrument import Fees, Instrument, OrderType
-from tbf.core.types import Fill, Position, Side
+from tbf.core.types import Candle, Fill, Position, Side
 
 
 @dataclass
@@ -123,6 +123,31 @@ def simulate_fill(
 def limit_filled(side: Side, limit_price: float, low: float, high: float) -> bool:
     """置いた指値に値段が来たか。買いは安値が指値以下、売りは高値が指値以上なら約定"""
     return low <= limit_price if side == "buy" else high >= limit_price
+
+
+def quote_fills(alias: str, quote, bar: Candle, time: int, fees: Fees) -> tuple[list[Fill], int, int]:
+    """足 bar のあいだ置いてあった気配 (tbf.core.bot.Quote) の約定。(約定, 出した数, post-only 拒否の数) を返す。
+
+    買いを先に見る。どちらの側も:
+      - 始値がすでに指値を越えていたら置けない (post-only の拒否)。約定なし
+      - 安値 (売りは高値) が指値を through_bps だけ突き抜けていたら、指値でメイカー約定
+        (触れただけでは、板の順番待ちで約定しないとみなす)
+    1 回の約定は notional USD (数量 = notional / 指値)、手数料は maker_rate。
+    """
+    through = quote.through_bps / 10_000
+    fills: list[Fill] = []
+    posted = rejected = 0
+    for side, px in (("buy", quote.bid), ("sell", quote.ask)):
+        if px is None:
+            continue
+        posted += 1
+        if (side == "buy" and bar.open <= px) or (side == "sell" and bar.open >= px):
+            rejected += 1
+            continue
+        hit = bar.low < px * (1 - through) if side == "buy" else bar.high > px * (1 + through)
+        if hit:
+            fills.append(simulate_fill(alias, side, quote.notional / px, px, time, fees, "limit"))  # type: ignore[arg-type]
+    return fills, posted, rejected
 
 
 def apply_fill(pf: Portfolio, inst: Instrument, fill: Fill) -> Fill:

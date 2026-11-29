@@ -2,7 +2,8 @@
 汎用バックテスト (複数銘柄・現物 / 先物・ファンディング・清算)。
 
 足 i の確定時に戦略を評価し、足 i+1 の始値で約定させる (先読みなし)。各足で:
-  1. 前の足で決めた目標まで売買 (始値 + スリッページ)
+  1. 前の足で決めた目標まで売買 (始値 + スリッページ)。気配 (Decision.quotes) を出す戦略なら、
+     前の足で出した気配をこの足の始値・高値・安値と突き合わせて約定させる (置いた値段・メイカー料率)
   2. 足の高値 / 安値で先物の清算を判定
   3. 足の間に発生したファンディングを受け払い
   4. 終値で評価 → リスク判定 (違反したら停止) → 戦略 → 次の足の目標
@@ -15,21 +16,23 @@ import bisect
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence, Union
 
-from tbf.core.bot import Bot, Targets
+from tbf.core.bot import Bot, Quote, Targets
 from tbf.core.execution import Order, Transfer, execute_targets
 from tbf.core.metrics import Metrics, compute_metrics
 from tbf.core.portfolio import (
     Portfolio,
+    apply_fill,
     effective_leverage,
     equity,
     limit_filled,
     liquidate_venue,
     liquidated_venues,
+    quote_fills,
     settle_funding,
     simulate_fill,
 )
 from tbf.core.risk import check_risk, next_consecutive_losses
-from tbf.core.step import run_strategy, utc_day
+from tbf.core.step import run_step, utc_day
 from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, EquityPoint, Fill, FundingPoint
 
 YEAR_MS = 365 * 24 * HOUR
@@ -151,6 +154,8 @@ async def backtest_async(
     hist: dict[str, list[Candle]] = {a: [] for a in insts}
     res = BacktestResult(bot.id, compute_metrics([], []), [], [], None, pf)
     pending: Optional[Targets] = None
+    # 前の足で戦略が出した気配 (この足のあいだ置いてある)
+    pending_quotes: Optional[dict[str, Quote]] = None
     last_targets: Targets = {}
     day, day_start, peak, losses = "", bot.capital, bot.capital, 0
     premium = {a: 0.0 for a in fund}
@@ -209,6 +214,22 @@ async def backtest_async(
                 res.events.append(Event(t, "exit"))
             pending = None
 
+        # 1b. 前の足で出した気配の約定。指値の内訳 (limit_*) には「出した数 / 約定 / 約定せず消えた数」を入れる
+        quote_filled: list[Fill] = []
+        if pending_quotes:
+            for a, q in pending_quotes.items():
+                fs, posted, _rejected = quote_fills(a, q, bar[a], t, insts[a].fees)  # type: ignore[arg-type]
+                res.limit_orders += posted
+                res.limit_maker_fills += len(fs)
+                res.limit_skips += posted - len(fs)
+                for f in fs:
+                    applied = apply_fill(pf, insts[a], f)
+                    quote_filled.append(applied)
+                    res.fills.append(applied)
+                    res.fees += applied.fee
+                    losses = next_consecutive_losses(losses, applied)
+        pending_quotes = None
+
         # 2. 清算
         liquidated = False
         if any(insts[a].is_perp for a in pf.holdings):
@@ -263,7 +284,12 @@ async def backtest_async(
             lo = bisect.bisect_right(fund_times[a], t_end - fund_window)
             hi = bisect.bisect_right(fund_times[a], t_end)
             fwin[a] = fs[lo:hi]
-        targets, reason = run_strategy(bot, t_end, window, fwin, pf, closes, state, "backtest")
+        step = run_step(bot, t_end, window, fwin, pf, closes, state, "backtest", quote_filled)
+        if step.quotes is not None:
+            # 気配を出す戦略は持ち高を自分で管理する (下のレバレッジの配分し直しは目標比率の戦略のもの)
+            pending_quotes = step.quotes
+            continue
+        targets = step.targets
         if targets is not None:
             pending, last_targets = targets, targets
             continue

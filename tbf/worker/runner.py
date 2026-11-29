@@ -6,13 +6,23 @@ import traceback
 from dataclasses import dataclass, replace
 from typing import Callable, Mapping, Optional, Sequence
 
-from tbf.core.bot import Bot, Targets
+from tbf.core.bot import Bot, Quote, Targets
 from tbf.core.execution import Order, Transfer, execute_targets
 from tbf.core.metrics import compute_metrics
-from tbf.core.portfolio import Portfolio, effective_leverage, simulate_fill, equity, liquidate_venue, liquidated_venues, settle_funding
+from tbf.core.portfolio import (
+    Portfolio,
+    apply_fill,
+    effective_leverage,
+    equity,
+    liquidate_venue,
+    liquidated_venues,
+    quote_fills,
+    settle_funding,
+    simulate_fill,
+)
 from tbf.core.risk import check_risk, next_consecutive_losses
-from tbf.core.step import run_strategy, utc_day
-from tbf.core.types import HOUR, TIMEFRAME_MS, EquityPoint, Fill
+from tbf.core.step import run_step, utc_day
+from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, EquityPoint, Fill
 from tbf.market import VenueMarket
 from tbf.market.cache import per_tick_markets
 from tbf.worker.brokers import Broker, OrderRequest
@@ -21,6 +31,8 @@ from tbf.worker.store import BotRow, ExecInfo, Store
 
 # 戦略に渡すファンディング履歴の最短期間
 FUNDING_WINDOW_MS = 7 * 24 * HOUR
+# 置いてある気配 (Decision.quotes) を strategy_state に残すときのキー。戦略には見せない
+QUOTES_KEY = "_quotes"
 
 
 class CandleRetry(RuntimeError):
@@ -185,8 +197,31 @@ async def run_bot(bot: Bot, prices: dict[str, float], rt: Runtime) -> None:
         return
 
     state = json.loads(row.strategy_state)
-    targets, reason = run_strategy(bot, latest_closed + tf, bars, funding, pf, prices, state, rt.mode)  # type: ignore[arg-type]
+    # 前の足で出した気配を、いま確定した足と突き合わせて約定させる (バックテストと同じ判定)。
+    # 口座 (pf) には先に反映するが、D1 への記録は戦略が通ってから (途中で落ちたら何も残さない)
+    quote_filled = settle_quotes(bot, pf, state.pop(QUOTES_KEY, None), bars, latest_closed, now)
+    step = run_step(bot, latest_closed + tf, bars, funding, pf, prices, state, rt.mode, quote_filled)  # type: ignore[arg-type]
+    targets, reason = step.targets, step.reason
+    if step.quotes is not None:
+        if rt.mode != "paper":
+            # 本番で板に指値を置く・取り消す・約定を照合する仕組みはまだ無い。黙って何もしないより落とす
+            raise RuntimeError("気配 (Decision.quotes) の本番発注は未実装です。deploy から live を外してください")
+        # 次の足 (latest_closed + tf から 1 本) のあいだ置く
+        state[QUOTES_KEY] = {
+            "bar": latest_closed + tf,
+            "quotes": {a: [q.bid, q.ask, q.notional, q.through_bps] for a, q in step.quotes.items()},
+        }
     row.strategy_state = json.dumps(state)
+    for f in quote_filled:
+        await store.add_fill(bot.id, f, None, "quote")
+        row.consecutive_losses = next_consecutive_losses(row.consecutive_losses, f)
+        if rt.notify_fills:
+            pnl = f" pnl {f.realized_pnl:.2f}" if f.reduce else ""
+            await rt.notifier.send(f"{bot.id} {f.side} {f.qty:.8g} {bot.instruments[f.instrument]} @ {f.price:.6g}{pnl} (quote)")
+    if step.quotes is not None:
+        # 気配を出す戦略は持ち高を自分で管理する (下のレバレッジの配分し直しは目標比率の戦略のもの)
+        await save(bot, row, pf, prices, latest_closed, rt)
+        return
     if targets is None:
         # 戦略が「現状維持」でも、先物口座のレバレッジが目標から外れたら配分し直す
         for venue in {bot.instruments[a].venue for a in pf.holdings if bot.instruments[a].is_perp}:
@@ -200,6 +235,27 @@ async def run_bot(bot: Bot, prices: dict[str, float], rt: Runtime) -> None:
         await rebalance(bot, row, pf, prices, targets, reason, rt, candle=latest_closed, bench=bench)
         return
     await save(bot, row, pf, prices, latest_closed, rt)
+
+
+def settle_quotes(
+    bot: Bot, pf: Portfolio, resting: Optional[dict], bars: Mapping[str, Sequence[Candle]], candle: int, now: int
+) -> list[Fill]:
+    """置いてあった気配を足 candle と突き合わせ、約定を pf に反映して返す (paper)。
+
+    気配は「出した次の足 1 本」だけ有効。cron が足を飛ばした・停止していた等で足が合わなければ、
+    約定させずに捨てる (板に残っていなかったものとして扱う)。
+    """
+    if not resting or resting.get("bar") != candle:
+        return []
+    out: list[Fill] = []
+    for alias, (bid, ask, notional, through) in resting.get("quotes", {}).items():
+        inst = bot.instruments.get(alias)
+        bar = next((c for c in reversed(bars.get(alias, [])) if c.time == candle), None)
+        if inst is None or bar is None:
+            continue
+        fills, _posted, _rejected = quote_fills(alias, Quote(bid, ask, notional, through), bar, now, inst.fees)  # type: ignore[arg-type]
+        out += [apply_fill(pf, inst, f) for f in fills]
+    return out
 
 
 async def rebalance(
@@ -300,6 +356,14 @@ async def halt(bot: Bot, reason: str, flatten: bool, prices: dict[str, float], r
     await store.add_event(bot.id, "warn", f"halted: {reason}", now)
     msg = f":octagonal_sign: {bot.id} halted — {reason}"
     row = await store.get(bot.id)
+    # 置いてある気配は取り消す。残すと、同じ足のうちに再開したとき「止まっていた間の気配」が約定してしまう
+    cleared = False
+    if row and QUOTES_KEY in row.strategy_state:
+        st = json.loads(row.strategy_state)
+        cleared = st.pop(QUOTES_KEY, None) is not None
+        row.strategy_state = json.dumps(st)
+    if row and cleared and not (flatten and row.load_portfolio(bot).holdings):
+        await store.save_account(row)  # 手仕舞いがあるときは下の rebalance が保存する
     if row and flatten:
         pf = row.load_portfolio(bot)
         if pf.holdings:
