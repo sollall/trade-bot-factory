@@ -73,8 +73,10 @@ else
 fi
 git -C "$APP_DIR" checkout -q --detach "${REF:-origin/$BRANCH}"
 NEW="$(git -C "$APP_DIR" rev-parse HEAD)"
-# コードは root 所有 (bot から書き換えられないように)
-chown -R root:root "$APP_DIR"
+# コードは root 所有 (bot から書き換えられないように)。Grafana 用の秘密のファイルはコンテナの中のユーザーが
+# 読むので、持ち主を変えない (deploy/monitoring/, docs/vps.md)
+find "$APP_DIR" \( -path "$APP_DIR/deploy/monitoring/secrets" -o -path "$APP_DIR/deploy/monitoring/prometheus/secrets" \) -prune \
+  -o -exec chown -h root:root {} +
 chmod -R go-w "$APP_DIR"
 
 # 自動更新に「この版は試さない」と伝える。main が次に進めば、また自動で更新される

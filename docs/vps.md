@@ -61,6 +61,40 @@ ssh -L 8787:127.0.0.1:8787 ubuntu@<サーバー>          # 手元から。http:
 
 エンドポイントは Cloudflare と同じです (README の「監視」)。`HEARTBEAT_URL` を設定すると、サーバーごと落ちたことも外から分かります。
 
+## Grafana で見る
+
+資産・リターン・ドローダウン・持ち高などの推移をグラフで見るなら、同じサーバーに Grafana を置きます
+(`deploy/monitoring/docker-compose.vps.yml`)。bot の数字を 1 分ごとに集めて 90 日ぶん保存します。
+メモリは 2GB あると安心です (1GB だと bot と合わせてぎりぎり)。
+
+先に `/etc/trade-bot/<mode>.env` に `ADMIN_TOKEN` を設定して、bot を再起動しておきます。サーバーで:
+
+```bash
+sudo apt-get install -y docker.io docker-compose-v2
+cd /opt/trade-bot-factory/deploy/monitoring
+sudo mkdir -p secrets prometheus/secrets
+openssl rand -base64 24 | sudo tee secrets/grafana_admin_password      # Grafana の admin のパスワード (控えておく)
+echo -n '<paper の ADMIN_TOKEN>' | sudo tee prometheus/secrets/paper_token > /dev/null
+echo -n '<live の ADMIN_TOKEN>'  | sudo tee prometheus/secrets/live_token  > /dev/null   # live を動かしていれば
+sudo chmod 600 secrets/* prometheus/secrets/*
+sudo chown 472 secrets/grafana_admin_password      # コンテナの中の Grafana のユーザー
+sudo chown 65534 prometheus/secrets/*              # コンテナの中の Prometheus のユーザー
+sudo docker compose -f docker-compose.vps.yml up -d
+```
+
+live を動かしていなければ、`prometheus/prometheus.vps.yml` の `trade-bot-live` の job を消してください
+(このファイルを書き換えると、次の更新で元に戻ります。消したままにしたいなら、その変更を main に入れてください)。
+
+手元から:
+
+```bash
+ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (admin / 上のパスワード)
+```
+
+ダッシュボード「trade-bot-factory」が最初から入っています。数字が出るまで 1〜2 分かかります。
+Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。
+アラートの一覧は `-L 9090:127.0.0.1:9090` も付けて http://localhost:9090/alerts (中身は `docs/ops.md`)。
+
 ## 更新する・戻す
 
 ```bash
