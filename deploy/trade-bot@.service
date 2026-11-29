@@ -1,0 +1,47 @@
+# /etc/systemd/system/trade-bot@.service (deploy/setup-bot-server.sh が配置する)
+# trade-bot@paper / trade-bot@live として起動する。%i が MODE になる。
+[Unit]
+Description=trade-bot-factory bots (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+# ADMIN_TOKEN / WEBHOOK_URL / 取引所の鍵 / PORT はここに書く (root だけ読める)
+EnvironmentFile=/etc/trade-bot/%i.env
+ExecStart=/usr/bin/python3 -m tbf.server run --mode %i --db /var/lib/trade-bot-%i/bot.sqlite
+Restart=always
+RestartSec=10
+# 停止の合図は tick の合間にだけ受ける。発注の途中で殺さないように待つ
+TimeoutStopSec=120
+
+# ---- サンドボックス: 乗っ取られても被害を広げない ----
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+StateDirectory=trade-bot-%i
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
