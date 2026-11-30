@@ -21,6 +21,49 @@
                          └── ダッシュボード / API / 日次レポート
 ```
 
+## VPS (AWS など) で動かす
+
+Cloudflare の代わりに、常時起動のサーバーでも同じ bot を動かせます (D1 の代わりに sqlite、cron の代わりに毎分のループ)。
+外に出る IP を固定できるので、取引所の鍵を IP で制限できます。詳しい手順と注意は [docs/vps.md](docs/vps.md)。
+
+**動かす** (サーバーに SSH で入って):
+
+```bash
+git clone https://github.com/sollall/trade-bot-factory.git /tmp/tbf
+sudo bash /tmp/tbf/deploy/setup-bot-server.sh            # 設置して起動 (paper)。更新もこれ
+sudo nano /etc/trade-bot/paper.env                         # ADMIN_TOKEN, WEBHOOK_URL など
+sudo systemctl restart trade-bot@paper
+sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # 任意: main が進むたびに自動で更新 (5 分おき)
+```
+
+Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動は手で行う。自動更新は Grafana を起動・再起動しない)。
+
+**出先から Grafana を見る (Tailscale)** — 自分の端末同士だけがつながる網を作る。AWS のファイアウォールは SSH のみのままでよい:
+
+```bash
+# 先に、見るのに使うスマホ・PC に Tailscale のアプリを入れてログインしておく (https://tailscale.com/)
+curl -fsSL https://tailscale.com/install.sh | sh   # サーバーに入れる
+sudo tailscale up                                  # 表示された URL を開いて、同じアカウントでログイン
+sudo tailscale serve --bg 3000                     # Grafana を網の中にだけ出す
+sudo tailscale serve status                        # 出ている URL (https://<サーバー名>.<網の名前>.ts.net) を端末のブラウザで開く
+```
+
+- **`tailscale funnel` は使わない。** こちらはインターネット全体に公開してしまいます。
+- サーバーは Tailscale の管理画面で「Disable key expiry」にしておく (しないと数か月でつながらなくなる)。
+- 止めるとき: `sudo tailscale serve reset`。詳しくは [docs/vps.md](docs/vps.md) の「出先から見る」。
+
+**止める** — bot も Grafana も裏で動いているので、**Ctrl+C や SSH を切っても止まりません**:
+
+```bash
+sudo systemctl stop trade-bot-update.timer                 # 先に自動更新を止める (残すと main が進んだときに bot が再起動する)
+sudo systemctl stop trade-bot@paper trade-bot@live         # bot を止める (サーバーを再起動するとまた動く)
+sudo systemctl disable trade-bot@paper trade-bot@live      # 再起動しても動かないようにする
+cd /opt/trade-bot-factory/deploy/monitoring && sudo docker compose -f docker-compose.vps.yml down   # Grafana を止める (データは残る)
+```
+
+- **bot を止めても持ち高はそのまま残ります。** live で持ち高があるなら、手仕舞うか残すかを先に決めてから止めてください。
+- 手元で試すだけなら `python -m tbf.server run --mode paper --db data/bot.sqlite` (http://127.0.0.1:8787/)。これは Ctrl+C で止まります。
+
 ## 構成
 
 | 層 | 場所 | 役割 |
@@ -269,19 +312,6 @@ Cloudflare Access で Worker のドメインを保護するのがおすすめで
 長期の推移やアラートは、OSS の監視スタック (Prometheus + Grafana + Uptime Kuma, `deploy/monitoring/`) で見られます。
 `HEARTBEAT_URL` を設定すると cron が完了するたびに ping するので、Healthchecks.io などで「止まった」ことを検知できます。
 → [docs/ops.md](docs/ops.md)
-
-## VPS (AWS など) で動かす
-
-Cloudflare の代わりに、常時起動のサーバーでも同じ bot を動かせます (D1 の代わりに sqlite、cron の代わりに毎分のループ)。
-外に出る IP を固定できるので、取引所の鍵を IP で制限できます。
-
-```bash
-sudo bash deploy/setup-bot-server.sh                # サーバーで実行。初回の設置も更新もこれ (paper)
-sudo AUTO_UPDATE=on bash deploy/setup-bot-server.sh  # 以後は main が進むたびにサーバーが自分で更新する
-python -m tbf.server run --mode paper --db data/bot.sqlite    # 手元で試す (http://127.0.0.1:8787/)
-```
-
-手順と注意 (Cloudflare と両方で live にしない、など) は [docs/vps.md](docs/vps.md)。
 
 ## チェーン間アビトラ (常時起動サーバー, シャドーモード)
 
