@@ -119,6 +119,7 @@ bot = Bot(
 | 複数銘柄 | `series(別名)` `closes_of(別名)` `holding(別名)` `weight(別名)` (現在の比率) |
 | 先物 | `funding(別名)` (ファンディング履歴) `funding_apr(別名, 時間)` (平均を年率 % で) |
 | 共通 | `time` `equity` `cash` `leverage` `neutral_weight()` `params` `state` (実行をまたいで保存される dict) `mode` |
+| 気配 | `fills` (前回の実行のあとに約定した気配) |
 
 **銘柄**: `spot("ETHUSDT")` (Binance 現物), `perp("ETH")` (Hyperliquid 無期限先物)。
 手数料は (取引所, 種類, 銘柄) ごとの既定値で、`spot("ETHUSDT", fees=Fees(0.00075, 3))` のように上書きできます。
@@ -131,13 +132,21 @@ bot = Bot(
 `"market"` なら足の終値で成行に落とし、`"skip"` なら見送って次の足で置き直します。
 バックテストの結果には `limit_orders` / `limit_fallbacks` (成行落ち) が出ます。
 
+**気配 (マーケットメイク)**: 目標比率の代わりに `Decision(quotes={"別名": Quote(bid, ask, notional, through_bps)})` を
+返すと、買いと売りの指値を次の足 1 本のあいだ置きます (例: `bots/x2_multicoin/bot.py`)。値段と大きさは戦略が決め、
+約定はフレームワークが判定します: 次の足の始値がすでに指値を越えていたら置けず (post-only の拒否)、
+次の足が指値を `through_bps` 突き抜けたら置いた値段・メイカー料率で約定。足が終わると気配は消えるので、
+戦略が毎回出し直します。約定した気配は次の実行の `ctx.fills` に入ります。先物だけ・**バックテストと paper だけ**
+(本番で板に指値を置く仕組みは未実装で、live の Worker は気配を受け取るとエラーにします)。
+
 **価格データの取得元**: `price_source=("coinbase", "BTC-USD")` を渡すと、売買の会場と別のところから
 足・価格を取ります。**現物レッグはすべてこの形で Coinbase の USD 建てを使います**
 (近似の誤差幅は `tbf/core/instrument.py` のコメント)。理由は 2 つで、国内業者 (`gmo` / `bitbank`) の板は
 JPY 建てで `tbf/market/` に取り込みがないこと、Binance は Cloudflare Workers から安定して取れないこと
 (`docs/market-data.md`)。取得元を足すときは `tbf/market/` に実装して `MARKET_VENUES` に登録します。
 
-**本番 (live) で発注できるのは今は Binance 現物だけ** です。Hyperliquid の先物は paper まで動きます。
+**本番 (live) で発注できるのは今は Binance 現物だけ** です。Hyperliquid の先物は paper まで動きます
+(`x2_multicoin` もここで止まっています。足りないものは `docs/ops.md` の「x2_multicoin を本番に出すには」)。
 未対応の銘柄を含む bot を `deploy=["live"]` にするとビルド (デプロイ) の時点で止まります。
 
 > Cloudflare 上の Python は Pyodide です。bot では標準ライブラリと `tbf` だけを使ってください

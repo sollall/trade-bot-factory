@@ -65,12 +65,14 @@ async def fake_fetch(url, opts):
         req = json.loads(opts["body"])
         cur = NOW // HOUR * HOUR
         if req["type"] == "allMids":
-            return FakeFetchResponse(200, json.dumps({"ETH": "3000", "BTC": "60000"}))
+            mids = {"ETH": "3000", "BTC": "60000", "SOL": "150", "LINK": "15", "AVAX": "25"}
+            return FakeFetchResponse(200, json.dumps(mids))
         if req["type"] == "candleSnapshot":
             q = req["req"]
+            step = {"5m": 300_000}.get(q["interval"], HOUR)  # 5 分足の bot (x2_multicoin) もいる
             rows = [
                 {"t": t, "o": "3000", "h": "3001", "l": "2999", "c": "3000", "v": "1"}
-                for t in range(q["startTime"] // HOUR * HOUR, cur, HOUR)
+                for t in range(q["startTime"] // step * step, cur, step)
             ]
             return FakeFetchResponse(200, json.dumps(rows))
         if req["type"] == "fundingHistory":

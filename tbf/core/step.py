@@ -1,14 +1,25 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional, Sequence
 
-from tbf.core.bot import Bot, Context, Targets, normalize_targets
+from tbf.core.bot import Bot, Context, Quote, Targets, normalize_quotes, normalize_targets
 from tbf.core.portfolio import Portfolio, equity, weights
-from tbf.core.types import Candle, FundingPoint, Mode
+from tbf.core.types import Candle, Fill, FundingPoint, Mode
 
 
-def run_strategy(
+@dataclass(frozen=True)
+class Step:
+    """戦略 1 回分の結果。targets (目標比率) と quotes (気配) はどちらか一方だけが入る"""
+
+    targets: Optional[Targets] = None
+    reason: Optional[str] = None
+    # None = 気配を出さない戦略。dict (空でも) = 次の足のあいだ置く気配
+    quotes: Optional[dict[str, Quote]] = None
+
+
+def run_step(
     bot: Bot,
     time: int,
     bars: Mapping[str, list[Candle]],
@@ -17,8 +28,10 @@ def run_strategy(
     prices: Mapping[str, float],
     state: dict[str, Any],
     mode: Mode,
-) -> tuple[Optional[Targets], Optional[str]]:
-    """バックテスト・ペーパー・本番で共通の意思決定。state は戦略が書き換えうる"""
+    fills: Sequence[Fill] = (),
+) -> Step:
+    """バックテスト・ペーパー・本番で共通の意思決定。state は戦略が書き換えうる。
+    fills は前回の実行のあとに約定した気配 (戦略が在庫の数え方を合わせるのに使う)"""
     ctx = Context(
         time=time,
         bars={a: list(bars.get(a, []))[-bot.lookback :] for a in bot.instruments},
@@ -33,8 +46,26 @@ def run_strategy(
         instruments=dict(bot.instruments),
         primary=bot.primary,
         leverage=bot.leverage,
+        fills=list(fills),
     )
-    return normalize_targets(bot, bot.strategy(ctx))
+    result = bot.strategy(ctx)
+    targets, reason = normalize_targets(bot, result)
+    return Step(targets, reason, normalize_quotes(bot, result))
+
+
+def run_strategy(
+    bot: Bot,
+    time: int,
+    bars: Mapping[str, list[Candle]],
+    funding: Mapping[str, list[FundingPoint]],
+    pf: Portfolio,
+    prices: Mapping[str, float],
+    state: dict[str, Any],
+    mode: Mode,
+) -> tuple[Optional[Targets], Optional[str]]:
+    """目標比率だけを返す従来の形 (気配は見ない)"""
+    step = run_step(bot, time, bars, funding, pf, prices, state, mode)
+    return step.targets, step.reason
 
 
 def utc_day(time_ms: int) -> str:

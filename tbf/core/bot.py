@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Optional, Union
 
 from tbf.core.instrument import Fees, Instrument, spot
-from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, FundingPoint, Mode, Position
+from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, Fill, FundingPoint, Mode, Position
 
 # 別名 -> 資産に対する目標の持ち高比率 (+ ロング / - ショート)
 Targets = dict[str, float]
@@ -35,6 +35,8 @@ class Context:
     primary: str
     # bot の先物レバレッジ設定 (現物 + 先物ショートで資金を使い切る比率は leverage / (leverage + 1))
     leverage: float = 1.0
+    # 前回の戦略実行のあとに約定した気配 (Decision.quotes で出した指値)。気配を出さない bot では常に空
+    fills: list[Fill] = field(default_factory=list)
 
     def neutral_weight(self) -> float:
         """現物ロング + 先物ショートで資金を使い切るときの片側の比率"""
@@ -78,15 +80,40 @@ class Context:
 
 
 @dataclass(frozen=True)
+class Quote:
+    """次の足 1 本のあいだ板に置いておく指値 (メイカーの気配)。マーケットメイク用。
+
+    目標比率 (weights) と違い、値段と大きさを戦略が決める。約定の判定はフレームワーク側
+    (tbf.core.portfolio.quote_fills) で、バックテストと paper で同じ:
+      - 次の足の始値がすでに指値を越えていたら置けない (post-only の拒否)
+      - 次の足が指値を through_bps だけ突き抜けたら、置いた値段でメイカー約定
+    足が終わっても約定しなかった気配は消える (戦略が次の足で出し直す)。
+    """
+
+    # 買い指値 / 売り指値。None ならその側は出さない
+    bid: Optional[float] = None
+    ask: Optional[float] = None
+    # 片側 1 回の約定代金 (USD)。数量は notional / 指値
+    notional: float = 0.0
+    # 約定とみなすのに必要な突き抜け (bps)。0 なら触れただけでは約定とせず、少しでも抜けたら約定
+    through_bps: float = 0.0
+
+
+@dataclass(frozen=True)
 class Decision:
     """
     1 銘柄なら target_exposure (主銘柄の資産比率)、複数銘柄なら weights を使う。
     weights に書いていない銘柄は 0 (手仕舞い) とみなす。
+
+    quotes を渡すと「目標比率まで売買」ではなく「次の足のあいだ気配を置く」になる
+    (別名 -> Quote。書いていない銘柄は気配なし = 持ち高はそのまま)。weights とは併用できない。
+    気配を出せるのはバックテストと paper だけ (本番の指値発注は未実装)。
     """
 
     target_exposure: Optional[float] = None
     reason: Optional[str] = None
     weights: Optional[Mapping[str, float]] = None
+    quotes: Optional[Mapping[str, Quote]] = None
 
 
 # 戦略は Decision / 数値 (主銘柄の比率) / dict (別名 -> 比率) / None (何もしない) を返す
@@ -188,6 +215,9 @@ def normalize_targets(bot: Bot, result: StrategyResult) -> tuple[Optional[Target
     reason = None
     if isinstance(result, Decision):
         reason = result.reason
+        if result.quotes is not None:
+            # 気配を出す回は目標比率を動かさない (normalize_quotes が拾う)
+            return None, reason
         if result.weights is not None:
             raw: Mapping[str, float] = result.weights
         elif result.target_exposure is not None:
@@ -210,3 +240,28 @@ def normalize_targets(bot: Bot, result: StrategyResult) -> tuple[Optional[Target
         # 現物はロングのみ・レバレッジなし
         out[alias] = min(1.0, max(0.0, w)) if inst.kind == "spot" else max(-bot.leverage, min(bot.leverage, w))
     return out, reason
+
+
+def normalize_quotes(bot: Bot, result: StrategyResult) -> Optional[dict[str, Quote]]:
+    """戦略の戻り値から気配を取り出す。気配を出さない戻り値なら None (空 dict は「気配を全部引っ込める」)"""
+    if not isinstance(result, Decision) or result.quotes is None:
+        return None
+    if result.weights is not None or result.target_exposure is not None:
+        raise ValueError(f"{bot.id}: quotes と weights / target_exposure は併用できません")
+    unknown = set(result.quotes) - set(bot.instruments)
+    if unknown:
+        raise ValueError(f"{bot.id}: unknown instrument alias {sorted(unknown)}")
+    out: dict[str, Quote] = {}
+    for alias, q in result.quotes.items():
+        if bot.instruments[alias].kind != "perp":
+            # 現物は「現金の範囲で買う・持っている分だけ売る」の確認が要る。今は先物だけ
+            raise ValueError(f"{bot.id}: 気配 (quotes) を出せるのは先物だけです ({alias})")
+        ok = lambda v: v is not None and math.isfinite(v) and v > 0  # noqa: E731
+        bid, ask = (q.bid if ok(q.bid) else None), (q.ask if ok(q.ask) else None)
+        if not ok(q.notional) or (bid is None and ask is None):
+            continue
+        if bid is not None and ask is not None and bid >= ask:
+            raise ValueError(f"{bot.id}: {alias} の気配が逆転しています (bid {bid} >= ask {ask})")
+        through = q.through_bps if math.isfinite(q.through_bps) and q.through_bps > 0 else 0.0
+        out[alias] = Quote(bid, ask, float(q.notional), through)
+    return out
