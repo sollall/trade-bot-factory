@@ -38,6 +38,20 @@ sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # �
 
 Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動は手で行う。自動更新は Grafana を起動・再起動しない)。
 
+**出先から Grafana を見る (Tailscale)** — 自分の端末同士だけがつながる網を作る。AWS のファイアウォールは SSH のみのままでよい:
+
+```bash
+# 先に、見るのに使うスマホ・PC に Tailscale のアプリを入れてログインしておく (https://tailscale.com/)
+curl -fsSL https://tailscale.com/install.sh | sh   # サーバーに入れる
+sudo tailscale up                                  # 表示された URL を開いて、同じアカウントでログイン
+sudo tailscale serve --bg 3000                     # Grafana を網の中にだけ出す
+sudo tailscale serve status                        # 出ている URL (https://<サーバー名>.<網の名前>.ts.net) を端末のブラウザで開く
+```
+
+- **`tailscale funnel` は使わない。** こちらはインターネット全体に公開してしまいます。
+- サーバーは Tailscale の管理画面で「Disable key expiry」にしておく (しないと数か月でつながらなくなる)。
+- 止めるとき: `sudo tailscale serve reset`。詳しくは [docs/vps.md](docs/vps.md) の「出先から見る」。
+
 **止める** — bot も Grafana も裏で動いているので、**Ctrl+C や SSH を切っても止まりません**:
 
 ```bash
