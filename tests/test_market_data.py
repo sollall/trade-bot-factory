@@ -16,7 +16,7 @@ Worker では約半分の tick で 1 件も価格が取れない。一方バッ�
 
 import pytest
 
-from scripts import build_worker as build
+from scripts import check_bots as build
 from tbf import Bot, spot
 from tbf.core.types import TIMEFRAME_MS, Candle
 from tbf.http import RETRY_DELAYS, RETRY_STATUSES, request_retrying
@@ -83,7 +83,7 @@ def test_build_refuses_a_price_venue_that_workers_cannot_reach():
         instruments={"BTCUSDT": spot("BTCUSDT", price_source=("binance", "BTCUSDT"))}
     )
     errors = build.price_errors(broken)
-    assert len(errors) == 1 and "binance" in errors[0] and "Workers" in errors[0]
+    assert len(errors) == 1 and "binance" in errors[0] and "使えません" in errors[0]
 
 
 def test_build_refuses_a_timeframe_the_price_venue_does_not_have():

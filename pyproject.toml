@@ -1,9 +1,9 @@
 [project]
 name = "trade-bot-factory"
 version = "0.1.0"
-description = "Cloudflare Python Workers で動く売買 bot の工場 (paper / live / backtest)"
+description = "売買 bot の工場 (paper / live / backtest)"
 requires-python = ">=3.12"
-# 本体は標準ライブラリのみ (Cloudflare 上でもそのまま動かすため)
+# 本体は標準ライブラリのみ
 dependencies = []
 
 [dependency-groups]

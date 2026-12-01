@@ -198,7 +198,7 @@ async def run_bot(bot: Bot, prices: dict[str, float], rt: Runtime) -> None:
 
     state = json.loads(row.strategy_state)
     # 前の足で出した気配を、いま確定した足と突き合わせて約定させる (バックテストと同じ判定)。
-    # 口座 (pf) には先に反映するが、D1 への記録は戦略が通ってから (途中で落ちたら何も残さない)
+    # 口座 (pf) には先に反映するが、DB への記録は戦略が通ってから (途中で落ちたら何も残さない)
     quote_filled = settle_quotes(bot, pf, state.pop(QUOTES_KEY, None), bars, latest_closed, now)
     step = run_step(bot, latest_closed + tf, bars, funding, pf, prices, state, rt.mode, quote_filled)  # type: ignore[arg-type]
     targets, reason = step.targets, step.reason

@@ -98,7 +98,7 @@ for m in $MODES; do
   if [ ! -f "$f" ]; then
     {
       echo "PORT=$(port_of "$m")"
-      echo "# 通知の先頭に付く名前。Cloudflare 側の $m と見分けるため"
+      echo "# 通知の先頭に付く名前"
       echo "INSTANCE=aws-$m"
       echo "# ADMIN_TOKEN=          # ダッシュボード / API の認証トークン"
       echo "# WEBHOOK_URL=          # Discord / Slack Incoming Webhook"

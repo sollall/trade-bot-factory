@@ -1,4 +1,4 @@
-"""HTTP の抽象。ローカルは urllib、Cloudflare では JS の fetch を使う"""
+"""HTTP の抽象。実装は urllib"""
 
 from __future__ import annotations
 

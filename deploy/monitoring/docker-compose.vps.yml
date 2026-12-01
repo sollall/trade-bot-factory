@@ -1,5 +1,4 @@
 # bot を VPS で動かしているとき (deploy/setup-bot-server.sh) に、同じサーバーに置く Grafana。
-# docker-compose.yml (Cloudflare の Worker を見る版) との違い:
 #   - bot は 127.0.0.1 でしか待ち受けていないので、コンテナをホストのネットワークで動かして直接見に行く
 #   - 設定は prometheus/prometheus.vps.yml (http://127.0.0.1:8787 と 8788)
 #   - Uptime Kuma は入れない (同じサーバーから見張っても、サーバーごと落ちたら分からない。HEARTBEAT_URL を使う)
@@ -23,7 +22,7 @@ services:
     image: grafana/grafana-oss:11.4.0
     restart: unless-stopped
     network_mode: host
-    # データソースの設定 (http://prometheus:9090) を Cloudflare 版と共通にするため
+    # データソースの設定 (grafana/provisioning) は http://prometheus:9090 を見る
     extra_hosts:
       - prometheus:127.0.0.1
     environment:

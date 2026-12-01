@@ -18,7 +18,7 @@ tools: Read, Grep, Glob, Bash
 python -m tbf.backtest --bot <id> --from <開始> --to <終了>
 python -m tbf.backtest --bot <id> --sweep key=v1,v2 --walk-forward 60:20 --objective sharpe
 python scripts/execution_study.py --days 180      # 現物レッグの会場 × 成行/指値、窓の感度、指値の約定率
-uv run python scripts/build_worker.py
+uv run python scripts/check_bots.py
 uv run pytest
 ```
 
@@ -31,13 +31,13 @@ uv run pytest
 - **窓の感度**: 期間の終端を数日ずらしただけで結論が変わらないか。利益が少数の取引や特定の期間に偏っていないか。
 - **コストと執行**: 手数料・スリッページ・ファンディング・資金移動の前提が会場の実際と合っているか
   (`tbf/core/instrument.py` の `DEFAULT_FEES` / `SYMBOL_FEES` とそのコメント)。指値なら `limit_fallbacks`
-  (成行落ち) の割合。Workers の cron による約定の遅れ (`docs/ops.md` の「約定の質」)。
+  (成行落ち) の割合。毎分の tick による約定の遅れ (`docs/ops.md` の「約定の質」)。
 - **近似**: 国内業者 (gmo / bitbank) の現物は Coinbase の USD 建て価格で代用している。その誤差幅で
   結論が消えないか。清算は保守的な近似であること。
 - **歯止め**: 「採用基準の固定値」とされた値が固定のままか、`params` 経由でスイープできる状態になっていないか。
   リスク上限 (`Risk`) が緩められていないか。
-- **本番だけで落ちる類**: 価格の取得元が Workers から届くか、その timeframe の足があるか、live 未対応の
-  銘柄を `deploy=["live"]` にしていないか (`build_worker.py` が見るが、通ったことを確認する)。
+- **本番だけで落ちる類**: 価格の取得元が使ってよいものか、その timeframe の足があるか、live 未対応の
+  銘柄を `deploy=["live"]` にしていないか (`check_bots.py` が見るが、通ったことを確認する)。
   `docs/market-data.md` に過去の実例がある。
 - **データ**: キャッシュ (`data/`) の欠け、Hyperliquid の履歴の上限 (1 時間足で約 208 日) で
   検証期間が実質どれだけあるか。
