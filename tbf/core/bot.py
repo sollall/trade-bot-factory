@@ -37,6 +37,8 @@ class Context:
     leverage: float = 1.0
     # 前回の戦略実行のあとに約定した気配 (Decision.quotes で出した指値)。気配を出さない bot では常に空
     fills: list[Fill] = field(default_factory=list)
+    # 別名 -> 最新価格。Worker では実行時点の値段 (確定足の終値とは限らない)。バックテストでは確定足の終値
+    prices: dict[str, float] = field(default_factory=dict)
 
     def neutral_weight(self) -> float:
         """現物ロング + 先物ショートで資金を使い切るときの片側の比率"""
@@ -77,6 +79,11 @@ class Context:
     @property
     def position(self) -> Position:
         return self.holding(self.primary)
+
+    @property
+    def price(self) -> Optional[float]:
+        """主銘柄の最新価格 (無ければ None)"""
+        return self.prices.get(self.primary)
 
 
 @dataclass(frozen=True)
@@ -166,6 +173,8 @@ class Bot:
     # 配分時に手数料ぶん残しておく現金の比率
     cash_buffer: float = 0.005
     description: str = ""
+    # 秒。指定すると「高頻度 bot」: 確定足ごとではなく、サーバー内のループで interval 秒ごとに戦略が呼ばれる (docs/vps.md)
+    interval: Optional[float] = None
 
     def __post_init__(self) -> None:
         if not _ID_RE.match(self.id):
@@ -178,6 +187,9 @@ class Bot:
             raise ValueError(f"{self.id}: capital must be > 0")
         if self.leverage <= 0:
             raise ValueError(f"{self.id}: leverage must be > 0")
+        if self.interval is not None and not (math.isfinite(self.interval) and self.interval >= 1):
+            # 発注 ID が秒単位なので、同じ秒に 2 回動くと ID が重なる
+            raise ValueError(f"{self.id}: interval must be >= 1 (秒)")
         insts = dict(self.instruments)
         if self.symbol:
             if insts:

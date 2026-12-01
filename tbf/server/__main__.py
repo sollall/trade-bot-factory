@@ -1,6 +1,9 @@
 """
 常時起動サーバー (VPS) で bot を動かす入口。DB は sqlite ファイル、毎分のループで tick を回し、
 小さな HTTP サーバーでダッシュボードと API を出す。中身は tbf.worker.app.App。
+毎分の tick のほかに 2 つのループがある:
+  - 高頻度 bot (Bot.interval) を N 秒ごとに動かすループ (run_fast)
+  - SIGHUP で bots/ を読み直す (run_reload)。tbf/ などの変更は拾わないので、そちらは再起動する
 
   python -m tbf.server check --mode paper [--db bot.sqlite] [--net]   bot の読み込み・持ち高の取り残し・(--net) 外への到達
   python -m tbf.server run   --mode paper --db bot.sqlite             起動 (未適用の migration を当ててから動く)
@@ -20,12 +23,12 @@ import sys
 import time
 import traceback
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Awaitable, Callable, Optional, Sequence
 
 from tbf.core.bot import Bot
 from tbf.http import UrllibHttp
 from tbf.market import default_markets
-from tbf.registry import ROOT, load_all
+from tbf.registry import ROOT, load_all, reload_all
 from tbf.worker.app import DAILY_CRON, App, HttpResponse, Settings
 from tbf.worker.brokers import LIVE_SUPPORTED
 from tbf.worker.db import SqliteDB
@@ -172,10 +175,11 @@ def daily_due(now_s: float, last_day: int) -> bool:
     return int(now_s) // 86_400 > last_day and int(now_s) % 86_400 >= DAILY_MINUTE * 60
 
 
-async def run_schedule(app: App, stop: asyncio.Event) -> None:
+async def run_schedule(app: App, stop: asyncio.Event, lock: Optional[asyncio.Lock] = None) -> None:
     """毎分 0 秒に tick、毎日 00:05 UTC に日次レポート。
     tick は重ねない: 1 分を超えたら、その間の分は飛ばす。停止の合図は tick の合間にだけ見るので、
-    発注の途中で止まることはない"""
+    発注の途中で止まることはない。lock は高頻度の回・リロードと互いに割り込まないためのもの"""
+    lock = lock or asyncio.Lock()
     now = time.time()
     # 起動した日のレポートは、00:05 を過ぎていたら出し直さない (再起動のたびに届くのを防ぐ)
     last_day = int(now) // 86_400 - (0 if int(now) % 86_400 >= DAILY_MINUTE * 60 else 1)
@@ -186,10 +190,150 @@ async def run_schedule(app: App, stop: asyncio.Event) -> None:
             return
         except asyncio.TimeoutError:
             pass
-        await fire(app, nxt * 1000, MINUTE_CRON)
-        if daily_due(time.time(), last_day):
-            last_day = int(time.time()) // 86_400
-            await fire(app, nxt * 1000, DAILY_CRON)
+        async with lock:
+            await fire(app, nxt * 1000, MINUTE_CRON)
+            if daily_due(time.time(), last_day):
+                last_day = int(time.time()) // 86_400
+                await fire(app, nxt * 1000, DAILY_CRON)
+
+
+# ---- 高頻度 bot (Bot.interval) のループ ----
+
+# 高頻度 bot が無い (またはまだ先) のときに、bot の一覧を見直す間隔 (秒)。リロードで増える・変わることがある
+FAST_IDLE_SEC = 5.0
+
+
+def _interval_ms(bot: Bot) -> int:
+    return max(1000, round((bot.interval or 1) * 1000))
+
+
+def next_slot(now_ms: int, interval_ms: int) -> int:
+    """now より後の、最初の予定時刻 (ms)。interval の倍数に揃える (再起動しても同じ刻みになる)"""
+    return now_ms // interval_ms * interval_ms + interval_ms
+
+
+def sync_slots(slots: dict[str, int], bots: Sequence[Bot], now_ms: int) -> dict[str, int]:
+    """bot の一覧に合わせて「次の予定時刻」を作り直す。前からいる bot はそのまま、増えた bot は次の刻みから"""
+    return {b.id: slots.get(b.id) or next_slot(now_ms, _interval_ms(b)) for b in bots}
+
+
+def take_due(slots: dict[str, int], bots: Sequence[Bot], now_ms: int) -> list[tuple[int, list[Bot]]]:
+    """期限の来た bot を、渡す予定時刻ごとにまとめる。[(予定時刻 ms, [bot, ...]), ...] (古い順)。
+    渡す時刻は「いちばん最近の予定時刻」: 処理が長引いて何回か過ぎていたら、過ぎた回は飛ばして 1 回だけ動かす。
+    bot ごとに自分の刻みの時刻を渡し、その時刻は回を追うごとに 1 秒以上進むので、同じ bot の発注 ID
+    (秒単位) が重なることはない。slots は呼び出し側が、回が終わったあとの時刻で進める (next_slot)"""
+    groups: dict[int, list[Bot]] = {}
+    for b in bots:
+        if b.id in slots and slots[b.id] <= now_ms:
+            iv = _interval_ms(b)
+            # max: リロードで interval が変わった直後でも、前の回より前の時刻を渡さない
+            groups.setdefault(max(slots[b.id], now_ms // iv * iv), []).append(b)
+    return sorted(groups.items())
+
+
+async def fire_fast(app: App, slot_ms: int, due: Sequence[Bot]) -> None:
+    """高頻度の 1 回分。落ちてもループは止めない (fire と同じ)"""
+    try:
+        await app.fast_scheduled(slot_ms, due)
+    except Exception:  # noqa: BLE001
+        _log(f"fast tick failed:\n{traceback.format_exc()}")
+
+
+async def _wait_stop(stop: asyncio.Event, seconds: float) -> bool:
+    """seconds 待つ。その間に停止の合図が来たら True"""
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=max(0.0, seconds))
+        return True
+    except asyncio.TimeoutError:
+        return False
+
+
+async def run_fast(
+    app: App, stop: asyncio.Event, lock: Optional[asyncio.Lock] = None, clock: Callable[[], float] = time.time
+) -> None:
+    """高頻度 bot を interval 秒ごとに動かす。回は重ねない (長引いたら、過ぎた回は飛ばす)。
+    停止の合図は回の合間にだけ見る。毎分 tick・リロードとは lock で順番に動く (毎分 tick の間は待つ)"""
+    lock = lock or asyncio.Lock()
+    slots: dict[str, int] = {}
+    while not stop.is_set():
+        now_ms = int(clock() * 1000)
+        slots = sync_slots(slots, app.fast_bots, now_ms)
+        wait = (min(slots.values()) - now_ms) / 1000 if slots else FAST_IDLE_SEC
+        if wait > 0:
+            # 長く待つときも FAST_IDLE_SEC ごとに一覧を見直す (リロードで bot が増えた・interval が短くなった)
+            if await _wait_stop(stop, min(wait, FAST_IDLE_SEC)):
+                return
+            continue
+        async with lock:
+            if stop.is_set():
+                return
+            # lock を待つ間にリロードで bot が変わっているかもしれないので、取り直してから決める
+            now_ms = int(clock() * 1000)
+            slots = sync_slots(slots, app.fast_bots, now_ms)
+            groups = take_due(slots, app.fast_bots, now_ms)
+            for slot_ms, due in groups:
+                await fire_fast(app, slot_ms, due)
+        after_ms = int(clock() * 1000)
+        for _slot, due in groups:
+            for b in due:
+                slots[b.id] = next_slot(after_ms, _interval_ms(b))
+
+
+# ---- 動かしたまま bots/ を読み直す (SIGHUP) ----
+
+
+async def reload_bots(
+    app: App,
+    load: Callable[[], list[Bot]] = reload_all,
+    head: Callable[[], str] = git_head,
+) -> bool:
+    """bots/ を読み直して差し替える。1 つでも読めない・live の歯止めに掛かるなら、古い bot のまま動き続ける。
+    口座と strategy_state は DB にあるのでそのまま引き継がれる。
+    ここでは持ち高の取り残しは見ない (更新のときは deploy/setup-bot-server.sh が先に check で見ている)"""
+    now, mode = app.clock(), app.settings.mode
+    try:
+        bots = load()
+        errors = live_errors(bots_for_mode(bots, mode)) if mode == "live" else []
+        if errors:
+            raise ValueError("; ".join(errors))
+    except Exception as e:  # noqa: BLE001
+        msg = f"reload failed (古い bot のまま動きます): {type(e).__name__}: {e}"
+        _log(f"{msg}\n{traceback.format_exc()}")
+        await app.store.add_event(None, "error", msg, now)
+        await app.runtime(now).notifier.send(f":warning: {msg}")
+        return False
+    build = head()
+    app.replace_bots(bots, build)
+    msg = f"reloaded: build {build[:12]} / {len(app.bots)} bot(s)"
+    _log(msg)
+    await app.store.add_event(None, "info", msg, now)
+    return True
+
+
+async def run_reload(
+    app: App,
+    stop: asyncio.Event,
+    hup: asyncio.Event,
+    lock: asyncio.Lock,
+    reload: Callable[[App], Awaitable[bool]] = reload_bots,
+) -> None:
+    """SIGHUP (hup) が来るたびに、tick の合間 (lock) で読み直す。落ちてもループは止めない"""
+    stopped = asyncio.ensure_future(stop.wait())
+    try:
+        while not stop.is_set():
+            asked = asyncio.ensure_future(hup.wait())
+            await asyncio.wait([stopped, asked], return_when=asyncio.FIRST_COMPLETED)
+            if not asked.done():
+                asked.cancel()
+                return
+            hup.clear()
+            async with lock:
+                try:
+                    await reload(app)
+                except Exception:  # noqa: BLE001
+                    _log(f"reload failed:\n{traceback.format_exc()}")
+    finally:
+        stopped.cancel()
 
 
 # ---- HTTP ----
@@ -268,16 +412,37 @@ async def cmd_run(mode: str, db_path: str, host: str, port: int) -> int:
     app = App(bots, make_settings(mode), db, UrllibHttp(), build=build)
 
     stop = asyncio.Event()
+    hup = asyncio.Event()
+    # 毎分の 1 回・高頻度の 1 回・リロードは、互いの途中に割り込まない
+    lock = asyncio.Lock()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    # ハンドラは合図を立てるだけ。読み直しは run_reload が tick の合間に行う
+    loop.add_signal_handler(signal.SIGHUP, hup.set)
     server = await asyncio.start_server(lambda r, w: handle_conn(app, r, w), host, port)
-    _log(f"[{mode}] build {build[:12]} / {len(app.bots)} bot(s) / db {db_path} / http://{host}:{port}")
+    _log(f"[{mode}] build {build[:12]} / {len(app.bots)} bot(s) ({len(app.fast_bots)} 高頻度) / db {db_path} / http://{host}:{port}")
+
+    async def until_done(coro: Awaitable[None]) -> None:
+        # どれかが落ちたら、残りも回の合間で終わらせる (発注の途中で打ち切らない)
+        try:
+            await coro
+        finally:
+            stop.set()
+
     try:
-        await run_schedule(app, stop)
+        results = await asyncio.gather(
+            until_done(run_schedule(app, stop, lock)),
+            until_done(run_fast(app, stop, lock)),
+            until_done(run_reload(app, stop, hup, lock)),
+            return_exceptions=True,
+        )
     finally:
         server.close()
         db.conn.close()
+    for r in results:
+        if isinstance(r, BaseException):
+            raise r
     _log("stopped")
     return 0
 

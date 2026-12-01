@@ -18,6 +18,7 @@ from tbf.market.hyperliquid import INFO_URL
 from tbf.worker.brokers import BinanceBroker, Broker, PaperBroker, RoutingBroker, UnsupportedBroker
 from tbf.worker.dashboard import RANGES, BotSummary, drawdown_curve, render_bot_page, render_dashboard
 from tbf.worker.db import DB
+from tbf.worker.fast import FastCache, fast_tick
 from tbf.worker.notify import Notifier
 from tbf.worker.ops import EXECUTION_WINDOW_MS, execution_summary, health, render_metrics, unmanaged_positions
 from tbf.worker.runner import Runtime, bots_for_mode, daily_report, fetch_prices, halt, tick
@@ -89,10 +90,23 @@ class App:
         self.settings = settings
         self.build = build
         self.clock = clock or (lambda: int(time.time() * 1000))
-        self.bots = bots_for_mode(bots, settings.mode)
+        self.fast_cache: FastCache = {}
+        self.replace_bots(bots, build)
         self.store = Store(db)
         self.http = http
         self.markets = markets or default_markets(http, settings.coinbase_url, settings.hyperliquid_url)
+
+    def replace_bots(self, bots: Sequence[Bot], build: str) -> None:
+        """bot の定義を差し替える (起動時と、VPS のリロード)。口座や strategy_state は DB にあるので引き継がれる"""
+        self.build = build
+        # ダッシュボード・API・halt/resume・日次レポート・取り残しの検出は全部の bot が対象
+        self.bots = bots_for_mode(bots, self.settings.mode)
+        # 動かす経路は分ける: 高頻度 bot (interval) は fast_scheduled だけ、それ以外は毎分 tick だけ。
+        # 両方で動かすと同じ bot が二重に発注する
+        self.fast_bots = [b for b in self.bots if b.interval is not None]
+        self.tick_bots = [b for b in self.bots if b.interval is None]
+        # 足のキャッシュは bot の定義 (銘柄・足・lookback) に依るので捨てる
+        self.fast_cache.clear()
 
     def _broker(self) -> Broker:
         s = self.settings
@@ -127,7 +141,7 @@ class App:
             await self._report_unmanaged(rt)
             return
         started = self.clock()
-        errors = await tick(self.bots, rt)
+        errors = await tick(self.tick_bots, rt)
         # bot が 0 個でも記録する (Worker 自体が動いていることの証明)
         await self.store.save_heartbeat(now, self.build, len(self.bots), errors, self.clock() - started, started - now)
         if self.settings.heartbeat_url:
@@ -135,6 +149,11 @@ class App:
                 await self.http.request("GET", self.settings.heartbeat_url)
             except Exception as e:  # noqa: BLE001
                 print("heartbeat ping failed", e)
+
+    async def fast_scheduled(self, now: int, due: Sequence[Bot]) -> None:
+        """高頻度 bot の 1 回分 (VPS のループから呼ぶ)。now はその回の予定時刻 (ms)。
+        heartbeat は書かない (/healthz が見るのは毎分 tick)"""
+        await fast_tick(due, self.runtime(now), self.fast_cache)
 
     async def _report_unmanaged(self, rt: Runtime) -> None:
         """デプロイから外れたのに持ち高が残っている bot を毎日知らせる"""
@@ -249,7 +268,7 @@ class App:
                 )
             return _json(out)
         if method == "POST" and parts[1:] == ["tick"]:
-            await tick(self.bots, self.runtime(now))
+            await tick(self.tick_bots, self.runtime(now))  # 高頻度 bot は VPS のループだけが動かす
             return _json({"ok": True})
         if method == "GET" and parts[1:] == ["events"]:
             return _json(await self.store.events(None, 100))

@@ -75,7 +75,7 @@ cd /opt/trade-bot-factory/deploy/monitoring && sudo docker compose -f docker-com
 | 入口 | `tbf/server/` | sqlite / 毎分のループ / 小さな HTTP サーバーで `tbf.worker` を動かす (`docs/vps.md`) |
 | チェック | `scripts/check_bots.py` | bot の読み込み・価格の取得元・live 対応を、動かす前に確かめる (CI) |
 
-フレームワークは **標準ライブラリだけ** で書かれていて、サーバーでもローカルでも同じコードが動きます。
+フレームワークは今のところ **標準ライブラリだけ** で書かれていて、サーバーでもローカルでも同じコードが動きます (依存の足し方は [docs/vps.md](docs/vps.md) の「依存を足す」)。
 戦略関数は「銘柄ごとの目標の持ち高 (資産に対する比率, マイナスはショート)」を返すだけです。
 差分の発注、取引所間の資金配分、手数料・スリッページ、ファンディング、証拠金と清算はフレームワーク側が行うので、
 1 銘柄のトレンドフォローからデルタニュートラル・ペアトレードまで、同じ形でバックテスト → paper → live に進めます。
@@ -83,7 +83,7 @@ cd /opt/trade-bot-factory/deploy/monitoring && sudo docker compose -f docker-com
 ## bot の追加
 
 ```bash
-python scripts/new_bot.py my_bot        # bots/_template からコピー
+python scripts/new_bot.py my_bot        # bots/_template からコピー (--fast を付けると高頻度 bot。下)
 ```
 
 1 銘柄の現物 bot は `symbol` だけで書けます:
@@ -160,6 +160,7 @@ bot = Bot(
 | 複数銘柄 | `series(別名)` `closes_of(別名)` `holding(別名)` `weight(別名)` (現在の比率) |
 | 先物 | `funding(別名)` (ファンディング履歴) `funding_apr(別名, 時間)` (平均を年率 % で) |
 | 共通 | `time` `equity` `cash` `leverage` `neutral_weight()` `params` `state` (実行をまたいで保存される dict) `mode` |
+| いまの値段 | `price` (主銘柄) `prices` (別名 -> 値段)。実行時点の値段 (バックテストでは確定足の終値) |
 | 気配 | `fills` (前回の実行のあとに約定した気配) |
 
 **銘柄**: `spot("ETHUSDT")` (Binance 現物), `perp("ETH")` (Hyperliquid 無期限先物)。
@@ -190,7 +191,12 @@ JPY 建てで `tbf/market/` に取り込みがないこと、Binance は地域�
 (`x2_multicoin` もここで止まっています。足りないものは `docs/ops.md` の「x2_multicoin を本番に出すには」)。
 未対応の銘柄を含む bot を `deploy=["live"]` にすると、CI のチェックとサーバーの起動前チェックで止まります。
 
-> bot では標準ライブラリと `tbf` だけを使ってください (サーバーには依存を入れていません。numpy / pandas は使えません)。
+> bot で使えるのは、標準ライブラリ・`tbf`・`pyproject.toml` にある依存だけです (今は依存なし。足し方は [docs/vps.md](docs/vps.md) の「依存を足す」)。
+
+**高頻度 bot**: `Bot(..., interval=5)` のように秒数を付けると、確定足ごとではなく 5 秒ごとに戦略が呼ばれます
+(`python scripts/new_bot.py my_bot --fast` でひな形)。いまの値段は `ctx.price` / `ctx.prices["別名"]`、足は今まで通り `ctx.candles`。
+1 秒未満は不可、気配は未対応、
+バックテストは足ごとの近似です。詳しくは [docs/vps.md](docs/vps.md) の「高頻度 bot」。
 
 ### 推奨フロー
 

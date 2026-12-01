@@ -2,9 +2,10 @@
 # main が進んでいたら bot を更新する。trade-bot-update.timer が 5 分おきに root で動かす
 # (有効にするのは: sudo AUTO_UPDATE=on bash deploy/setup-bot-server.sh)。
 # このサーバーから GitHub を見に行くだけなので、外から入る口も GitHub に置く鍵も要らない。
-#   - 更新そのものは setup-bot-server.sh (チェック → 再起動 → tick 完了の確認 → だめなら直前の版に戻す)
+#   - 更新そのものは setup-bot-server.sh (チェック → 再起動 → tick 完了の確認 → だめなら直前の版に戻す)。
+#     bots/ だけの変更なら、再起動の代わりに止めずに読み直す (どちらにするかは setup-bot-server.sh が決める)
 #   - 失敗した版は二度試さない。main が次に進んだら、また試す
-#   - 文書だけの変更では再起動しない
+#   - 文書だけの変更では何もしない
 set -euo pipefail
 
 BRANCH="${BRANCH:-main}"
