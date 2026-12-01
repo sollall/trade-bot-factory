@@ -1,0 +1,83 @@
+"""
+bots/ の本物の paper bot を全部、本番と同じ組み立て (tbf.server の migration + App) で 1 tick 動かす。
+通信だけを偽物にする。bot を足したら、その bot が要る価格をここの偽物にも足す。
+"""
+
+import json
+from urllib.parse import parse_qs, urlparse
+
+from tbf.registry import bot_ids, load_bot
+from tbf.server.__main__ import MINUTE_CRON, migrate
+from tbf.worker.app import App, Settings
+from tbf.worker.db import SqliteDB
+from tbf.worker.runner import bots_for_mode
+
+# paper で動かす bot は bots/ から導出する (直書きすると bot を増やすたびに落ちる)
+PAPER_BOTS = sorted(i for i in bot_ids() if "paper" in load_bot(i).deploy)
+HOUR = 3_600_000
+NOW = 1_800_000_000_000 // HOUR * HOUR + 30_000
+
+
+class FakeExchanges:
+    """Coinbase と Hyperliquid の公開 API の偽物 (tbf.http.Http)"""
+
+    async def request(self, method, url, headers=None, body=None):
+        if "hyperliquid" in url:
+            req = json.loads(body)
+            cur = NOW // HOUR * HOUR
+            if req["type"] == "allMids":
+                return 200, json.dumps({"ETH": "3000", "BTC": "60000", "SOL": "150", "LINK": "15", "AVAX": "25"})
+            if req["type"] == "candleSnapshot":
+                q = req["req"]
+                step = {"5m": 300_000}.get(q["interval"], HOUR)  # 5 分足の bot (x2_multicoin) もいる
+                rows = [
+                    {"t": t, "o": "3000", "h": "3001", "l": "2999", "c": "3000", "v": "1"}
+                    for t in range(q["startTime"] // step * step, cur, step)
+                ]
+                return 200, json.dumps(rows)
+            if req["type"] == "fundingHistory":
+                rows = [
+                    {"coin": "ETH", "fundingRate": "0.00003", "premium": "0", "time": t}
+                    for t in range(req["startTime"] // HOUR * HOUR + HOUR, req["endTime"] + 1, HOUR)
+                ][:500]
+                return 200, json.dumps(rows)
+        if "/ticker" in url:  # Coinbase: /products/BTC-USD/ticker
+            return 200, json.dumps({"price": "3000"})
+        if "/candles" in url:  # Coinbase: /products/BTC-USD/candles?granularity=3600&start=&end=
+            q = parse_qs(urlparse(url).query)
+            g, start, end = (int(q[k][0]) for k in ("granularity", "start", "end"))
+            # 新しい順・[時刻(秒), 安値, 高値, 始値, 終値, 出来高]。右肩上がりの系列にする
+            times = list(range(end // g * g, start - 1, -g))
+            return 200, json.dumps([[t, "1", "1", "1", str(3000 + (t - times[-1]) // g), "1"] for t in times])
+        return 404, ""
+
+
+def make_app():
+    db = SqliteDB()
+    migrate(db)
+    bots = bots_for_mode([load_bot(i) for i in bot_ids()], "paper")
+    return App(bots, Settings(mode="paper", admin_token="t"), db, FakeExchanges(), build="abc"), db
+
+
+async def test_every_paper_bot_runs_one_tick_without_errors():
+    app, db = make_app()
+    assert (await app.handle("GET", "http://s/healthz", {})).status == 503  # まだ tick が動いていない
+    await app.scheduled(MINUTE_CRON, NOW)
+
+    rows = await db.query("SELECT bot_id, status, portfolio, halt_reason FROM bot_state ORDER BY bot_id")
+    assert [r["bot_id"] for r in rows] == PAPER_BOTS
+    assert not await db.query("SELECT * FROM events WHERE level='error'")
+    assert all(r["halt_reason"] is None for r in rows)
+    pf = {r["bot_id"]: json.loads(r["portfolio"]) for r in rows}
+    # 上昇トレンドのデータなので sma_cross は買っている
+    assert pf["sma_cross"]["positions"]["BTCUSDT"][0] > 0
+    # ファンディング年率 26% なので両方ともヘッジ建て
+    for b in ("eth_funding_carry", "eth_funding_hedged"):
+        assert pf[b]["positions"]["spot"][0] == -pf[b]["positions"]["perp"][0]
+
+    hb = (await db.query("SELECT * FROM heartbeat"))[0]
+    assert hb["build"] == "abc" and hb["bots"] == len(PAPER_BOTS)
+
+    res = await app.handle("GET", "http://s/api/bots", {"authorization": "Bearer t"})
+    assert res.status == 200 and {b["id"] for b in json.loads(res.body)} == set(PAPER_BOTS)
+    assert (await app.handle("GET", "http://s/", {})).status == 401

@@ -1,7 +1,13 @@
 # 価格データの取得元
 
-バックテストと Worker (paper / live) が「どこの価格を見ているか」と、その選択の理由。
+バックテストと本番 (paper / live) が「どこの価格を見ているか」と、その選択の理由。
 TRA-81 で paper の 6 bot が全滅した件の調査結果をまとめてある。
+
+> **この文書の実測は Cloudflare Workers で動かしていた頃のものです。** いまは VPS だけで動かしています
+> (`docs/vps.md`)。「Workers から届かない」は VPS にはそのまま当てはまりませんが、**Binance を価格の取得元に
+> しない決まり (`UNREACHABLE_FROM_WORKERS`) はまだ残しています。** 外すなら、先に VPS から届くことを
+> `python -m tbf.server check --net` で確かめてからです (Binance は US の IP に 451 を返します)。
+> 文中の `worker/entry.py`・`JsHttp`・`wrangler` は、もうリポジトリにありません。
 
 ## 前提: 発注先と価格の取得元は別
 
@@ -22,9 +28,9 @@ TRA-81 で paper の 6 bot が全滅した件の調査結果をまとめてあ�
 「gmo の価格取得が未実装」と診断していたが、実際には全 bot の `price_venue` は
 `binance` か `hyperliquid` で、未実装の取得元は 1 件もなかった。
 
-デプロイ前に `scripts/build_worker.py` の `price_errors()` が
+`scripts/check_bots.py` の `price_errors()` が
 全 bot の `price_venue` を `tbf.market.MARKET_VENUES` と突き合わせるので、
-取得元のない bot はビルドで落ちる。
+取得元のない bot は CI で落ちる。
 
 ## Cloudflare Workers から Binance は使えない
 

@@ -1,4 +1,4 @@
-"""Cloudflare に依存しない Worker 本体。entry.py から DB と HTTP を注入して使う"""
+"""bot を動かす本体。入口 (tbf/server) から DB と HTTP を注入して使う"""
 
 from __future__ import annotations
 

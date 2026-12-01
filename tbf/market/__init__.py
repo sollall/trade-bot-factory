@@ -17,12 +17,12 @@ class VenueMarket(Protocol):
 
 #: 価格・足を取れる取引所。bot の instruments の price_venue はここにある名前でなければならない
 #: (発注先の venue は別。国内業者で建てて価格は海外で見る、という組み合わせがある)。
-#: scripts/build_worker.py がデプロイ前に突き合わせる。
+#: scripts/check_bots.py がデプロイ前に突き合わせる。
 MARKET_VENUES = ("coinbase", "hyperliquid", "binance")
 
 #: Cloudflare Workers から安定して取れない取得元。手元 (バックテスト) からは 200 で取れるので、
 #: バックテストは通るのに本番だけ毎 tick 落ちる、という形でしか表に出ない (TRA-81)。
-#: ここにある取得元を price_venue にした bot は scripts/build_worker.py がデプロイ前に落とす。
+#: ここにある取得元を price_venue にした bot は scripts/check_bots.py がデプロイ前に落とす。
 #: 実測と理由は docs/market-data.md。
 UNREACHABLE_FROM_WORKERS = ("binance",)
 

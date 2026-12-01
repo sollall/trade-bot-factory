@@ -1,23 +1,21 @@
 # VPS (AWS など) で bot を動かす
 
-Cloudflare Workers の代わりに、常時起動のサーバー 1 台で同じ bot を動かせます。
-中身 (`tbf/worker/`) は Cloudflare と同じで、入口だけが違います。
+常時起動のサーバー 1 台で bot を動かします。入口は `python -m tbf.server`、中身は `tbf/worker/` です。
 
-| | Cloudflare | VPS |
-|---|---|---|
-| 入口 | `worker/entry.py` | `python -m tbf.server` |
-| DB | D1 | sqlite ファイル (`/var/lib/trade-bot-<mode>/bot.sqlite`) |
-| 毎分の実行 | cron | サーバー内のループ (毎分 0 秒) |
-| 設定・鍵 | wrangler の vars / secrets | `/etc/trade-bot/<mode>.env` (root だけ読める) |
-| デプロイ | main へのマージで自動 (GitHub Actions) | サーバーでスクリプトを実行。自動更新を有効にすれば、サーバーが main を見に行って更新 |
-| 外に出る IP | 共有で毎回変わる | 固定にできる (取引所の鍵を IP で制限できる) |
+| | |
+|---|---|
+| DB | sqlite ファイル (`/var/lib/trade-bot-<mode>/bot.sqlite`) |
+| 毎分の実行 | サーバー内のループ (毎分 0 秒) |
+| 設定・鍵 | `/etc/trade-bot/<mode>.env` (root だけ読める) |
+| 更新 | サーバーでスクリプトを実行。自動更新を有効にすれば、サーバーが main を見に行って更新 |
+| 外に出る IP | 固定にできる (取引所の鍵を IP で制限できる) |
 
 **先に知っておくこと**
 
-- **DB は Cloudflare と別**です。VPS の bot は `capital` からの新しい口座で始まり、Cloudflare 側の成績・持ち高は引き継ぎません。
-- **同じ bot を Cloudflare と VPS の両方で live にしない。** 同じ取引所口座に二重に発注します。
-  live を VPS に移すなら、Cloudflare 側を手仕舞って止めてから (手順は下)。paper は両方で動かして構いません。
-- 既定では、main にマージしても VPS は更新されません。自動更新を有効にすると、**main へのマージが VPS の更新にもなります** (下の「自動更新」)。
+- paper と live は別のサービス・別の DB です。bot の口座は `capital` から始まります。
+- **同じ bot を 2 台のサーバーで live にしない。** 同じ取引所口座に二重に発注します。
+- 既定では、main にマージしても VPS は更新されません。自動更新を有効にすると、**main へのマージが VPS の更新になります** (下の「自動更新」)。
+- サーバーは 1 台です。落ちたら全部止まるので、`HEARTBEAT_URL` で外から見張ってください (`docs/ops.md`)。
 
 ## AWS で用意するもの
 
@@ -45,7 +43,7 @@ systemd のサンドボックス (`deploy/trade-bot@.service`)、起動、新し
 そのあと設定を書いて再起動:
 
 ```bash
-sudo nano /etc/trade-bot/paper.env        # ADMIN_TOKEN, WEBHOOK_URL など (Cloudflare の secrets と同じ名前)
+sudo nano /etc/trade-bot/paper.env        # ADMIN_TOKEN, WEBHOOK_URL など
 sudo systemctl restart trade-bot@paper
 cd /opt/trade-bot-factory && sudo -u tradebot python3 -m tbf.server check --mode paper --net   # 価格の取得元に届くか
 ```
@@ -59,7 +57,7 @@ curl -s http://127.0.0.1:8787/healthz                 # サーバーの中から
 ssh -L 8787:127.0.0.1:8787 ubuntu@<サーバー>          # 手元から。http://localhost:8787/ でダッシュボード
 ```
 
-エンドポイントは Cloudflare と同じです (README の「監視」)。`HEARTBEAT_URL` を設定すると、サーバーごと落ちたことも外から分かります。
+エンドポイントは README の「監視」にあります。`HEARTBEAT_URL` を設定すると、サーバーごと落ちたことも外から分かります。
 
 ## Grafana で見る
 
@@ -139,7 +137,7 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
 `/healthz` で新しい版の tick 完了を確認。確認できなければ直前の版に戻して再起動し、失敗で終わります。
 
 - 再起動は tick の合間に行われます (発注の途中では止めません)。止まるのは数秒で、次の分の tick には間に合います。
-- bot を消す・`deploy` から外す・別名を変えるときのルールは Cloudflare と同じ (`docs/ops.md`)。持ち高が残っていると
+- bot を消す・`deploy` から外す・別名を変えるときのルールは `docs/ops.md`。持ち高が残っていると
   live はチェックで止まります (paper は警告)。**更新の前に**、今動いている版で手仕舞ってください:
   ```bash
   curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:8788/api/bots/<id>/halt?flatten=true"
@@ -159,7 +157,7 @@ journalctl -u trade-bot-update -n 100             # 何をしたか
 サーバーから取りに行くだけなので、外から入る口を開ける必要も、GitHub に鍵を置く必要もありません。
 
 - **失敗したら直前の版に戻り、その版は二度試しません。** main が次に進んだら、また試します。結果は `WEBHOOK_URL` に通知します。
-- **文書だけの変更では再起動しません** (`*.md`・`docs/`・`.claude/`・`.github/`)。Cloudflare と違い、`deploy/` の変更は反映します。
+- **文書だけの変更では再起動しません** (`*.md`・`docs/`・`.claude/`・`.github/`)。`deploy/` の変更は反映します。
 - **手動で版を指定して戻したとき** (`REF=<commit>`) は、main が次に進むまで自動更新は保留になります。
   直したコミットを main に入れれば、また自動で進みます。
 - **GitHub Actions のテストは待ちません。** main に入った時点で更新します。テストは PR の CI で通してからマージしてください。
@@ -169,9 +167,7 @@ journalctl -u trade-bot-update -n 100             # 何をしたか
 
 ## live を VPS で動かす前に
 
-1. **Cloudflare 側の live を先に片付ける。** 動かしたい bot を Cloudflare の live で手仕舞って止め、
-   `deploy` の扱いを決める (bot の `deploy` は Cloudflare と VPS で共通なので、`"live"` を残すと Cloudflare でも動きます)。
-   ここは人間が決めて実行してください。
+1. **live にする bot を決める。** `deploy` に `"live"` がある bot が全部動きます。ここは人間が決めてください。
 2. Binance の API キーを作る: **出金権限なし、VPS の固定 IP に制限。**
 3. live を足して実行し、鍵を書く:
    ```bash
@@ -186,7 +182,7 @@ live を外すときは、手仕舞ってから `sudo systemctl disable --now tr
 
 ## バックアップ
 
-口座・約定・資産推移は sqlite ファイル 1 つです。D1 のような巻き戻しは無いので、自分で取ります:
+口座・約定・資産推移は sqlite ファイル 1 つです。巻き戻しの仕組みは無いので、自分で取ります:
 
 ```bash
 sudo -u tradebot sqlite3 /var/lib/trade-bot-live/bot.sqlite ".backup /var/lib/trade-bot-live/backup.sqlite"   # apt install sqlite3

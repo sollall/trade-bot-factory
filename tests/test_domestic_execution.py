@@ -9,7 +9,7 @@ TRA-57。見張るのは次の3つ。
 
 import pytest
 
-from scripts import build_worker as build
+from scripts import check_bots as build
 from tbf import Bot, Fees, Risk, perp, spot
 from tbf.backtest.data import load_bot_data
 from tbf.backtest.engine import backtest

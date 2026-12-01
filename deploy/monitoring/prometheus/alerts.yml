@@ -1,5 +1,5 @@
 # Prometheus の UI (Alerts) と Grafana で見える。通知まで飛ばすなら Alertmanager を足すか、
-# Grafana Alerting でこれと同じ式を使う。Worker 停止の検知は Uptime Kuma (/healthz) でも行う。
+# Grafana Alerting でこれと同じ式を使う。サーバーごと落ちたことの検知は HEARTBEAT_URL で行う (docs/ops.md)。
 groups:
   - name: trade-bot
     rules:

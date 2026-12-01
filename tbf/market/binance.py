@@ -4,7 +4,7 @@
 (403 / 451 地域制限)、Worker では約半分の tick で価格が取れない。本番・バックテストの
 現物の取得元は Coinbase (tbf/market/coinbase.py)。このモジュールは手元での比較・調査用に
 残してあり、tbf.market.UNREACHABLE_FROM_WORKERS に入っているので bot の price_source に
-すると scripts/build_worker.py がデプロイ前に落とす。実測は docs/market-data.md (TRA-81)。
+すると scripts/check_bots.py がデプロイ前に落とす。実測は docs/market-data.md (TRA-81)。
 """
 
 from __future__ import annotations

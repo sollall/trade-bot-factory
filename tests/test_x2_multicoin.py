@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import build_worker as build
+from scripts import check_bots as build
 from tbf import Bot, Context, Decision, Fees, Quote, Risk, perp, spot
 from tbf.backtest.engine import backtest
 from tbf.core.bot import normalize_quotes, normalize_targets

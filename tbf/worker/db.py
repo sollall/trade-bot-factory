@@ -1,7 +1,8 @@
-"""DB の抽象。Cloudflare では D1、テストでは sqlite3 を使う"""
+"""DB の抽象。実装は sqlite3"""
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any, Protocol, Sequence
 
 
@@ -14,11 +15,7 @@ class DB(Protocol):
 
 
 class SqliteDB:
-    """テスト / ローカル用 (Pyodide では sqlite3 が標準で読み込めないので遅延 import)"""
-
     def __init__(self, path: str = ":memory:") -> None:
-        import sqlite3
-
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
 

@@ -27,7 +27,7 @@ BTC は合図に使うだけで売買しない (instruments に入れてある�
 【本番 (live) について】 deploy は ["paper"] だけ。オーナーは live も希望しているが、いまのフレームワークは
 Hyperliquid 先物の本番発注 (板に指値を置く・取り消す・約定を照合する) を持っていない
 (tbf/worker/brokers.py の LIVE_SUPPORTED は Binance 現物の成行だけ)。"live" を足すと
-scripts/build_worker.py が止まり、他の bot のデプロイも巻き込む。発注が実装されたら deploy に "live" を
+scripts/check_bots.py が止まり、他の bot のデプロイも巻き込む。発注が実装されたら deploy に "live" を
 足すだけで同じ大きさ・同じ歯止めで動くよう、下の資金と上限は本番を想定した小さい値にしてある。
 """
 

@@ -1,12 +1,11 @@
 """
-常時起動サーバー (VPS) で Worker 本体を動かす。Cloudflare の入口 (worker/entry.py) の代わりで、
-D1 の代わりに sqlite ファイル、cron の代わりに毎分のループ、fetch の代わりに小さな HTTP サーバーを使う。
-中身 (tbf.worker.app.App) は Cloudflare と同じ。
+常時起動サーバー (VPS) で bot を動かす入口。DB は sqlite ファイル、毎分のループで tick を回し、
+小さな HTTP サーバーでダッシュボードと API を出す。中身は tbf.worker.app.App。
 
   python -m tbf.server check --mode paper [--db bot.sqlite] [--net]   bot の読み込み・持ち高の取り残し・(--net) 外への到達
   python -m tbf.server run   --mode paper --db bot.sqlite             起動 (未適用の migration を当ててから動く)
 
-環境変数: Cloudflare の vars / secrets と同じ名前 (ADMIN_TOKEN, WEBHOOK_URL, BINANCE_API_KEY, ...)。
+環境変数: ADMIN_TOKEN, WEBHOOK_URL, BINANCE_API_KEY, ... (docs/vps.md)。
           HOST (既定 127.0.0.1) と PORT (既定 8787) はこのサーバーだけのもの。
 設置は deploy/setup-bot-server.sh、手順は docs/vps.md。
 """
@@ -99,7 +98,7 @@ def migrate(db: SqliteDB, directory: Path = MIGRATIONS_DIR) -> list[str]:
 
 
 def live_errors(bots: Sequence[Bot]) -> list[str]:
-    """scripts/build_worker.py と同じ歯止め: 本番発注に未対応の銘柄を live で動かさない"""
+    """scripts/check_bots.py と同じ歯止め: 本番発注に未対応の銘柄を live で動かさない"""
     return [
         f"bots/{b.id}: {alias} ({inst}) は本番発注に未対応のため live にできません"
         for b in bots
@@ -109,7 +108,7 @@ def live_errors(bots: Sequence[Bot]) -> list[str]:
 
 
 def leftover_errors(mode: str, bots: Sequence[Bot], db_path: str, allow: set[str]) -> list[str]:
-    """scripts/deploy_guard.py preflight と同じ歯止め: 持ち高を残したまま bot を外さない"""
+    """持ち高を残したまま bot を外さない"""
     if not Path(db_path).exists():
         return []
     db = SqliteDB(db_path)
@@ -161,7 +160,7 @@ async def net_errors(mode: str, bots: Sequence[Bot], settings: Settings) -> list
 
 
 async def fire(app: App, scheduled_ms: int, cron: str) -> None:
-    """1 回分。落ちてもループは止めない (Cloudflare の cron が次の分にまた動くのと同じ)"""
+    """1 回分。落ちてもループは止めない (次の分にまた動く)"""
     try:
         await app.scheduled(cron, scheduled_ms)
     except Exception:  # noqa: BLE001
@@ -246,7 +245,7 @@ async def cmd_check(mode: str, db_path: Optional[str], allow: set[str], net: boo
         errors += await net_errors(mode, bots, make_settings(mode))
     for e in errors:
         print("error: " + e)
-    # paper の取り残しは警告だけ (Cloudflare のデプロイと同じ扱い)
+    # paper の取り残しは警告だけ
     for e in leftovers:
         print(("error: " if mode == "live" else "warning: ") + e)
     if leftovers:

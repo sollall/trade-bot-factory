@@ -288,7 +288,7 @@ async def test_live_unsupported_venue_errors_without_trading():
 
 
 def test_build_rejects_live_bot_on_unsupported_venue():
-    spec = importlib.util.spec_from_file_location("build_worker", ROOT / "scripts" / "build_worker.py")
+    spec = importlib.util.spec_from_file_location("check_bots", ROOT / "scripts" / "check_bots.py")
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
     ok = Bot(id="ok", symbol="BTCUSDT", timeframe="1h", lookback=1, capital=1, deploy=["paper", "live"], strategy=lambda c: None)

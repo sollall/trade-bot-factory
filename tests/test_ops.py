@@ -1,15 +1,10 @@
 import json
-import subprocess
-import sys
-from pathlib import Path
 
 from tbf import Bot
 from tbf.worker.app import App, Settings
 from tbf.worker.ops import STALE_MS, open_positions, unknown_instruments, unmanaged_positions
 
 from test_worker import NOW, FakeHttp, FakeMarket, carry_bot, make_db, single_bot
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def make_app(bots, db, http=None, **settings):
@@ -94,28 +89,6 @@ def test_open_positions_formats():
         {"bot_id": "gone_open", "portfolio": json.dumps({"positions": {"a": [-1, 1]}})},
     ]
     assert unmanaged_positions(rows, ["kept"]) == {"gone_open": {"a": -1.0}}
-
-
-def run_guard(*args):
-    return subprocess.run([sys.executable, str(ROOT / "scripts" / "deploy_guard.py"), *args], capture_output=True, text=True)
-
-
-def test_preflight(tmp_path):
-    rows = tmp_path / "rows.json"
-    # wrangler d1 execute --json の形
-    rows.write_text(json.dumps([{"results": [
-        {"bot_id": "sma_cross", "status": "running", "portfolio": json.dumps({"positions": {"BTCUSDT": [1, 1]}}), "qty": 0},
-        {"bot_id": "removed_bot", "status": "running", "portfolio": json.dumps({"positions": {"x": [3, 1]}}), "qty": 0},
-    ], "success": True}]))
-    # live に出ている bot はないので、どちらも live からは外れる扱い
-    r = run_guard("preflight", "--mode", "live", "--rows", str(rows))
-    assert r.returncode == 1 and "removed_bot" in r.stdout and "sma_cross" in r.stdout
-    assert run_guard("preflight", "--mode", "live", "--rows", str(rows), "--allow", "removed_bot,sma_cross").returncode == 0
-    # paper は sma_cross を管理しているので removed_bot だけ。paper は警告のみ
-    r = run_guard("preflight", "--mode", "paper", "--rows", str(rows))
-    assert r.returncode == 0 and "removed_bot" in r.stdout and "sma_cross は" not in r.stdout
-    rows.write_text("[]")
-    assert run_guard("preflight", "--mode", "live", "--rows", str(rows)).returncode == 0
 
 
 def test_unknown_instruments():
