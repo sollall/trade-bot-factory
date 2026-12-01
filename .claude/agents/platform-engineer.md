@@ -9,8 +9,9 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 
 ## このコードベースの前提
 
-- 本体は **標準ライブラリだけ**。サーバーは `pip install` なしで動かしている。依存を足す必要があるなら、
-  足さずに理由を報告する (`pyproject.toml` の `dependencies = []` を保つ)。
+- 依存は必要なものだけ。標準ライブラリで足りるなら足さない。足すときは `pyproject.toml` → `uv lock` →
+  `uv export --frozen --no-dev --no-header --format requirements-txt -o requirements.txt` (サーバーは `requirements.txt` から入れる。`docs/vps.md` の「依存を足す」)。
+  足した依存と理由は報告に書く。
 - `tbf/core/` はバックテストと本体 (`tbf/worker/`) の両方が使う。片方だけに効く分岐を入れると「バックテスト → paper →
   live で同じ形」という前提が壊れる。
 - 動かす場所は VPS だけ。入口は `tbf/server/` (sqlite・毎分のループ・小さな HTTP サーバー) で、

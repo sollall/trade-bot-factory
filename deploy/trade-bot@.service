@@ -11,7 +11,11 @@ Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
 # ADMIN_TOKEN / WEBHOOK_URL / 取引所の鍵 / PORT はここに書く (root だけ読める)
 EnvironmentFile=/etc/trade-bot/%i.env
-ExecStart=/usr/bin/python3 -m tbf.server run --mode %i --db /var/lib/trade-bot-%i/bot.sqlite
+# 依存を入れた venv (/opt/trade-bot-venv) の Python で起動する (deploy/run-bot.sh)
+ExecStart=/bin/sh /opt/trade-bot-factory/deploy/run-bot.sh %i
+# bots/ だけの更新は、止めずに読み直す (SIGHUP。tick の合間に差し替わる)。setup-bot-server.sh は
+# 「入っている unit にこの行があるか」で、動いているプロセスが SIGHUP を知っているかを判断する
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=10
 # 停止の合図は tick の合間にだけ受ける。発注の途中で殺さないように待つ

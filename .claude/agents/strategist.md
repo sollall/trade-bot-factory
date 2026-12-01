@@ -18,7 +18,7 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 - 新規は `python scripts/new_bot.py <id>` で `bots/_template` から作る。id はディレクトリ名と同じ (a-z, 0-9, _)。
 - 戦略関数は「銘柄ごとの目標の持ち高比率」を返すだけ。戻り値の意味と `ctx` で使えるものは README の
   「bot の追加」にある。`dict` で返すとき **書いていない銘柄は 0 (手仕舞い)** になる点に注意。
-- import してよいのは標準ライブラリと `tbf` だけ (サーバーに依存を入れていない。numpy / pandas は使えない)。
+- import してよいのは標準ライブラリ・`tbf`・`pyproject.toml` にある依存だけ。新しい依存が要るなら、足さずに理由を添えて伝える (足すのは `platform-engineer`)。
   bot は `bots/<id>/` の中で完結させ、bot 間で共有するモジュールは作らない。
 - 現物レッグの価格は `price_source=("coinbase", "<銘柄>-USD")` を付ける。Binance は価格の取得元に
   使わない決まりで、付け忘れると `check_bots.py` が落とす (経緯は `docs/market-data.md`)。

@@ -47,6 +47,7 @@ def run_step(
         primary=bot.primary,
         leverage=bot.leverage,
         fills=list(fills),
+        prices=dict(prices),
     )
     result = bot.strategy(ctx)
     targets, reason = normalize_targets(bot, result)

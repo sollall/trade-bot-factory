@@ -3,7 +3,8 @@ name = "trade-bot-factory"
 version = "0.1.0"
 description = "売買 bot の工場 (paper / live / backtest)"
 requires-python = ">=3.12"
-# 本体は標準ライブラリのみ
+# 足したら `uv lock` と `uv export --frozen --no-dev --no-header --format requirements-txt -o requirements.txt`。
+# サーバーは requirements.txt から入れる (deploy/setup-bot-server.sh。tests/test_requirements.py が uv.lock と合っているか見る)
 dependencies = []
 
 [dependency-groups]

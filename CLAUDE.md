@@ -19,8 +19,9 @@
 - **`deploy` に `"live"` を足すのは、人間が明示的に指示したときだけ。** 新しい bot は `["paper"]` まで。
 - **歯止めの固定値は変えない。** コードに「採用基準の固定値。変更には人間の承認が必要」とある値
   (`*_carry_breaker` の閾値など) は、変えない・`params` に移さない・スイープしない。
-- **本体は標準ライブラリだけ。** サーバーは `pip install` なしで動かしている (`deploy/setup-bot-server.sh`)。
-  依存を足すなら設置の仕組みごと変えることになるので、人間に確認する。bot が import してよいのは標準ライブラリと `tbf` だけ。
+- **依存は必要なものだけ、`pyproject.toml` 経由で。** 標準ライブラリで足りるなら足さない。足すときは
+  `pyproject.toml` に足す → `uv lock` → `uv export --frozen --no-dev --no-header --format requirements-txt -o requirements.txt`。
+  サーバーは `requirements.txt` (版とハッシュを固定) から入れる (`docs/vps.md`)。bot が import してよいのは、標準ライブラリ・`tbf`・`pyproject.toml` にある依存だけ。
 - **migration は追加だけ。** 列を消す・名前を変えるときの手順は `docs/ops.md`。
 - **bot の削除・`deploy` から外す・instruments の別名の変更は、先に持ち高の手仕舞いが要る。**
   勝手にやらず、必要だと伝える。
