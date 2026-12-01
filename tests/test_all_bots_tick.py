@@ -29,7 +29,8 @@ class FakeExchanges:
                 return 200, json.dumps({"ETH": "3000", "BTC": "60000", "SOL": "150", "LINK": "15", "AVAX": "25"})
             if req["type"] == "candleSnapshot":
                 q = req["req"]
-                step = {"5m": 300_000}.get(q["interval"], HOUR)  # 5 分足の bot (x2_multicoin) もいる
+                # 5 分足の bot (x2_multicoin)・1 分足の高頻度 bot (btc_fast_breakout) もいる
+                step = {"1m": 60_000, "5m": 300_000}.get(q["interval"], HOUR)
                 rows = [
                     {"t": t, "o": "3000", "h": "3001", "l": "2999", "c": "3000", "v": "1"}
                     for t in range(q["startTime"] // step * step, cur, step)
@@ -63,10 +64,16 @@ async def test_every_paper_bot_runs_one_tick_without_errors():
     app, db = make_app()
     assert (await app.handle("GET", "http://s/healthz", {})).status == 503  # まだ tick が動いていない
     await app.scheduled(MINUTE_CRON, NOW)
+    # 高頻度 bot (interval) は毎分 tick では動かない。サーバーのループが呼ぶ入口で 1 回動かす
+    assert app.fast_bots
+    await app.fast_scheduled(NOW, app.fast_bots)
 
     rows = await db.query("SELECT bot_id, status, portfolio, halt_reason FROM bot_state ORDER BY bot_id")
     assert [r["bot_id"] for r in rows] == PAPER_BOTS
     assert not await db.query("SELECT * FROM events WHERE level='error'")
+    # 足が足りないと戦略が呼ばれないまま通ってしまうので、高頻度 bot に「足が足りない」が出ていないことも見る
+    fast_ids = [b.id for b in app.fast_bots]
+    assert not [e for e in await db.query("SELECT * FROM events WHERE level='warn'") if e["bot_id"] in fast_ids]
     assert all(r["halt_reason"] is None for r in rows)
     pf = {r["bot_id"]: json.loads(r["portfolio"]) for r in rows}
     # 上昇トレンドのデータなので sma_cross は買っている
