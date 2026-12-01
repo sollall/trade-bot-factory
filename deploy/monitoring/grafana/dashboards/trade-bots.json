@@ -2,7 +2,7 @@
   "uid": "trade-bot-factory",
   "title": "trade-bot-factory",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -793,6 +793,51 @@
           },
           "expr": "tbf_last_tick_lag_seconds{mode=~\"$mode\"}",
           "legendFormat": "{{mode}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "title": "高頻度 bot: 最後の更新からの経過",
+      "description": "高頻度 bot (interval 付き) が最後に動いてからの秒数。ふだんは interval 以下。伸び続けていたら高頻度のループが止まっている (/healthz は毎分 tick しか見ていない)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 44,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tbf_bot_update_age_seconds{mode=~\"$mode\", bot=~\"$bot\"} and on (mode, bot) tbf_bot_interval_seconds",
+          "legendFormat": "{{mode}} {{bot}}"
         }
       ],
       "fieldConfig": {
