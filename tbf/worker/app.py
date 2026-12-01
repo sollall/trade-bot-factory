@@ -155,6 +155,13 @@ class App:
         heartbeat は書かない (/healthz が見るのは毎分 tick)"""
         await fast_tick(due, self.runtime(now), self.fast_cache)
 
+    def _cancel_resting(self, bot_id: str) -> None:
+        """高頻度 bot が置いている気配 (プロセス内) を取り消す。手動の停止・再開のとき。
+        ふつうは次の回が「停止中」を見て消すが、回と回の間に停止 → 再開されると残ってしまうので、ここでも消す"""
+        st = self.fast_cache.get(bot_id)
+        if st is not None:
+            st.resting.clear()
+
     async def _report_unmanaged(self, rt: Runtime) -> None:
         """デプロイから外れたのに持ち高が残っている bot を毎日知らせる"""
         rows = await self.store.db.query("SELECT bot_id, portfolio, qty FROM bot_state")
@@ -301,6 +308,7 @@ class App:
             if method == "POST" and action == "halt":
                 await self.store.get_or_init(bot, now)
                 flatten = (query.get("flatten") or [""])[0] == "true"
+                self._cancel_resting(bot.id)
                 await halt(bot, "manual", flatten, await self._prices(bot, now), self.runtime(now))
                 return _json({"ok": True, "flatten": flatten})
             if method == "POST" and action == "resume":
@@ -308,6 +316,7 @@ class App:
                 if not row:
                     return _json({"error": "bot has not run yet"}, 400)
                 prices = {a: p for a, p in (await self._prices(bot, now)).items() if p > 0}
+                self._cancel_resting(bot.id)
                 await self.store.resume(bot.id, row.equity(bot, prices), now)
                 await self.store.add_event(bot.id, "info", "resumed", now)
                 return _json({"ok": True})

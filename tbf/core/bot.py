@@ -35,7 +35,8 @@ class Context:
     primary: str
     # bot の先物レバレッジ設定 (現物 + 先物ショートで資金を使い切る比率は leverage / (leverage + 1))
     leverage: float = 1.0
-    # 前回の戦略実行のあとに約定した気配 (Decision.quotes で出した指値)。気配を出さない bot では常に空
+    # 前回の戦略実行のあとに約定した気配 (Decision.quotes で出した指値)。気配を出さない bot では常に空。
+    # 高頻度 bot では、この回の値段で約定したもの
     fills: list[Fill] = field(default_factory=list)
     # 別名 -> 最新価格。Worker では実行時点の値段 (確定足の終値とは限らない)。バックテストでは確定足の終値
     prices: dict[str, float] = field(default_factory=dict)
@@ -88,13 +89,19 @@ class Context:
 
 @dataclass(frozen=True)
 class Quote:
-    """次の足 1 本のあいだ板に置いておく指値 (メイカーの気配)。マーケットメイク用。
+    """次の足 1 本のあいだ (高頻度 bot では次に戦略が呼ばれるまで) 板に置いておく指値 (メイカーの気配)。マーケットメイク用。
 
     目標比率 (weights) と違い、値段と大きさを戦略が決める。約定の判定はフレームワーク側
     (tbf.core.portfolio.quote_fills) で、バックテストと paper で同じ:
       - 次の足の始値がすでに指値を越えていたら置けない (post-only の拒否)
       - 次の足が指値を through_bps だけ突き抜けたら、置いた値段でメイカー約定
     足が終わっても約定しなかった気配は消える (戦略が次の足で出し直す)。
+
+    高頻度 bot (Bot.interval。paper だけ。tbf.worker.fast) では足ではなく回ごとの値段 1 点で同じ判定をする:
+      - 置くとき、いまの値段がすでに指値を越えていたら置けない
+      - 次の回以降、値段が指値を through_bps だけ突き抜けていたら、置いた値段でメイカー約定
+    前の回と同じ (値段, notional, through_bps) を返した側は置いたまま、変えた側は取り消して置き直し。
+    回と回の間の動きは見えないので、約定は足ごとの版より少なめに出る。
     """
 
     # 買い指値 / 売り指値。None ならその側は出さない
@@ -112,7 +119,7 @@ class Decision:
     1 銘柄なら target_exposure (主銘柄の資産比率)、複数銘柄なら weights を使う。
     weights に書いていない銘柄は 0 (手仕舞い) とみなす。
 
-    quotes を渡すと「目標比率まで売買」ではなく「次の足のあいだ気配を置く」になる
+    quotes を渡すと「目標比率まで売買」ではなく「次の足のあいだ (高頻度 bot では次の回まで) 気配を置く」になる
     (別名 -> Quote。書いていない銘柄は気配なし = 持ち高はそのまま)。weights とは併用できない。
     気配を出せるのはバックテストと paper だけ (本番の指値発注は未実装)。
     """

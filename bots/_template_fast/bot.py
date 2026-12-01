@@ -7,14 +7,16 @@ def strategy(ctx: Context):
     #   - 動き方と制限は docs/vps.md の「高頻度 bot」
     #   - 軽く書く。通信しない (前の回が終わるまで次の回は始まらない。長引いた回は飛ぶ)
     #   - バックテストは足ごとの近似 (timeframe の足 1 本に 1 回だけ呼ばれ、足の中の動きは見ない)
-    #   - 気配 (Decision.quotes) は未対応
+    #   - 気配 (Decision.quotes) は paper だけ。置いた指値は「次の回まで」。同じ気配を返し続ければ置いたまま、
+    #     変えれば置き直し。約定は interval ごとの値段で判定し、その回の ctx.fills に入る (docs/vps.md)
     #
     # いまの値段: ctx.price (主銘柄。無ければ None) / ctx.prices["別名"]
     # 確定足:     ctx.candles / ctx.closes / ctx.series("別名")  ※確定足が変わるまで同じ中身
     # 覚えておく: ctx.state (永続化される dict。中身が変わった回だけ DB に書くので、毎回は書き換えない)
     # ほかは bots/_template/bot.py と同じ (ctx.position / ctx.equity / ctx.params / ctx.time ...)
     #
-    # 戻り値も同じ: 数値 / dict / Decision(...) -> 目標の持ち高比率まで売買、None -> 何もしない。
+    # 戻り値も同じ: 数値 / dict / Decision(...) -> 目標の持ち高比率まで売買、None -> 何もしない
+    # (置いてある気配があれば取り消す)。
     # 同じ目標を返し続ければ、差が rebalance_threshold を超えたときだけ発注される
     return None
 

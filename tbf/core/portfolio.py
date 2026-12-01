@@ -125,6 +125,19 @@ def limit_filled(side: Side, limit_price: float, low: float, high: float) -> boo
     return low <= limit_price if side == "buy" else high >= limit_price
 
 
+def post_only_rejected(side: Side, limit_price: float, price: float) -> bool:
+    """指値を置く時点の値段 price がすでに指値を越えているか (越えていたら post-only で置けない)。
+    買いは値段が指値以下、売りは値段が指値以上なら拒否"""
+    return price <= limit_price if side == "buy" else price >= limit_price
+
+
+def limit_pierced(side: Side, limit_price: float, through_bps: float, low: float, high: float) -> bool:
+    """置いてある指値を、値段が through_bps だけ突き抜けたか (触れただけでは、板の順番待ちで約定しないとみなす)。
+    買いは安値が指値 × (1 - through) を下回る、売りは高値が指値 × (1 + through) を上回る"""
+    through = through_bps / 10_000
+    return low < limit_price * (1 - through) if side == "buy" else high > limit_price * (1 + through)
+
+
 def quote_fills(alias: str, quote, bar: Candle, time: int, fees: Fees) -> tuple[list[Fill], int, int]:
     """足 bar のあいだ置いてあった気配 (tbf.core.bot.Quote) の約定。(約定, 出した数, post-only 拒否の数) を返す。
 
@@ -133,19 +146,20 @@ def quote_fills(alias: str, quote, bar: Candle, time: int, fees: Fees) -> tuple[
       - 安値 (売りは高値) が指値を through_bps だけ突き抜けていたら、指値でメイカー約定
         (触れただけでは、板の順番待ちで約定しないとみなす)
     1 回の約定は notional USD (数量 = notional / 指値)、手数料は maker_rate。
+
+    高頻度 bot (tbf.worker.fast) は足ではなく回ごとの値段で、同じ 2 つの判定
+    (post_only_rejected / limit_pierced) を使う。
     """
-    through = quote.through_bps / 10_000
     fills: list[Fill] = []
     posted = rejected = 0
     for side, px in (("buy", quote.bid), ("sell", quote.ask)):
         if px is None:
             continue
         posted += 1
-        if (side == "buy" and bar.open <= px) or (side == "sell" and bar.open >= px):
+        if post_only_rejected(side, px, bar.open):  # type: ignore[arg-type]
             rejected += 1
             continue
-        hit = bar.low < px * (1 - through) if side == "buy" else bar.high > px * (1 + through)
-        if hit:
+        if limit_pierced(side, px, quote.through_bps, bar.low, bar.high):  # type: ignore[arg-type]
             fills.append(simulate_fill(alias, side, quote.notional / px, px, time, fees, "limit"))  # type: ignore[arg-type]
     return fills, posted, rejected
 

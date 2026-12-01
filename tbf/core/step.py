@@ -15,7 +15,7 @@ class Step:
 
     targets: Optional[Targets] = None
     reason: Optional[str] = None
-    # None = 気配を出さない戦略。dict (空でも) = 次の足のあいだ置く気配
+    # None = 気配を出さない戦略。dict (空でも) = 次の足のあいだ (高頻度 bot では次の回まで) 置く気配
     quotes: Optional[dict[str, Quote]] = None
 
 

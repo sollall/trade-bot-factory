@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from tbf import Bot, Decision, Quote, Risk, perp
+from tbf import Bot, Decision, Fees, Quote, Risk, perp
 from tbf.core.types import HOUR, Candle, FundingPoint
 from tbf.registry import bot_ids, reload_all
 from tbf.server.__main__ import next_slot, reload_bots, run_fast, run_reload, run_schedule, sync_slots, take_due
 from tbf.worker.app import App, Settings
 from tbf.worker.db import SqliteDB
-from tbf.worker.fast import ERROR_NOTIFY_MS, REFRESH_RETRY_MS
+from tbf.worker.fast import ERROR_NOTIFY_MS, REFRESH_RETRY_MS, Resting
 
 ROOT = Path(__file__).resolve().parent.parent
 NOW = 1_800_000_000_000 // HOUR * HOUR + 30_000  # 足が確定した 30 秒後
@@ -30,9 +30,14 @@ class FakeMarket:
         self.recent_calls = 0
         self.funding_calls = 0
         self.fail_recent = False
+        # 銘柄ごとに値段を変えたいとき (無い銘柄は price)。no_price なら値段が取れない
+        self.by_symbol = {}
+        self.no_price = False
 
     async def prices(self, symbols):
-        return {s: self.price for s in symbols}
+        if self.no_price:
+            return {}
+        return {s: self.by_symbol.get(s, self.price) for s in symbols}
 
     async def recent(self, symbol, timeframe, count, now):
         self.recent_calls += 1
@@ -177,13 +182,270 @@ async def test_account_is_written_only_when_state_changes():
     assert s["account_version"] == v + 1 and json.loads(s["strategy_state"]) == {"n": 1}
 
 
-async def test_quotes_are_rejected():
-    db = make_db()
-    bot = fast_bot(lambda ctx: Decision(quotes={"main": Quote(99, 101, 100)}), instruments={"main": perp("BTC")}, symbol=None)
-    app = make_app([bot], db)
-    await app.fast_scheduled(NOW, app.fast_bots)
+# ---- 気配 (Decision.quotes。paper だけ) ----
+
+MAKER = Fees(taker_rate=0.00045, slippage_bps=2.0, maker_rate=0.00015)
+# 買い 99 / 売り 101、1 回 100 USD、10bps 突き抜けたら約定 (買いは 98.901 未満、売りは 101.101 超)
+Q = Quote(99, 101, 100, 10)
+
+
+class Quoter:
+    """気配を返す戦略。返す中身 (quotes) はテストから差し替える。呼ばれるたびに ctx.fills を残す"""
+
+    def __init__(self, quotes):
+        self.quotes = quotes
+        self.fills = []
+        self.boom = False
+
+    def __call__(self, ctx):
+        self.fills.append(list(ctx.fills))
+        if self.boom:
+            raise RuntimeError("boom")
+        if self.quotes is None or not isinstance(self.quotes, dict):
+            return self.quotes
+        return Decision(quotes=dict(self.quotes))
+
+
+def quote_app(quotes=None, coins=("BTC",), mode="paper", **kw):
+    """(app, db, market, http, 戦略)。値段は 100 から始まる"""
+    strat = Quoter({"BTC": Q} if quotes is None else quotes)
+    bot = fast_bot(strat, symbol=None, instruments={c: perp(c, fees=MAKER) for c in coins}, **kw)
+    db, m, http = make_db(), FakeMarket(price=100.0), FakeHttp()
+    return make_app([bot], db, m, http, mode=mode), db, m, http, strat
+
+
+def resting(app, bot_id="fast"):
+    return dict(app.fast_cache[bot_id].resting)
+
+
+async def run(app, m, i, price=None, **by_symbol):
+    """i 回目 (5 秒おき) を回す。price / 銘柄ごとの値段を先に変える"""
+    if price is not None:
+        m.price = price
+    m.by_symbol.update(by_symbol)
+    await app.fast_scheduled(NOW + i * 5000, app.fast_bots)
+
+
+async def test_resting_quote_fills_at_the_limit_price_when_pierced():
+    app, db, m, http, strat = quote_app()
+    await run(app, m, 0)
+    assert resting(app) == {("BTC", "buy"): Resting(99, 100, 10), ("BTC", "sell"): Resting(101, 100, 10)}
+    v = (await state(db, "fast"))["account_version"]
+
+    # 触れただけ (10bps 未満の突き抜け) では約定しない。約定も state の変化も無い回は DB に書かない
+    await run(app, m, 1, 98.95)
+    assert not await db.query("SELECT * FROM fills")
+    assert (await state(db, "fast"))["account_version"] == v
+    assert len(resting(app)) == 2  # 同じ気配なので置いたまま
+
+    await run(app, m, 2, 98.8)
+    (f,) = await db.query("SELECT * FROM fills")
+    assert (f["side"], f["price"], f["reason"], f["instrument"]) == ("buy", 99, "quote", "BTC")
+    assert f["qty"] == pytest.approx(100 / 99) and f["time"] == NOW + 10_000
+    assert f["fee"] == pytest.approx(100 * 0.00015)  # メイカー料率。指値の値段でずれなし
+    # 約定はその回の戦略に渡る (それより前の回は空)
+    assert [len(x) for x in strat.fills] == [0, 0, 1]
+    assert (strat.fills[2][0].side, strat.fills[2][0].price) == ("buy", 99)
+    s = await state(db, "fast")
+    assert s["account_version"] == v + 1 and s["portfolio"]["positions"]["BTC"] == pytest.approx([100 / 99, 99])
+    assert any("fast buy" in p and "(quote)" in p for p in http.posts)
+    # 約定した買いは消えた。同じ気配を返しても、いまの値段 (98.8) が指値 (99) を越えているので置き直せない
+    assert resting(app) == {("BTC", "sell"): Resting(101, 100, 10)}
+
+    await run(app, m, 3)  # 値段がそのままなら、同じ約定を数え直さない
+    assert len(await db.query("SELECT * FROM fills")) == 1
+    assert (await state(db, "fast"))["account_version"] == v + 1
+    assert not await errors(db)
+
+
+async def test_post_only_side_is_not_placed_and_never_fills():
+    """置く時点で値段が指値を越えている側は置けない。あとで突き抜けても約定しない"""
+    app, db, m, _, _ = quote_app({"BTC": Quote(100.5, 102, 100, 0)})
+    await run(app, m, 0)  # 値段 100 <= 買い 100.5
+    assert resting(app) == {("BTC", "sell"): Resting(102, 100, 0)}
+    await run(app, m, 1, 90.0)
+    await run(app, m, 2, 90.0)
+    assert not await db.query("SELECT * FROM fills")
+    assert ("BTC", "buy") not in resting(app)
+    # 値段が指値より上に戻れば置ける
+    await run(app, m, 3, 101.0)
+    assert ("BTC", "buy") in resting(app)
+
+
+async def test_same_quote_stays_resting_and_a_changed_quote_is_replaced():
+    # 同じ気配を返し続ける: 置いたまま (置き直しの post-only 判定は走らない) → 突き抜けたら約定
+    app, db, m, _, _ = quote_app()
+    await run(app, m, 0)
+    await run(app, m, 1, 101.05)  # 売り 101 を越えたが 10bps は抜けていない
+    assert ("BTC", "sell") in resting(app)
+    await run(app, m, 2, 101.2)
+    assert [f["side"] for f in await db.query("SELECT * FROM fills")] == ["sell"]
+
+    # 途中で中身を変える: 取り消して置き直し → いまの値段が指値を越えているので置けない → 約定しない
+    for changed in (Quote(99, 101, 200, 10), Quote(99, 101.01, 100, 10), Quote(99, 101, 100, 9)):
+        app, db, m, _, strat = quote_app()
+        await run(app, m, 0)
+        strat.quotes = {"BTC": changed}
+        await run(app, m, 1, 101.05)
+        assert set(resting(app)) == {("BTC", "buy")}  # 買いは変わっていても、値段より下なので置ける
+        await run(app, m, 2, 101.2)
+        assert not await db.query("SELECT * FROM fills")
+
+
+async def test_quotes_not_returned_are_cancelled():
+    app, db, m, _, strat = quote_app({"BTC": Q, "ETH": Q}, coins=("BTC", "ETH"))
+    await run(app, m, 0)
+    assert len(resting(app)) == 4
+    strat.quotes = {"BTC": Quote(99, None, 100, 10)}  # 片側だけ + 書かなかった銘柄
+    await run(app, m, 1)
+    assert set(resting(app)) == {("BTC", "buy")}
+    strat.quotes = {}  # 全部取り消す
+    await run(app, m, 2)
+    assert resting(app) == {}
+    await run(app, m, 3, 50.0)
+    assert not await db.query("SELECT * FROM fills")
+
+    # 気配を返さなかった回 (None / 目標比率) も残さない
+    for other in (None, 0.0):
+        strat.quotes = {"BTC": Q, "ETH": Q}
+        await run(app, m, 4, 100.0)
+        assert len(resting(app)) == 4
+        strat.quotes = other
+        await run(app, m, 5)
+        assert resting(app) == {}
+    assert not await errors(db)
+
+
+async def test_buy_and_sell_can_fill_in_the_same_round():
+    app, db, m, _, strat = quote_app({"BTC": Q, "ETH": Q}, coins=("BTC", "ETH"))
+    await run(app, m, 0)
+    await run(app, m, 1, BTC=98.0, ETH=102.0)
+    fills = await db.query("SELECT * FROM fills ORDER BY id")
+    assert [(f["instrument"], f["side"], f["price"]) for f in fills] == [("BTC", "buy", 99), ("ETH", "sell", 101)]
+    assert [(f.instrument, f.side) for f in strat.fills[1]] == [("BTC", "buy"), ("ETH", "sell")]
+    pos = (await state(db, "fast"))["portfolio"]["positions"]
+    assert pos["BTC"][0] == pytest.approx(100 / 99) and pos["ETH"][0] == pytest.approx(-100 / 101)
+    # 約定しなかった側 (BTC の売り・ETH の買い) は置いたまま
+    assert set(resting(app)) == {("BTC", "sell"), ("ETH", "buy")}
+
+
+async def test_resting_quotes_are_cancelled_when_the_bot_is_not_running():
+    # 止まっているのを見た回に消える (DB の status だけが変わった場合)
+    app, db, m, _, _ = quote_app()
+    await run(app, m, 0)
+    await app.store.set_status("fast", "halted", "x")
+    await run(app, m, 1, 90.0)
+    assert resting(app) == {} and not await db.query("SELECT * FROM fills")
+
+    # 手動の停止・再開は、その場で消す (回と回の間に停止 → 再開されても残らない)
+    for action in ("halt", "resume"):
+        app, db, m, _, _ = quote_app()
+        await run(app, m, 0)
+        assert (await app.handle("POST", f"https://w/api/bots/fast/{action}", {}, now=NOW + 1000)).status == 200
+        assert resting(app) == {}
+    await app.handle("POST", "https://w/api/bots/fast/resume", {}, now=NOW + 2000)
+    await run(app, m, 1, 90.0)  # 再開後: 置き直しは post-only で拒否されるので約定しない
+    assert not await db.query("SELECT * FROM fills")
+
+
+async def test_resting_quotes_are_cancelled_on_risk_halt():
+    big = Quote(99, 101, 5000, 0)
+    app, db, m, _, _ = quote_app({"BTC": big}, risk=Risk(max_drawdown=0.03))
+    await run(app, m, 0)
+    await run(app, m, 1, 98.9)  # 買い 5000 USD が約定
+    assert ("BTC", "sell") in resting(app)
+    await run(app, m, 2, 98.0)  # 含み損で停止 → 手仕舞い
+    s = await state(db, "fast")
+    assert s["status"] == "halted" and not s["portfolio"]["positions"]
+    assert resting(app) == {}
+    assert [f["reason"] for f in await db.query("SELECT * FROM fills ORDER BY id")] == ["quote", "halt"]
+
+
+async def test_resting_quotes_are_cancelled_on_liquidation():
+    big = Quote(99, 101, 20_000, 0)  # 資金 1000 に対して 20 倍
+    app, db, m, http, _ = quote_app({"BTC": big}, risk=Risk(max_drawdown=None))
+    await run(app, m, 0)
+    await run(app, m, 1, 98.9)
+    assert ("BTC", "sell") in resting(app)
+    await run(app, m, 2, 90.0)
+    assert any("liquidated" in p for p in http.posts)
+    assert resting(app) == {} and not (await state(db, "fast"))["portfolio"]["positions"]
+
+
+async def test_resting_quotes_are_cancelled_when_the_price_is_missing():
+    app, db, m, _, _ = quote_app()
+    await run(app, m, 0)
+    m.no_price = True
+    await run(app, m, 1)
+    assert resting(app) == {} and "no price" in (await errors(db))[0]
+    m.no_price = False
+    await run(app, m, 2, 90.0)  # 値段が見えなかった間に突き抜けていても、約定にしない
+    assert not await db.query("SELECT * FROM fills")
+
+
+async def test_resting_quotes_are_cancelled_when_the_strategy_cannot_be_called():
+    app, db, m, _, strat = quote_app()
+    await run(app, m, 0)
+    app.fast_cache["fast"].bars = {}  # 足が足りない状態
+    await run(app, m, 1, 90.0)
+    assert resting(app) == {} and len(strat.fills) == 1
+    assert not await db.query("SELECT * FROM fills")
+
+
+async def test_resting_quotes_survive_a_failed_candle_refresh():
+    """足の取り直しに失敗しても戦略は古い足で呼ばれる (気配を返した回なので、置いた指値も約定も続く)"""
+    app, db, m, _, strat = quote_app()
+    await run(app, m, 0)
+    m.fail_recent = True
+    await app.fast_scheduled(NOW + HOUR, app.fast_bots)
+    assert "古い足のまま" in (await errors(db))[0] and len(resting(app)) == 2
+    m.price = 98.0
+    await app.fast_scheduled(NOW + HOUR + 5000, app.fast_bots)
+    assert len(await db.query("SELECT * FROM fills")) == 1
+
+
+async def test_resting_quotes_are_cancelled_on_reload():
+    app, _, m, _, _ = quote_app()
+    await run(app, m, 0)
+    assert resting(app)
+    app.replace_bots(app.bots, "def456")
+    assert app.fast_cache == {}
+
+
+async def test_strategy_error_drops_the_fills_of_that_round_and_the_resting_quotes():
+    """約定を口座に反映したあと戦略が落ちたら、その回の約定は無かったことにし、置いてある指値も消す"""
+    app, db, m, _, strat = quote_app()
+    await run(app, m, 0)
+    v = (await state(db, "fast"))["account_version"]
+    strat.boom = True
+    await run(app, m, 1, 98.0)
+    assert len(strat.fills[1]) == 1  # 戦略には渡ったが
+    s = await state(db, "fast")
+    assert not await db.query("SELECT * FROM fills") and not s["portfolio"]["positions"]  # 記録も口座も変わらない
+    assert s["account_version"] == v and resting(app) == {}
+    assert "boom" in (await errors(db))[0]
+
+    strat.boom = False
+    await run(app, m, 2)  # 次の回: 指値は無いので約定しない。置き直しも post-only で拒否 (値段 98 <= 買い 99)
+    assert not await db.query("SELECT * FROM fills") and strat.fills[2] == []
+    assert set(resting(app)) == {("BTC", "sell")}
+
+
+async def test_quotes_on_live_are_an_error():
+    app, db, m, _, _ = quote_app(mode="live", deploy=["live"])
+    await run(app, m, 0)
     errs = await errors(db)
-    assert len(errs) == 1 and "気配" in errs[0] and "未対応" in errs[0]
+    assert len(errs) == 1 and "気配" in errs[0] and "本番発注は未実装" in errs[0]
+    assert resting(app) == {} and not await db.query("SELECT * FROM fills")
+
+
+async def test_invalid_quotes_are_an_error_and_nothing_rests():
+    """normalize_quotes の制約はそのまま (逆転した気配など)"""
+    app, db, m, _, strat = quote_app()
+    await run(app, m, 0)
+    strat.quotes = {"BTC": Quote(101, 99, 100)}
+    await run(app, m, 1)
+    assert "逆転" in (await errors(db))[0] and resting(app) == {}
 
 
 async def test_risk_breach_halts_and_flattens():
@@ -526,3 +788,93 @@ async def test_sighup_reloads_between_ticks():
     assert done == [1, 1]
     stop.set()
     await asyncio.wait_for(task, timeout=5)
+
+
+# ---- 確定足がまだ届いていないとき ----
+
+
+async def test_candles_are_topped_up_when_the_latest_closed_candle_is_not_there_yet():
+    """足の境目の直後は、取得元が確定足をまだ返さないことがある。取り直さないと、鮮度を見る戦略は次の足まで黙る"""
+    from tbf.worker.fast import TOPUP_GRACE_MS, TOPUP_RETRY_MS
+
+    class LateMarket(FakeMarket):
+        late = True
+
+        async def recent(self, symbol, timeframe, count, now):
+            cs = await super().recent(symbol, timeframe, count + 1, now)
+            return cs[:-1] if self.late else cs[1:]  # 遅れているときは、直近の確定足が欠けている
+
+    seen = []
+    m = LateMarket()
+    bot = fast_bot(lambda ctx: seen.append(ctx.candles[-1].time), lookback=5)
+    db = make_db()
+    app = make_app([bot], db, m)
+    t = NOW // HOUR * HOUR + 5_000  # 足が確定した 5 秒後
+    closed = t // HOUR * HOUR - HOUR
+
+    await app.fast_scheduled(t, app.fast_bots)
+    assert m.recent_calls == 1 and seen[-1] == closed - HOUR  # 古い足のまま戦略は呼ばれる (どうするかは戦略が決める)
+    version = (await state(db, "fast"))["account_version"]
+
+    await app.fast_scheduled(t + TOPUP_RETRY_MS - 1000, app.fast_bots)
+    assert m.recent_calls == 1  # 間隔が来るまでは取り直さない
+    m.late = False
+    await app.fast_scheduled(t + TOPUP_RETRY_MS, app.fast_bots)
+    assert m.recent_calls == 2 and seen[-1] == closed  # 足だけ取り直して、そろった
+    assert (await state(db, "fast"))["account_version"] == version  # equity 点・受け払いはやり直さない
+    await app.fast_scheduled(t + 2 * TOPUP_RETRY_MS, app.fast_bots)
+    assert m.recent_calls == 2  # そろったら、次の足まで取り直さない
+
+    # 足そのものが無い銘柄 (約定が無かった足) では、いつまでも取り直さない
+    m2 = LateMarket()
+    app2 = make_app([fast_bot(lookback=5)], market=m2)
+    for dt in range(5_000, TOPUP_GRACE_MS + 60_000, 5_000):
+        await app2.fast_scheduled(NOW // HOUR * HOUR + dt, app2.fast_bots)
+    assert 2 <= m2.recent_calls <= TOPUP_GRACE_MS // TOPUP_RETRY_MS + 1
+
+
+# ---- 手動の停止が回の途中に入ったとき ----
+
+
+async def test_manual_halt_during_the_candle_fetch_stops_that_round():
+    """HTTP の停止は回の順番待ちの外で動く。足の取得 (通信) を待つ間に入ったら、その回は約定も発注もしない。
+    見ないと「止めたのに、この回の約定で持ち高が残る」が起きる"""
+    app, db, m, http, strat = quote_app()
+    await run(app, m, 0)
+    assert len(resting(app)) == 2
+
+    real_recent = m.recent
+
+    async def recent_with_halt(symbol, timeframe, count, now):
+        await app.handle("POST", "https://w/api/bots/fast/halt?flatten=true", {}, now=now)
+        return await real_recent(symbol, timeframe, count, now)
+
+    m.recent = recent_with_halt
+    m.price = 98.0  # 買い指値 (99) を突き抜けている
+    await app.fast_scheduled(NOW + HOUR, app.fast_bots)  # 確定足が変わる回 = 足を取りに行く回
+    s = await state(db, "fast")
+    assert s["status"] == "halted" and not s["portfolio"]["positions"]
+    assert not await db.query("SELECT * FROM fills")
+    assert resting(app) == {}
+    assert len(strat.fills) == 1  # 戦略も呼ばれていない
+
+
+async def test_quote_fill_is_not_recorded_when_the_account_cannot_be_saved():
+    """口座の保存が通ってから約定を記録する (口座に無い約定を fills に残さない)"""
+    app, db, m, http, strat = quote_app()
+    await run(app, m, 0)
+
+    real = app.store.save_account
+
+    async def refuse(row):
+        return False
+
+    app.store.save_account = refuse
+    await run(app, m, 1, 98.8)
+    assert not await db.query("SELECT * FROM fills")
+    assert resting(app) == {}  # 指値も戻さない (次の回に同じ約定を数え直さない)
+    assert any("保存できませんでした" in e["message"] for e in await db.query("SELECT message FROM events"))
+
+    app.store.save_account = real
+    await run(app, m, 2)
+    assert not await db.query("SELECT * FROM fills") and not (await state(db, "fast"))["portfolio"]["positions"]
