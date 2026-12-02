@@ -20,7 +20,7 @@ from tbf.registry import load_bot
 from tbf.worker.brokers import LIVE_SUPPORTED, BinanceBroker, OrderRequest, PaperBroker
 
 H = 3_600_000
-CARRY_BOTS = ["btc_carry_breaker", "eth_carry_breaker"]
+CARRY_BOTS = ["btc_carry_breaker"]
 
 # TRA-50 §1-2 / §1-4 の実測表。(会場, 銘柄) -> (テイカー, メイカー, 片道スリッページ bps)
 MEASURED = {

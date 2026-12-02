@@ -32,7 +32,7 @@ from tbf.backtest.walkforward import walk_forward  # noqa: E402
 from tbf.registry import load_bot  # noqa: E402
 
 DAY = 86_400_000
-BOTS = ["btc_carry_breaker", "eth_carry_breaker"]
+BOTS = ["btc_carry_breaker"]
 # TRA-57 で宣言されている会場・執行のグリッド。binance は現行基準の参照用
 VENUES = ["gmo", "bitbank", "binance"]
 ORDER_TYPES = ["limit", "market"]

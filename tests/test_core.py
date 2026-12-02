@@ -149,4 +149,4 @@ def test_sample_bots_load():
     from tbf.registry import load_all
 
     ids = {b.id for b in load_all()}
-    assert {"sma_cross", "rsi_reversion", "eth_funding_carry", "eth_funding_hedged"} <= ids
+    assert {"sma_cross", "rsi_reversion", "btc_carry_breaker"} <= ids

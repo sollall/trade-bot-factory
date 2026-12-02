@@ -12,7 +12,8 @@ from tbf.backtest.__main__ import main as backtest_main
 from tbf.backtest.engine import backtest
 from tbf.core.types import HOUR, Candle, FundingPoint
 from tbf.market.hyperliquid import fetch_candles, fetch_funding
-from tbf.registry import load_bot
+
+import sample_bots
 
 T0 = 1_767_225_600_000  # 2026-01-01
 FREE = Fees(0, 0)
@@ -121,7 +122,7 @@ def test_pair_on_one_venue_needs_no_transfer():
 
 
 def test_carry_bot_enters_and_exits_on_funding():
-    bot = load_bot("eth_funding_carry").with_params(lookback_hours=8, entry_apr=10, exit_apr=0, min_hold_hours=4)
+    bot = sample_bots.carry.with_params(lookback_hours=8, entry_apr=10, exit_apr=0, min_hold_hours=4)
     rates = [0.00002] * 30 + [-0.00002] * 60  # 年率 +17.5% -> -17.5%
     bars = flat_bars([3000.0] * 90)
     r = backtest(bot, {"spot": bars, "perp": bars}, {"perp": funding_series(rates)})
@@ -160,7 +161,8 @@ async def test_hyperliquid_fetch_paginates():
     assert len(c) == 23 and c[-1].time == T0 + 22 * HOUR
 
 
-async def test_cli_compares_bots_from_cache(tmp_path, capsys):
+async def test_cli_compares_bots_from_cache(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("tbf.backtest.__main__.load_all", lambda: [sample_bots.carry, sample_bots.hedged])
     hours = 300
     end = T0 + hours * HOUR
     candles = [[T0 + i * HOUR, 3000, 3001, 2999, 3000, 1] for i in range(hours)]
@@ -169,12 +171,12 @@ async def test_cli_compares_bots_from_cache(tmp_path, capsys):
     (tmp_path / f"hyperliquid_perp_ETH_1h_{T0}_{end}.json").write_text(json.dumps({"candles": candles, "funding": funding}))
     to = datetime.fromtimestamp(end / 1000, tz=timezone.utc).replace(tzinfo=None).isoformat()
     code = await backtest_main(
-        ["--bot", "eth_funding_carry,eth_funding_hedged", "--from", "2026-01-01", "--to", to,
+        ["--bot", "sample_carry,sample_hedged", "--from", "2026-01-01", "--to", to,
          "--cache", str(tmp_path), "--out", str(tmp_path / "out"), "--sweep", "leverage=2,3"]
     )
     assert code == 0
     out = capsys.readouterr().out
     assert "=== 比較" in out and "leverage=2" in out and "leverage=3" in out
-    report = json.loads((tmp_path / "out" / "eth_funding_carry.json").read_text())
+    report = json.loads((tmp_path / "out" / "sample_carry.json").read_text())
     assert len(report["runs"]) == 2 and report["runs"][0]["funding_income"] > 0
     assert (tmp_path / "out" / "compare.html").read_text().startswith("<!doctype html>")

@@ -11,6 +11,8 @@ from tbf.backtest.sweep import configure, parse_grid, score
 from tbf.backtest.walkforward import DAY, chain, make_folds, walk_forward
 from tbf.core.types import HOUR, Candle
 
+import sample_bots
+
 T0 = 1_767_225_600_000  # 2026-01-01
 FREE = Fees(0, 0)
 
@@ -106,7 +108,8 @@ def test_score_objectives():
     assert score(empty, "sharpe") == -math.inf
 
 
-async def test_cli_walk_forward_from_cache(tmp_path, capsys):
+async def test_cli_walk_forward_from_cache(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("tbf.backtest.__main__.load_all", lambda: [sample_bots.carry])
     days = 200
     end = T0 + days * 24 * HOUR
     # 4 時間足ではなく bot の足 (1h) でキャッシュを置く
@@ -118,17 +121,17 @@ async def test_cli_walk_forward_from_cache(tmp_path, capsys):
     (tmp_path / f"hyperliquid_perp_ETH_1h_{T0}_{end}.json").write_text(json.dumps({"candles": candles, "funding": funding}))
     to = datetime.fromtimestamp(end / 1000, tz=timezone.utc).replace(tzinfo=None).isoformat()
     code = await backtest_main(
-        ["--bot", "eth_funding_carry", "--from", "2026-01-01", "--to", to, "--cache", str(tmp_path),
+        ["--bot", "sample_carry", "--from", "2026-01-01", "--to", to, "--cache", str(tmp_path),
          "--out", str(tmp_path / "out"), "--sweep", "entry_apr=5,20", "--walk-forward", "60:30"]
     )
     assert code == 0
     out = capsys.readouterr().out
     assert "ウォークフォワード: 学習 60 日 / 検証 30 日" in out and "検証期間をつないだ成績 (OOS)" in out
-    report = json.loads((tmp_path / "out" / "eth_funding_carry.walkforward.json").read_text())
+    report = json.loads((tmp_path / "out" / "sample_carry.walkforward.json").read_text())
     assert len(report["folds"]) == 4 and report["oos"]["funding_income"] != 0
-    assert "ウォークフォワード" in (tmp_path / "out" / "eth_funding_carry.walkforward.html").read_text()
+    assert "ウォークフォワード" in (tmp_path / "out" / "sample_carry.walkforward.html").read_text()
 
 
 async def test_cli_rejects_walk_forward_without_sweep():
     with pytest.raises(SystemExit):
-        await backtest_main(["--bot", "eth_funding_carry", "--walk-forward", "60:30"])
+        await backtest_main(["--bot", "sma_cross", "--walk-forward", "60:30"])

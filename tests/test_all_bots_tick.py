@@ -78,9 +78,9 @@ async def test_every_paper_bot_runs_one_tick_without_errors():
     pf = {r["bot_id"]: json.loads(r["portfolio"]) for r in rows}
     # 上昇トレンドのデータなので sma_cross は買っている
     assert pf["sma_cross"]["positions"]["BTCUSDT"][0] > 0
-    # ファンディング年率 26% なので両方ともヘッジ建て
-    for b in ("eth_funding_carry", "eth_funding_hedged"):
-        assert pf[b]["positions"]["spot"][0] == -pf[b]["positions"]["perp"][0]
+    # ファンディング年率 26% なのでキャリーはヘッジ建て
+    pos = pf["btc_carry_breaker"]["positions"]
+    assert pos["spot"][0] > 0 > pos["perp"][0]  # 偽データは現物と先物で値段が違うので向きだけ見る
 
     hb = (await db.query("SELECT * FROM heartbeat"))[0]
     assert hb["build"] == "abc" and hb["bots"] == len(PAPER_BOTS)
