@@ -116,7 +116,7 @@ bot = Bot(
 ```
 
 複数銘柄・先物を使う bot は `instruments` に別名をつけて並べ、別名ごとの比率を dict で返します
-(例: `bots/eth_funding_carry/bot.py` — ETH 現物ロング + 先物ショートでファンディングを受け取る):
+(例: ETH 現物ロング + 先物ショートでファンディングを受け取る。実際の bot は `bots/btc_carry_breaker/bot.py`):
 
 ```python
 from tbf import Bot, Context, Decision, perp, spot
@@ -211,9 +211,9 @@ JPY 建てで `tbf/market/` に取り込みがないこと、Binance は地域�
 ```bash
 uv sync                                                     # 初回のみ (テスト用の pytest を入れる。本体は依存なし)
 python -m tbf.backtest --bot sma_cross --from 2025-01-01 --to 2025-07-01
-python -m tbf.backtest --bot eth_funding_carry,eth_funding_hedged --days 180   # 同じ期間で並べて比較
+python -m tbf.backtest --bot sma_cross,rsi_reversion --days 180               # 同じ期間で並べて比較
 python -m tbf.backtest --bot sma_cross --param fast=20 --param slow=100        # パラメータ上書き
-python -m tbf.backtest --bot eth_funding_carry --sweep entry_apr=5,10,20 --sweep leverage=2,3,5   # 総当たり
+python -m tbf.backtest --bot sma_cross --sweep fast=5,10,20 --sweep slow=50,100   # 総当たり
 python -m tbf.backtest --bot sma_cross --csv ./data.csv                        # 手持ちデータ (1 銘柄 bot のみ)
 ```
 
@@ -233,8 +233,8 @@ python -m tbf.backtest --bot sma_cross --csv ./data.csv                        #
 ウォークフォワード検証は、どの時点でも **その先の答えを見ずに** 設定を選んだときの成績を出します。
 
 ```bash
-python -m tbf.backtest --bot eth_funding_carry --days 200 \
-    --sweep entry_apr=5,10,20 --sweep exit_apr=-5,2 \
+python -m tbf.backtest --bot sma_cross --days 200 \
+    --sweep fast=5,10,20 --sweep slow=50,100 \
     --walk-forward 60:20 --objective sharpe
 ```
 

@@ -14,7 +14,7 @@ from tbf.core.types import HOUR, Candle, FundingPoint
 from tbf.backtest.engine import backtest
 from tbf.registry import load_bot
 
-BREAKER_BOTS = ["btc_carry_breaker", "eth_carry_breaker"]
+BREAKER_BOTS = ["btc_carry_breaker"]  # 遮断器を持つ bot を足したらここにも足す
 SPEC = {"WINDOW_HOURS": 72, "BREAK_APR": -25.0, "RESTORE_APR": -10.0}
 T0 = 1_767_225_600_000  # 2026-01-01
 
@@ -30,11 +30,6 @@ def test_thresholds_are_fixed_values_in_the_bot_source(bot_id):
     assert {k: getattr(mod, k) for k in SPEC} == SPEC
     # params が空であること = --sweep に渡せる鍵がない = 閾値を探索できない
     assert load_bot(bot_id).params == {}
-
-
-def test_both_breakers_use_the_same_thresholds():
-    mods = [importlib.import_module(f"bots.{i}.bot") for i in BREAKER_BOTS]
-    assert len({tuple(getattr(m, k) for k in SPEC) for m in mods}) == 1
 
 
 @pytest.mark.parametrize("bot_id", BREAKER_BOTS)

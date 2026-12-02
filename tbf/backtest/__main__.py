@@ -1,11 +1,11 @@
 """
 ローカルバックテスト
   python -m tbf.backtest --bot sma_cross --from 2025-01-01 --to 2025-07-01
-  python -m tbf.backtest --bot eth_funding_carry,eth_funding_hedged --days 180     # 同じ期間で並べて比較
+  python -m tbf.backtest --bot sma_cross,rsi_reversion --days 180                 # 同じ期間で並べて比較
   python -m tbf.backtest --bot sma_cross --param fast=20 --param slow=100
-  python -m tbf.backtest --bot eth_funding_carry --sweep entry_apr=5,10,20 --sweep leverage=2,3,5
+  python -m tbf.backtest --bot sma_cross --sweep fast=5,10,20 --sweep slow=50,100
   python -m tbf.backtest --bot sma_cross --csv ./my-data.csv                       # 1 銘柄 bot のみ
-  python -m tbf.backtest --bot eth_funding_carry --days 200 --sweep entry_apr=5,10,20 \
+  python -m tbf.backtest --bot sma_cross --days 200 --sweep fast=5,10,20 \
       --walk-forward 90:30 --objective sharpe                                     # ウォークフォワード検証
 --param / --sweep のキーは戦略の params か、bot の設定 (leverage, capital, rebalance_band,
 transfer_fee_usd, rebalance_threshold, cash_buffer) のどちらでもよい。

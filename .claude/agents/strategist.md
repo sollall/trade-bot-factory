@@ -28,7 +28,7 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 
 ## 歯止めの固定値
 
-`btc_carry_breaker` / `eth_carry_breaker` の `WINDOW_HOURS` / `BREAK_APR` / `RESTORE_APR` のように
+`btc_carry_breaker` の `WINDOW_HOURS` / `BREAK_APR` / `RESTORE_APR` のように
 「採用基準の固定値。変更には人間の承認が必要」と書かれた値は、変えない・`params` に移さない・スイープしない。
 結果を見てから閾値を選べるなら歯止めではなくなる。新しい bot に歯止めを入れるときも同じ扱いにし、
 `tests/test_carry_breaker.py` と同じ形で固定であることをテストする。
