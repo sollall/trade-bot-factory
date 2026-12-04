@@ -9,6 +9,8 @@ dependencies = []
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+# tbf/okxlimit で本当に注文するとき (--send) だけ要る。署名 (EIP-712) に使う
+okxlimit = ["eth-account>=0.13"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

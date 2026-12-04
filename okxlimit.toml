@@ -1,0 +1,26 @@
+# OKX DEX (Intent 注文) の指値。使い方は python -m tbf.okxlimit --help と docs/okxlimit.md
+# 鍵はここに書かない。環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE / OKXLIMIT_PRIVATE_KEY
+
+# 自分のウォレットのアドレス (公開してよい方。秘密鍵ではない)
+wallet = "0x0000000000000000000000000000000000000000"
+# 見積もりを見に行く間隔 (秒)。お試しの API キーは 1 秒に 1 回までなので、指値の数 × 2 秒より長くする
+poll_interval_sec = 10
+state_path = "data/okxlimit_state.json"
+
+# 例: Ethereum で USDC 100 枚を売って PAXG を買う。1 PAXG = 3500 USDC 以下で買えるときだけ注文する
+# chain: 1 Ethereum / 56 BNB チェーン / 42161 Arbitrum / 8453 Base / 196 X Layer (Intent 注文が使えるのはこの 5 つ)
+[[orders]]
+name = "buy-paxg"
+chain = 1
+sell = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"   # USDC
+buy = "0x45804880de22913dafe09f4980848ece6ecbaf78"    # PAXG
+sell_amount = "100"
+sell_decimals = 6
+# 指値は 3 つのうち 1 つだけ書く
+max_price = "3500"          # 買い: 買うトークン 1 枚に、売るトークンを最大いくら払うか
+# min_price = "0.0003"      # 売り: 売るトークン 1 枚で、買うトークンを最低いくら受け取るか
+# min_receive = "0.0285"    # 受け取る量の下限をじかに書く
+# 見積もりから「署名する最低受取量」までの余裕 (%)。指値はこの最低受取量で判定するので、指値より悪くは約定しない
+slippage_percent = "0.5"
+# 1 回の注文が生きている秒数 (OKX の上限 300)。切れたら見張りに戻り、また届けば出し直す
+expiration_sec = 180
