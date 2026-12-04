@@ -1,0 +1,369 @@
+"""OKX DEX の指値 (tbf/okxlimit)。API は偽物に差し替える"""
+
+import base64
+import hashlib
+import hmac
+import json
+from decimal import Decimal
+
+import pytest
+
+from tbf.okxlimit.client import Credentials, OkxDex, OkxError, iso_timestamp, sign_request
+from tbf.okxlimit.order import (
+    FILLED_STATE,
+    STOPPED_STATE,
+    SUBMITTED,
+    UNSURE,
+    WATCH,
+    Engine,
+    OrderConfig,
+    StateStore,
+    check_before_signing,
+    load_config,
+    read_quote,
+    to_raw,
+)
+
+WALLET = "0x5b38da6a701c568545dcfcb03fcb875f56beddc4"
+USDC, PAXG = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0x45804880de22913dafe09f4980848ece6ecbaf78"
+CFG = OrderConfig(name="buy", chain=1, sell=USDC, buy=PAXG, sell_amount=Decimal("100"), max_price=Decimal("3500"), sell_decimals=6)
+NOW = 1_800_000_000.0
+
+
+def quote(min_paxg: str, now: float = NOW, **msg_over) -> dict:
+    """USDC 100 枚 -> PAXG の見積もり。min_paxg が署名する最低受取量"""
+    raw_min = to_raw(Decimal(min_paxg), 18)
+    msg = {
+        "appData": "0x" + "ab" * 32,
+        "commissionInfos": [],
+        "fromTokenAddress": USDC,
+        "toTokenAddress": PAXG,
+        "owner": "0x5B38Da6a701c568545dCfcB03FcB875f56beddC4",
+        "receiver": "0x5B38Da6a701c568545dCfcB03FcB875f56beddC4",
+        "fromTokenAmount": "100000000",
+        "toTokenAmount": str(raw_min),
+        "validTo": int(now) + 180,
+        "partiallyFillable": False,
+        **msg_over,
+    }
+    return {
+        "quoteId": "777",
+        "fromToken": {"decimal": "6", "tokenSymbol": "USDC", "isHoneyPot": False},
+        "toToken": {"decimal": "18", "tokenSymbol": "PAXG", "isHoneyPot": False},
+        "toTokenAmount": str(int(raw_min * 1.005)),
+        "signData": {
+            "primaryType": "Order",
+            "domain": {"name": "OKX Intent Swap", "version": "v1.0.0", "chainId": 1, "verifyingContract": "0x" + "11" * 20},
+            "types": {},
+            "message": msg,
+        },
+    }
+
+
+class FakeApi:
+    def __init__(self, quotes, statuses=(), create_error=None):
+        self.quotes, self.statuses, self.create_error = list(quotes), list(statuses), create_error
+        self.created, self.quote_calls = [], []
+
+    async def intent_quote(self, chain, sell, buy, sell_raw, wallet, slippage, expiration):
+        self.quote_calls.append(sell_raw)
+        return self.quotes.pop(0) if len(self.quotes) > 1 else self.quotes[0]
+
+    async def create_order(self, chain, q, signature):
+        if self.create_error:
+            raise self.create_error
+        self.created.append((q, signature))
+        return f"0xuid{len(self.created)}"
+
+    async def order_status(self, uid):
+        return {"status": self.statuses.pop(0), "fromTokenAmount": "100", "toTokenAmount": "0.029"}
+
+
+class FakeSigner:
+    address = WALLET
+
+    def __init__(self):
+        self.signed = []
+
+    def sign_typed_data(self, sign_data):
+        self.signed.append(sign_data)
+        return "0xsig"
+
+
+def engine(tmp_path, api, signer=None, cfg=CFG, now=NOW):
+    logs = []
+    clock = {"t": now}
+    e = Engine(cfg, WALLET, api, StateStore(tmp_path / "state.json"), signer, logs.append, lambda: clock["t"])
+    return e, logs, clock
+
+
+# --- 設定と指値の換算 ---
+
+
+def test_limit_to_min_receive():
+    assert CFG.min_receive_amount() == Decimal("100") / Decimal("3500")
+    sell = OrderConfig(name="s", chain=1, sell=PAXG, buy=USDC, sell_amount=Decimal("2"), min_price=Decimal("3700"))
+    assert sell.min_receive_amount() == Decimal("7400")
+    direct = OrderConfig(name="d", chain=1, sell=USDC, buy=PAXG, sell_amount=Decimal("100"), min_receive=Decimal("0.03"))
+    assert direct.min_receive_amount() == Decimal("0.03")
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"max_price": None},  # 指値が無い
+        {"min_price": Decimal("1")},  # 指値が 2 つ
+        {"sell_amount": Decimal("0")},
+        {"expiration_sec": 301},
+        {"buy": USDC},
+    ],
+)
+def test_bad_config_is_rejected(over):
+    from dataclasses import replace
+
+    with pytest.raises(ValueError):
+        replace(CFG, **over).validate()
+
+
+def test_need_is_rounded_up():
+    # 100 / 3500 = 0.0285714... は割り切れない。切り捨てると指値より 1 最小単位だけ悪い約定を通してしまう
+    look = read_quote(CFG, quote("0.03"), 100_000_000)
+    assert look.need_raw * 3500 >= 100 * 10**18
+    assert (look.need_raw - 1) * 3500 < 100 * 10**18
+
+
+def test_example_config_loads():
+    cfg = load_config("okxlimit.toml")
+    assert cfg.orders[0].name == "buy-paxg" and cfg.orders[0].sell_decimals == 6
+
+
+# --- API の署名 ---
+
+
+def test_request_signature_matches_spec():
+    ts = iso_timestamp(1_607_418_537.715)
+    assert ts == "2020-12-08T09:08:57.715Z"
+    path = "/api/v6/dex/aggregator/quote?chainIndex=1"
+    want = base64.b64encode(hmac.new(b"secret", (ts + "GET" + path).encode(), hashlib.sha256).digest()).decode()
+    assert sign_request("secret", ts, "GET", path) == want
+    assert sign_request("secret", ts, "POST", path, '{"a":1}') != want
+
+
+class FakeHttp:
+    def __init__(self, reply):
+        self.reply, self.calls = reply, []
+
+    async def request(self, method, url, headers=None, body=None):
+        self.calls.append((method, url, headers, body))
+        return 200, json.dumps(self.reply)
+
+
+async def test_client_signs_exactly_what_it_sends():
+    http = FakeHttp({"code": "0", "data": [{"orderUid": "0xabc"}]})
+    api = OkxDex(http, Credentials("k", "s", "p"), min_interval_sec=0, clock=lambda: NOW)
+    assert await api.create_order(1, quote("0.03"), "0xsig") == "0xabc"
+    method, url, headers, body = http.calls[0]
+    path = url.removeprefix("https://web3.okx.com")
+    assert method == "POST" and path == "/api/v6/dex/aggregator/intent/create-order"
+    assert headers["OK-ACCESS-SIGN"] == sign_request("s", headers["OK-ACCESS-TIMESTAMP"], "POST", path, body)
+    sent = json.loads(body)
+    assert sent["toTokenAmount"] == str(to_raw(Decimal("0.03"), 18)) and sent["quoteId"] == "777" and sent["signature"] == "0xsig"
+
+
+async def test_client_raises_on_error_code():
+    api = OkxDex(FakeHttp({"code": "50103", "msg": "no key"}), Credentials("k", "s", "p"), min_interval_sec=0, clock=lambda: NOW)
+    with pytest.raises(OkxError):
+        await api.order_status("0x1")
+
+
+# --- 署名の前の確認 ---
+
+
+def problems(q, cfg=CFG, now=NOW):
+    return check_before_signing(cfg, WALLET, q, read_quote(cfg, q, 100_000_000), now)
+
+
+def test_good_quote_passes():
+    assert problems(quote("0.03")) == []
+
+
+@pytest.mark.parametrize(
+    "msg_over",
+    [
+        {"owner": "0x" + "22" * 20},
+        {"receiver": "0x" + "22" * 20},  # 受取先が他人
+        {"fromTokenAmount": "200000000"},  # 売る量が倍
+        {"toTokenAddress": USDC},
+        {"validTo": int(NOW) + 86_400},  # 期限が長すぎる
+        {"validTo": int(NOW) - 1},
+        {"commissionInfos": [{"feePercent": "30000000", "referrerWalletAddress": "0x" + "33" * 20, "flag": "0"}]},
+    ],
+)
+def test_tampered_message_is_refused(msg_over):
+    assert problems(quote("0.03", **msg_over)) != []
+
+
+def test_below_limit_is_refused():
+    assert problems(quote("0.028")) != []
+
+
+def test_wrong_chain_contract_and_honeypot_are_refused():
+    q = quote("0.03")
+    q["signData"]["domain"]["chainId"] = 56
+    assert problems(q) != []
+    from dataclasses import replace
+
+    assert problems(quote("0.03"), cfg=replace(CFG, settlement_contract="0x" + "99" * 20)) != []
+    assert problems(quote("0.03"), cfg=replace(CFG, settlement_contract="0x" + "11" * 20)) == []
+    q = quote("0.03")
+    q["toToken"]["isHoneyPot"] = True
+    assert problems(q) != []
+
+
+def test_commission_allowed_only_when_opted_in():
+    from dataclasses import replace
+
+    q = quote("0.03", commissionInfos=[{"feePercent": "1", "referrerWalletAddress": "0x" + "33" * 20, "flag": "0"}])
+    assert problems(q, cfg=replace(CFG, allow_commission=True)) == []
+
+
+# --- 注文の流れ ---
+
+
+async def test_waits_while_price_is_worse_than_limit(tmp_path):
+    api, signer = FakeApi([quote("0.028")]), FakeSigner()
+    e, logs, _ = engine(tmp_path, api, signer)
+    await e.step()
+    assert api.created == [] and signer.signed == [] and e.state["state"] == WATCH
+    assert api.quote_calls == [100_000_000]  # sell_decimals を書いてあれば、桁数を聞く見積もりは引かない
+
+
+async def test_dry_run_never_signs_or_orders(tmp_path):
+    api = FakeApi([quote("0.03")])
+    e, logs, _ = engine(tmp_path, api, signer=None)
+    await e.step()
+    assert api.created == [] and e.state["state"] == WATCH and "ドライラン" in logs[-1]
+
+
+async def test_hit_submits_then_fill_ends_it(tmp_path):
+    api, signer = FakeApi([quote("0.03")], statuses=[5, 1]), FakeSigner()
+    e, logs, _ = engine(tmp_path, api, signer)
+    await e.step()
+    assert len(api.created) == 1 and e.state["state"] == SUBMITTED and e.state["order_uid"] == "0xuid1"
+    assert signer.signed[0] is api.created[0][0]["signData"]  # 確かめた見積もりそのものに署名している
+    await e.step()  # オークション中
+    assert e.state["state"] == SUBMITTED
+    await e.step()  # 約定
+    assert e.state["state"] == FILLED_STATE and e.done
+    await e.step()
+    await e.step()
+    assert len(api.created) == 1  # 約定した指値は二度と出さない
+
+
+async def test_filled_survives_restart(tmp_path):
+    api = FakeApi([quote("0.03")], statuses=[1])
+    e, _, _ = engine(tmp_path, api, FakeSigner())
+    await e.step()
+    await e.step()
+    e2, _, _ = engine(tmp_path, FakeApi([quote("0.03")]), FakeSigner())
+    await e2.step()
+    assert e2.done and e2.api.created == []
+
+
+async def test_expired_goes_back_to_watching_and_can_resubmit(tmp_path):
+    api = FakeApi([quote("0.03")], statuses=[-7])
+    e, _, _ = engine(tmp_path, api, FakeSigner())
+    await e.step()
+    await e.step()
+    assert e.state["state"] == WATCH
+    await e.step()
+    assert len(api.created) == 2
+
+
+@pytest.mark.parametrize("status", [-6, -2])
+async def test_insufficient_or_cancelled_stops(tmp_path, status):
+    api = FakeApi([quote("0.03")], statuses=[status])
+    e, _, _ = engine(tmp_path, api, FakeSigner())
+    await e.step()
+    await e.step()
+    assert e.state["state"] == STOPPED_STATE and e.done
+    await e.step()
+    assert len(api.created) == 1
+
+
+async def test_rejected_order_returns_to_watch(tmp_path):
+    api = FakeApi([quote("0.03")], create_error=OkxError("51000", "bad"))
+    e, logs, _ = engine(tmp_path, api, FakeSigner())
+    await e.step()
+    assert e.state["state"] == WATCH and "断られた" in logs[-1]
+
+
+async def test_network_error_after_signing_blocks_until_expiry(tmp_path):
+    # 署名して投げたが返事が来ない = 注文が出たかどうか分からない。期限が切れるまで次を出さない (二重に買わない)
+    api = FakeApi([quote("0.03")], create_error=OSError("timeout"))
+    e, _, clock = engine(tmp_path, api, FakeSigner())
+    with pytest.raises(OSError):
+        await e.step()
+    assert e.state["state"] == UNSURE
+    api.create_error = None
+    clock["t"] = NOW + 100
+    await e.step()
+    assert api.created == [] and e.state["state"] == UNSURE
+    clock["t"] = NOW + 180 + 31
+    api.quotes = [quote("0.03", now=clock["t"])]
+    await e.step()
+    assert len(api.created) == 1 and e.state["state"] == SUBMITTED
+
+
+async def test_decimals_are_probed_when_not_configured_and_mismatch_stops(tmp_path):
+    from dataclasses import replace
+
+    api = FakeApi([quote("0.028")])
+    e, _, _ = engine(tmp_path, api, FakeSigner(), cfg=replace(CFG, sell_decimals=None))
+    await e.step()
+    assert api.quote_calls == [10**6, 100_000_000]
+    e2, _, _ = engine(tmp_path, FakeApi([quote("0.03")]), FakeSigner(), cfg=replace(CFG, sell_decimals=18))
+    with pytest.raises(ValueError):
+        await e2.step()
+    assert e2.api.created == []
+
+
+def test_real_eip712_signature_recovers_to_signer():
+    pytest.importorskip("eth_account")
+    from eth_account import Account
+    from eth_account.messages import encode_typed_data
+
+    from tbf.okxlimit.signer import EthAccountSigner
+
+    signer = EthAccountSigner("0x" + "01" * 32)  # テスト専用の鍵
+    sd = quote("0.03")["signData"]
+    sd["message"].update(swapMode="0x" + "00" * 32, owner=signer.address, receiver=signer.address)
+    sd["types"] = {
+        "EIP712Domain": [
+            {"name": "name", "type": "string"},
+            {"name": "version", "type": "string"},
+            {"name": "chainId", "type": "uint256"},
+            {"name": "verifyingContract", "type": "address"},
+        ],
+        "Order": [
+            {"name": "fromTokenAddress", "type": "address"},
+            {"name": "toTokenAddress", "type": "address"},
+            {"name": "owner", "type": "address"},
+            {"name": "receiver", "type": "address"},
+            {"name": "fromTokenAmount", "type": "uint256"},
+            {"name": "toTokenAmount", "type": "uint256"},
+            {"name": "validTo", "type": "uint32"},
+            {"name": "appData", "type": "bytes32"},
+            {"name": "swapMode", "type": "bytes32"},
+            {"name": "partiallyFillable", "type": "bool"},
+            {"name": "commissionInfos", "type": "CommissionInfo[]"},
+        ],
+        "CommissionInfo": [
+            {"name": "feePercent", "type": "uint256"},
+            {"name": "referrerWalletAddress", "type": "address"},
+            {"name": "flag", "type": "uint256"},
+        ],
+    }
+    sig = signer.sign_typed_data(sd)
+    assert sig.startswith("0x") and len(sig) == 132
+    assert Account.recover_message(encode_typed_data(full_message=sd), signature=sig) == signer.address
