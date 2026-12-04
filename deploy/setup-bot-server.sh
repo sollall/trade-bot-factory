@@ -212,6 +212,32 @@ if [ -n "$FAILED" ]; then
   exit 1
 fi
 
+# OKX DEX の指値 (tbf/okxlimit)。/etc/trade-bot/okxlimit.env を置いたサーバーでだけ動かす (docs/okxlimit.md)。
+# bot とは独立なので、ここで失敗しても bot の更新は戻さない (警告だけ出す)
+OKX_ENV=/etc/trade-bot/okxlimit.env
+if [ -f "$OKX_ENV" ]; then
+  echo "== okxlimit"
+  chown root:root "$OKX_ENV"; chmod 0600 "$OKX_ENV"
+  install -m 0644 "$APP_DIR/deploy/okxlimit.service" /etc/systemd/system/okxlimit.service
+  systemctl daemon-reload
+  systemctl enable okxlimit >/dev/null
+  # 設定 (okxlimit.toml) が読めない版では入れ替えない (動いているものはそのまま)
+  if as_bot -c 'from tbf.okxlimit.order import load_config; load_config("okxlimit.toml")'; then
+    systemctl restart okxlimit
+    sleep 5
+    if systemctl is-active --quiet okxlimit; then
+      echo "okxlimit: ${NEW:0:12} で動いています ($(grep -qE '^OKXLIMIT_SEND=1$' "$OKX_ENV" && echo '本当に注文する' || echo 'ドライラン'))"
+    else
+      echo "warning: okxlimit が起動しません: journalctl -u okxlimit -n 50"
+    fi
+  else
+    echo "warning: okxlimit.toml が読めないので okxlimit は入れ替えません (動いていれば前の版のまま)"
+  fi
+elif [ -f /etc/systemd/system/okxlimit.service ]; then
+  echo "== okxlimit: $OKX_ENV が無いので止めます"
+  systemctl disable --now okxlimit 2>/dev/null || true
+fi
+
 if [ -n "$REF" ]; then
   # 版を指定したときは、自動更新がすぐ main の先頭に戻してしまわないようにする
   skip_version "$(git -C "$APP_DIR" rev-parse "origin/$BRANCH")"
@@ -235,7 +261,7 @@ cat <<MSG
 
 完了: ${NEW:0:12} が動いています ($MODES)。
   状態:           systemctl status 'trade-bot@*'
-  ログ:           journalctl -u trade-bot@paper -f
+  ログ:           journalctl -u trade-bot@paper -f   (指値: journalctl -u okxlimit -f)
   設定:           /etc/trade-bot/<mode>.env を編集して systemctl restart trade-bot@<mode>  (reload では反映されません)
   外への到達確認: cd $APP_DIR && sudo -u $RUN_USER $VENV/bin/python -m tbf.server check --mode paper --net
   ダッシュボード: 手元で ssh -L 8787:127.0.0.1:8787 <このサーバー> → http://localhost:8787/

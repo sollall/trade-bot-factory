@@ -181,7 +181,7 @@ journalctl -u trade-bot-update -n 100             # 何をしたか
 ## 依存を足す
 
 サーバーは、リポジトリの `requirements.txt` (版とハッシュを固定した一覧) を venv (`/opt/trade-bot-venv`) に入れて、その Python で動きます。
-今は依存なし (ファイルは空) です。足すとき:
+足すとき:
 
 ```bash
 # pyproject.toml の dependencies に足してから
