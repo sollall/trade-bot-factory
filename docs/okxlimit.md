@@ -86,6 +86,20 @@ OKXLIMIT_WALLET=0x...            # 自分のウォレットのアドレス (okxl
 - やめるときは `/etc/trade-bot/okxlimit.env` を消して `setup-bot-server.sh` を流す (止めて無効にします)
 - okxlimit の起動に失敗しても、bot の更新は戻しません (更新のログに警告が出るだけ)
 
+### Grafana で見る
+
+VPS のサービスは `127.0.0.1:8789/metrics` に数字を出し、bot と同じ Grafana (`docs/vps.md` の「Grafana で見る」) の
+ダッシュボードの下の方「okxlimit」に出ます: 動いているか・本番かドライランか、指値ごとの状態、指値までの距離 (%)、
+最低受取量と指値の推移、エラーの数、最後に見積もりが取れてからの時間。
+
+- **この仕組みが入った版に更新したら、Prometheus を 1 回再起動します** (Prometheus は設定ファイルの変更を自分では読み直さない。
+  ダッシュボードは Grafana が勝手に読み直す):
+  `cd /opt/trade-bot-factory/deploy/monitoring && sudo docker compose -f docker-compose.vps.yml restart prometheus`
+- アラート (`deploy/monitoring/prometheus/alerts.yml`): 止まった (`OkxlimitDown`)・見積もりが 5 分取れない・エラーが続く・
+  指値が停止した・約定した。**全部の指値が終わるとサービスが止まるので、`OkxlimitDown` も出ます。**
+- okxlimit を動かしていないサーバーでは、`prometheus.vps.yml` の `okxlimit` の job を消してください (残すと `OkxlimitDown` が出続ける)
+- 手元で動かすときも `--metrics-port 8789` (か `OKXLIMIT_METRICS_PORT`) を付ければ同じ数字が出ます
+
 ## 署名する前に確かめていること
 
 署名する中身は OKX が作って返します。そのまま信じず、次が頼んだ通りかを確かめ、1 つでも違えば署名しません。

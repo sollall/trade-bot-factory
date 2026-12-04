@@ -42,3 +42,35 @@ groups:
         expr: tbf_unmanaged_position_qty != 0
         annotations:
           summary: "{{ $labels.mode }}: デプロイから外れた {{ $labels.bot }} に持ち高 {{ $labels.instrument }} が残っています"
+
+  - name: okxlimit
+    rules:
+      - alert: OkxlimitDown
+        # 全部の指値が終わってサービスが止まったときも出る (docs/okxlimit.md)
+        expr: up{job="okxlimit"} == 0
+        for: 5m
+        annotations:
+          summary: "okxlimit の /metrics が取得できません (止まっているか、全部の指値が終わった)"
+
+      - alert: OkxlimitQuoteStale
+        # 見張り中なのに見積もりが 5 分取れていない (API キーの期限切れ・API の不調など)
+        expr: (time() - okxlimit_order_last_quote_timestamp_seconds) > 300 and on(order) okxlimit_order_state{state="watch"} == 1
+        for: 5m
+        annotations:
+          summary: "okxlimit の {{ $labels.order }} が 5 分以上見積もりを取れていません"
+
+      - alert: OkxlimitErrors
+        expr: increase(okxlimit_order_errors_total[15m]) >= 5
+        annotations:
+          summary: "okxlimit の {{ $labels.order }} で直近 15 分に {{ $value }} 回エラー"
+
+      - alert: OkxlimitOrderStopped
+        expr: okxlimit_order_state{state="stopped"} == 1
+        annotations:
+          summary: "okxlimit の {{ $labels.order }} が止まりました (残高・承認の不足か取り消し。直したら reset)"
+
+      - alert: OkxlimitOrderFilled
+        expr: okxlimit_order_state{state="filled"} == 1
+        for: 1m
+        annotations:
+          summary: "okxlimit の {{ $labels.order }} が約定しました"

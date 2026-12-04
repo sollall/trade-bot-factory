@@ -26,3 +26,10 @@ scrape_configs:
       credentials_file: /etc/prometheus/secrets/live_token
     static_configs:
       - targets: ["127.0.0.1:8788"]
+
+  # OKX DEX の指値 (deploy/okxlimit.service)。127.0.0.1 でだけ出しているのでトークンは無い。
+  # okxlimit を動かしていなければ、この job は消す (残すと「取得できません」のアラートが出続ける)
+  - job_name: okxlimit
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:8789"]

@@ -234,6 +234,10 @@ class Engine:
     log: Callable[[str], None]
     clock: Callable[[], float]
     _sell_decimals: Optional[int] = field(default=None, repr=False)
+    # 最後に取れた見積もりと、その時刻 (tbf/okxlimit/metrics.py が Grafana に出す)
+    last_look: Optional[Look] = field(default=None, repr=False)
+    last_quote_at: Optional[float] = field(default=None, repr=False)
+    errors: int = field(default=0, repr=False)
 
     @property
     def state(self) -> dict:
@@ -260,7 +264,9 @@ class Engine:
         if int(quote["fromToken"]["decimal"]) != self._sell_decimals:
             # 桁を間違えると売る量が桁違いになる。OKX の返事と合わないなら進まない
             raise ValueError(f"{c.name}: 売るトークンの桁数が合わない (設定 {self._sell_decimals} / OKX {quote['fromToken']['decimal']})")
-        return quote, read_quote(c, quote, sell_raw)
+        look = read_quote(c, quote, sell_raw)
+        self.last_look, self.last_quote_at = look, self.clock()
+        return quote, look
 
     async def step(self) -> None:
         """1 回ぶん進める。例外は呼び出し側で記録して、次の回にやり直す"""
