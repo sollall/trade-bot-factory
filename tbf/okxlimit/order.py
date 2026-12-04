@@ -114,7 +114,8 @@ def load_config(path: str | Path) -> Config:
         wallet=wallet,
         orders=orders,
         poll_interval_sec=float(raw.get("poll_interval_sec", 10.0)),
-        state_path=raw.get("state_path", "data/okxlimit_state.json"),
+        # VPS では systemd が書き込める場所を環境変数で渡す (deploy/okxlimit.service)
+        state_path=os.environ.get("OKXLIMIT_STATE_PATH") or raw.get("state_path", "data/okxlimit_state.json"),
     )
 
 

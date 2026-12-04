@@ -823,24 +823,24 @@ wheels = [
 name = "trade-bot-factory"
 version = "0.1.0"
 source = { virtual = "." }
+dependencies = [
+    { name = "eth-account" },
+]
 
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
-okxlimit = [
-    { name = "eth-account" },
-]
 
 [package.metadata]
+requires-dist = [{ name = "eth-account", specifier = ">=0.13" }]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
-okxlimit = [{ name = "eth-account", specifier = ">=0.13" }]
 
 [[package]]
 name = "typing-extensions"

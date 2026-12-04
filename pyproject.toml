@@ -5,12 +5,13 @@ description = "売買 bot の工場 (paper / live / backtest)"
 requires-python = ">=3.12"
 # 足したら `uv lock` と `uv export --frozen --no-dev --no-header --format requirements-txt -o requirements.txt`。
 # サーバーは requirements.txt から入れる (deploy/setup-bot-server.sh。tests/test_requirements.py が uv.lock と合っているか見る)
-dependencies = []
+dependencies = [
+    # tbf/okxlimit で本当に注文するとき (--send) の署名 (EIP-712) に使う。VPS でも動かすので本体の依存に入れる
+    "eth-account>=0.13",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
-# tbf/okxlimit で本当に注文するとき (--send) だけ要る。署名 (EIP-712) に使う
-okxlimit = ["eth-account>=0.13"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

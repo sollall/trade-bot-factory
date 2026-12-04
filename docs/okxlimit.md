@@ -30,7 +30,7 @@ OKX の公開 API には、置きっぱなしにできる指値がありませ�
 ```bash
 export OKX_API_KEY=...  OKX_SECRET_KEY=...  OKX_PASSPHRASE=...
 export OKXLIMIT_PRIVATE_KEY=0x...        # 本当に注文するとき (--send) と cancel のときだけ
-uv sync --group okxlimit                 # 署名に使う eth-account を入れる (--send のときだけ要る)
+uv sync                                  # 署名に使う eth-account も入る
 ```
 
 専用のウォレットを作り、指値に使う額だけ入れておくのを勧めます。
@@ -41,15 +41,50 @@ uv sync --group okxlimit                 # 署名に使う eth-account を入れ
 uv run python -m tbf.okxlimit check       # 設定と API キーの確認。いまの見積もりと指値を並べて出す
 uv run python -m tbf.okxlimit approve     # 売るトークンの承認 (approve) に要る tx の中身を出す
 uv run python -m tbf.okxlimit run         # ドライラン。指値に届いても注文しない
-uv run --group okxlimit python -m tbf.okxlimit run --send     # 届いたら本当に注文する
+uv run python -m tbf.okxlimit run --send     # 届いたら本当に注文する
 uv run python -m tbf.okxlimit status      # 指値ごとの状態と、出した注文の状態
-uv run --group okxlimit python -m tbf.okxlimit cancel --order buy-paxg
+uv run python -m tbf.okxlimit cancel --order buy-paxg
 uv run python -m tbf.okxlimit reset --order buy-paxg          # 約定済み・停止中の指値をもう一度使う
 ```
 
 - 承認 (approve) の tx はこの道具では送りません。`approve` が出した中身を自分のウォレットから送ります。
   承認先は OKX の API が返したアドレスです。送る前に [公式の一覧](https://web3.okx.com/onchainos/dev-docs/trade/dex-smart-contract) と照らしてください
 - 状態は `data/okxlimit_state.json` に残ります。再起動しても、約定した指値をもう一度出すことはありません
+
+## VPS で動かしっぱなしにする
+
+bot と同じサーバー (`docs/vps.md`) で、常に見張らせておけます。**一度置けば、あとは main へのマージで勝手に更新されます**
+(`okxlimit.toml` を変える PR をマージ → 自動更新が取り込んで okxlimit を再起動)。
+
+最初に 1 回だけ、サーバーで鍵のファイルを置きます (root だけ読める。リポジトリには入れない):
+
+```bash
+sudo install -m 0600 /dev/null /etc/trade-bot/okxlimit.env
+sudo nano /etc/trade-bot/okxlimit.env
+```
+
+```
+OKX_API_KEY=...
+OKX_SECRET_KEY=...
+OKX_PASSPHRASE=...
+OKXLIMIT_WALLET=0x...            # 自分のウォレットのアドレス (okxlimit.toml の wallet より優先)
+# OKXLIMIT_PRIVATE_KEY=0x...     # 本当に注文するときだけ
+# OKXLIMIT_SEND=1                # これがあるときだけ本当に注文する。無ければドライラン (ログを出すだけ)
+```
+
+置いたら `sudo bash /opt/trade-bot-factory/deploy/setup-bot-server.sh` を 1 回 (以後は自動更新が面倒を見ます)。
+
+- 動いているか: `systemctl status okxlimit` / ログ: `journalctl -u okxlimit -f`
+- **本当に注文するかは、サーバーの上でだけ決めます** (`OKXLIMIT_SEND=1`)。PR のマージでは切り替わりません。
+  変えたら `sudo systemctl restart okxlimit`
+- 状態は `/var/lib/trade-bot-okxlimit/state.json`。`status` / `reset` / `cancel` をサーバーで使うときは、同じ鍵と状態を渡し、
+  サービスと同じ `tradebot` で動かします (root で動かすと状態のファイルが root のものになり、サービスが書けなくなる)。最後の `status` を差し替えて使う:
+  ```bash
+  sudo bash -c 'set -a; . /etc/trade-bot/okxlimit.env; set +a; cd /opt/trade-bot-factory; export OKXLIMIT_STATE_PATH=/var/lib/trade-bot-okxlimit/state.json; exec sudo -E -u tradebot /opt/trade-bot-venv/bin/python -m tbf.okxlimit status'
+  ```
+- 全部の指値が終わる (約定・停止) と、サービスは止まったままになります。`reset` してから `sudo systemctl restart okxlimit`
+- やめるときは `/etc/trade-bot/okxlimit.env` を消して `setup-bot-server.sh` を流す (止めて無効にします)
+- okxlimit の起動に失敗しても、bot の更新は戻しません (更新のログに警告が出るだけ)
 
 ## 署名する前に確かめていること
 
