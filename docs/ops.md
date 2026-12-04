@@ -92,6 +92,7 @@ DB (sqlite) をバックアップから戻すと、その後の約定記録も�
 | `tbf_bot_running` / `tbf_bot_consecutive_losses` / `tbf_bot_errors_1h` | 状態 |
 | `tbf_bot_position_qty{instrument}` | 持ち高 |
 | `tbf_bot_last_candle_timestamp_seconds` / `tbf_bot_timeframe_seconds` | 戦略が新しい足で動いているか |
+| `tbf_bot_update_age_seconds` / `tbf_bot_interval_seconds` (高頻度 bot だけ) | bot が最後に動いてからの秒数。高頻度のループが止まっていないか |
 | `tbf_unmanaged_position_qty{bot,instrument}` | `deploy` から外れた bot に残った持ち高 |
 | `tbf_last_tick_lag_seconds` | tick の予定時刻から実際に動き出すまでの遅れ |
 | `tbf_bot_exec_delay_seconds{stat=avg\|p95\|max}` / `tbf_bot_exec_gap_bps` / `tbf_bot_exec_gap_usd_30d` | 約定の質 (下記) |
@@ -121,7 +122,7 @@ Prometheus (収集・保存) + Grafana (ダッシュボード) を bot と同じ
 
 - Grafana: ダッシュボード「trade-bot-factory」が自動で入る。
   資産・リターン・ドローダウン・持ち高・連敗数・停止中の bot・エラー・管理外の持ち高・tick の遅れ・動いている build
-- Prometheus の `/alerts`: `prometheus/alerts.yml` のアラート (tick 停止・bot 停止・エラー多発・戦略の遅れ・管理外の持ち高)。
+- Prometheus の `/alerts`: `prometheus/alerts.yml` のアラート (tick 停止・bot 停止・エラー多発・戦略の遅れ・高頻度 bot の停止・管理外の持ち高)。
   通知は飛ばないので、止まったことの検知は `HEARTBEAT_URL` と bot 自身の Webhook 通知に頼ります
 
 ### この先の拡張

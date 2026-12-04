@@ -95,3 +95,19 @@ def test_unknown_instruments():
     rows = [{"bot_id": "carry", "portfolio": json.dumps({"positions": {"spot": [1, 1], "old_perp": [-1, 1]}})}]
     assert unknown_instruments(rows, [carry_bot()]) == {"carry": {"old_perp": -1.0}}
     assert unknown_instruments(rows, [single_bot()]) == {}  # 管理外は unmanaged_positions 側で扱う
+
+
+async def test_metrics_show_whether_a_fast_bot_is_still_running():
+    """高頻度のループは /healthz が見ていない。止まったことは「最後に動いてからの秒数」で分かる"""
+    db = make_db()
+    fast = single_bot().with_settings(id="fast", interval=5)
+    app = make_app([single_bot(), fast], db)
+    await app.scheduled("* * * * *", NOW)  # 毎分 tick は普通の bot だけ
+    await app.fast_scheduled(NOW + 10_000, app.fast_bots)
+    res = await app.handle("GET", "https://w/metrics", {"Authorization": "Bearer t"}, now=NOW + 13_000)
+    lines = res.body.splitlines()
+    assert 'tbf_bot_interval_seconds{mode="paper",bot="fast"} 5' in lines
+    assert 'tbf_bot_update_age_seconds{mode="paper",bot="fast"} 3' in lines
+    slow = single_bot().id
+    assert f'tbf_bot_update_age_seconds{{mode="paper",bot="{slow}"}} 13' in lines
+    assert not any(l.startswith("tbf_bot_interval_seconds") and f'bot="{slow}"' in l for l in lines)

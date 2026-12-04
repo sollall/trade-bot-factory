@@ -170,6 +170,10 @@ def render_metrics(
         )
         m.add("tbf_bot_consecutive_losses", "Consecutive losing closes", r.consecutive_losses, bot=bot.id)
         m.add("tbf_bot_updated_timestamp_seconds", "Last monitor update", r.updated_at / 1000, bot=bot.id)
+        # 取得した時点での経過。普通の bot は毎分、高頻度 bot は interval 秒ごとに更新されるので、ループが止まると伸びる
+        m.add("tbf_bot_update_age_seconds", "Seconds since last monitor update", max(0.0, (now - r.updated_at) / 1000), bot=bot.id)
+        if bot.interval is not None:
+            m.add("tbf_bot_interval_seconds", "Fast bot: seconds between strategy runs", bot.interval, bot=bot.id)
         m.add("tbf_bot_timeframe_seconds", "Candle length", TIMEFRAME_MS[bot.timeframe] / 1000, bot=bot.id)
         if r.last_candle:
             m.add("tbf_bot_last_candle_timestamp_seconds", "Last candle the strategy evaluated", r.last_candle / 1000, bot=bot.id)

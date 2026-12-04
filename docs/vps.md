@@ -240,7 +240,8 @@ bot = Bot(id="my_fast_bot", instruments={"main": perp("BTC")}, interval=5, timef
 - **live で発注が失敗したら、その bot は停止します** (手仕舞いはしません)。発注が通ったか分からないまま数秒後に出し直すと
   二重発注になるためです。取引所の持ち高と記録を確かめてから再開してください。
 - **`/healthz` は高頻度のループを見ていません** (見ているのは毎分 tick)。高頻度 bot が動いているかは、
-  ダッシュボードの最終更新時刻 (`/metrics` の `tbf_bot_updated_timestamp_seconds`) とエラーのイベントで確かめます。
+  Grafana の「高頻度 bot: 最後の更新からの経過」(`/metrics` の `tbf_bot_update_age_seconds`。ふだんは `interval` 以下) と
+  アラート `FastBotStalled`、エラーのイベントで確かめます。資産・持ち高などのグラフには、普通の bot と同じく自動で出ます。
 
 > 高頻度のループと読み直しは、テストと手元での起動 (paper、SIGHUP を送る) で確かめました。
 > systemd の上 (`systemctl reload`、`setup-bot-server.sh` の「読み直しか再起動か」の判断) は実機で確かめていません。
