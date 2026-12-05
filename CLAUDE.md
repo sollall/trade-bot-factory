@@ -13,6 +13,7 @@
 - **main へのマージ = サーバーの更新 (paper → live)。** VPS で自動更新を有効にしていれば、main が進むと
   5 分以内にサーバーが取りに来る (`docs/vps.md`)。main に直接 push しない。PR を作るのは頼まれたときだけ。
   更新が動かないのは、文書・`.claude/`・`.github/`・`docs/` だけの変更のとき (`deploy/auto-update.sh`)。
+  `deploy/services/*.service` (okxlimit など常駐の道具) も、main に入ればサーバーで自動で起動し Grafana に出る (`docs/vps.md`)。
 - **本番の操作は人間がやる。** VPS での `deploy/setup-bot-server.sh`、サーバー上の設定・DB の書き換え、
   bot の停止・再開 (`/api/bots/<id>/halt`・`/resume`) は実行しない。
   必要だと思ったら、理由とコマンドを添えて伝える。

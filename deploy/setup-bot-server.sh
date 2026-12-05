@@ -9,6 +9,9 @@
 # 更新のときは: 新しい版を取り込み → チェック → 再起動 → 新しい版の tick 完了を確認。だめなら直前の版に戻す。
 # bots/ だけの変更なら、再起動の代わりに止めずに読み直す (systemctl reload)。
 #   sudo RESTART=1 bash deploy/setup-bot-server.sh            # bots/ だけの変更でも再起動する
+# bot のほかに、deploy/services/*.service (okxlimit など常駐の道具) を全部入れて起動し、Grafana の見張り先も作り直す。
+# なので「main に入れる」だけで、サーバーで起動して Grafana に出る (docs/vps.md の「常駐の道具」)。
+#   sudo SERVICES_OFF="okxlimit" bash deploy/setup-bot-server.sh   # このサーバーでは動かさない道具 (覚える。戻すときは SERVICES_OFF="")
 # 事前に: VPS 作成時に SSH 公開鍵を登録しておくこと (パスワードログインは無効化する)
 set -euo pipefail
 
@@ -25,12 +28,16 @@ SKIP_FILE=/var/lib/trade-bot-update/skip
 ALLOW_UNMANAGED="${ALLOW_UNMANAGED:-}"
 # 1 なら、bots/ だけの変更でも読み直しで済ませず再起動する
 RESTART="${RESTART:-}"
+# このサーバーでは動かさない常駐の道具 (deploy/services/ の名前を空白区切り)。一度指定するとサーバーが覚える
+SERVICES_OFF="${SERVICES_OFF-$(cat /etc/trade-bot/services.off 2>/dev/null || true)}"
 APP_DIR=/opt/trade-bot-factory
 RUN_USER=tradebot
 # 依存 (requirements.txt) を入れる場所。コードと同じく root 所有で、bot からは書き換えられない
 VENV=/opt/trade-bot-venv
 
 if [ "$(id -u)" -ne 0 ]; then echo "run as root"; exit 1; fi
+# 動かし始めた時点の自分の中身。コードを取り込んだあとで変わっていたら、新しい版のスクリプトで続ける (下)
+SELF_SUM="$( { [ -f "$0" ] && sha256sum "$0" | cut -d' ' -f1; } || true)"
 for m in $MODES; do
   case "$m" in paper|live) ;; *) echo "MODES は paper / live だけです: $m"; exit 1 ;; esac
 done
@@ -91,14 +98,26 @@ fi
 echo "== 実行ユーザー (ログイン不可) とコード"
 id "$RUN_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$RUN_USER"
 PREV=""
-if [ -d "$APP_DIR/.git" ]; then
+if [ -n "${TBF_REEXEC:-}" ]; then
+  # 新しい版のスクリプトで続けているところ (下)。コードはもう新しい版なので、直前の版と入れる版は引き継いだものを使う
+  PREV="${TBF_PREV:-}"
+elif [ -d "$APP_DIR/.git" ]; then
   PREV="$(git -C "$APP_DIR" rev-parse HEAD)"
   git -C "$APP_DIR" fetch origin "$BRANCH"
 else
   git clone --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
 fi
-git -C "$APP_DIR" checkout -q --detach "${REF:-origin/$BRANCH}"
+git -C "$APP_DIR" checkout -q --detach "${TBF_REF:-${REF:-origin/$BRANCH}}"
 NEW="$(git -C "$APP_DIR" rev-parse HEAD)"
+# 設置の手順 (このスクリプト) が新しい版で変わっていたら、新しい版のもので最初からやり直す。
+# こうしないと、手順の変更が効くのが「その次の更新」からになる (取り込む前の版のスクリプトが最後まで走るため)。
+# OS まわりはもう済んでいるので飛ばす。やり直しは 1 回だけ
+if [ -z "${TBF_REEXEC:-}" ] && [ -n "$SELF_SUM" ] \
+  && [ "$(sha256sum "$APP_DIR/deploy/setup-bot-server.sh" | cut -d' ' -f1)" != "$SELF_SUM" ]; then
+  echo "== 設置スクリプトが変わったので、新しい版 ${NEW:0:12} のもので続けます"
+  export REPO_URL BRANCH REF MODES AUTO_UPDATE ALLOW_UNMANAGED RESTART SERVICES_OFF
+  TBF_REEXEC=1 TBF_PREV="$PREV" TBF_REF="$NEW" SKIP_SYSTEM=1 exec bash "$APP_DIR/deploy/setup-bot-server.sh"
+fi
 # コードは root 所有 (bot から書き換えられないように)。Grafana 用の秘密のファイルはコンテナの中のユーザーが
 # 読むので、持ち主を変えない (deploy/monitoring/, docs/vps.md)
 find "$APP_DIR" \( -path "$APP_DIR/deploy/monitoring/secrets" -o -path "$APP_DIR/deploy/monitoring/prometheus/secrets" \) -prune \
@@ -128,6 +147,7 @@ fi
 echo "== 環境変数ファイル"
 install -d -m 0700 -o root -g root /etc/trade-bot
 echo "$MODES" > /etc/trade-bot/modes
+echo "$SERVICES_OFF" > /etc/trade-bot/services.off
 for m in $MODES; do
   f="/etc/trade-bot/$m.env"
   if [ ! -f "$f" ]; then
@@ -212,30 +232,99 @@ if [ -n "$FAILED" ]; then
   exit 1
 fi
 
-# OKX DEX の指値 (tbf/okxlimit)。/etc/trade-bot/okxlimit.env を置いたサーバーでだけ動かす (docs/okxlimit.md)。
+# ---- 常駐の道具 (deploy/services/*.service。okxlimit など) ----
+# 置いてあるものは全部入れて起動する。足すのも外すのも main で決める (unit を足せば起動し、消せば止まる)。
+# このサーバーでだけ動かしたくないものは SERVICES_OFF。鍵は /etc/trade-bot/<名前>.env (ひな形が無ければ置く)。
 # bot とは独立なので、ここで失敗しても bot の更新は戻さない (警告だけ出す)
-OKX_ENV=/etc/trade-bot/okxlimit.env
-if [ -f "$OKX_ENV" ]; then
-  echo "== okxlimit"
-  chown root:root "$OKX_ENV"; chmod 0600 "$OKX_ENV"
-  install -m 0644 "$APP_DIR/deploy/okxlimit.service" /etc/systemd/system/okxlimit.service
-  systemctl daemon-reload
-  systemctl enable okxlimit >/dev/null
-  # 設定 (okxlimit.toml) が読めない版では入れ替えない (動いているものはそのまま)
-  if as_bot -c 'from tbf.okxlimit.order import load_config; load_config("okxlimit.toml")'; then
-    systemctl restart okxlimit
-    sleep 5
-    if systemctl is-active --quiet okxlimit; then
-      echo "okxlimit: ${NEW:0:12} で動いています ($(grep -qE '^OKXLIMIT_SEND=1$' "$OKX_ENV" && echo '本当に注文する' || echo 'ドライラン'))"
-    else
-      echo "warning: okxlimit が起動しません: journalctl -u okxlimit -n 50"
-    fi
-  else
-    echo "warning: okxlimit.toml が読めないので okxlimit は入れ替えません (動いていれば前の版のまま)"
+MON="$APP_DIR/deploy/monitoring"
+TARGETS="$MON/prometheus/targets"
+SVC_LIST=/etc/trade-bot/services
+unit_header() { sed -n "s/^# $2:[[:space:]]*//p" "$1" | head -1; }
+is_off() { case " $SERVICES_OFF " in *" $1 "*) return 0 ;; esac; return 1; }
+write_target() { install -m 0644 /dev/null "$1"; printf '%s\n' "$2" > "$1"; }
+install -d -m 0755 "$TARGETS" "$TARGETS/services"
+rm -f "$TARGETS"/services/*.json
+INSTALLED=""
+for unit in "$APP_DIR"/deploy/services/*.service; do
+  [ -f "$unit" ] || continue
+  name="$(basename "$unit" .service)"
+  if is_off "$name"; then
+    echo "== $name: このサーバーでは動かしません (SERVICES_OFF)"
+    systemctl disable --now "$name" 2>/dev/null || true
+    continue
   fi
-elif [ -f /etc/systemd/system/okxlimit.service ]; then
-  echo "== okxlimit: $OKX_ENV が無いので止めます"
-  systemctl disable --now okxlimit 2>/dev/null || true
+  echo "== $name"
+  INSTALLED="$INSTALLED $name"
+  if [ -f "$APP_DIR/deploy/services/$name.env" ]; then
+    [ -f "/etc/trade-bot/$name.env" ] || install -m 0600 "$APP_DIR/deploy/services/$name.env" "/etc/trade-bot/$name.env"
+    chown root:root "/etc/trade-bot/$name.env"; chmod 0600 "/etc/trade-bot/$name.env"
+  fi
+  port="$(unit_header "$unit" tbf-metrics-port)"
+  [ -z "$port" ] || write_target "$TARGETS/services/$name.json" "[{\"targets\": [\"127.0.0.1:$port\"], \"labels\": {\"service\": \"$name\"}}]"
+  install -m 0644 "$unit" "/etc/systemd/system/$name.service"
+  systemctl daemon-reload
+  systemctl enable "$name" >/dev/null
+  # 入れ替える前のチェック (設定が読めるか等) に通らない版では入れ替えない (動いていれば前の版のまま)
+  precheck="$(unit_header "$unit" tbf-precheck)"
+  # shellcheck disable=SC2086  # 引数として分けて渡す (unit の中に書くのは空白を含まない語だけ)
+  if [ -n "$precheck" ] && ! as_bot $precheck; then
+    echo "warning: $name のチェックに通らないので入れ替えません (動いていれば前の版のまま)"
+    continue
+  fi
+  systemctl restart "$name"
+  sleep 5
+  if systemctl is-active --quiet "$name"; then
+    echo "$name: ${NEW:0:12} で動いています"
+  else
+    echo "warning: $name が起動しません: journalctl -u $name -n 50"
+  fi
+done
+# main から消えた道具は止めて外す (前回までにこのスクリプトが入れたものだけ)
+for name in $(cat "$SVC_LIST" 2>/dev/null || true); do
+  case " $INSTALLED " in *" $name "*) continue ;; esac
+  is_off "$name" && continue
+  [ -f "$APP_DIR/deploy/services/$name.service" ] && continue
+  echo "== $name: リポジトリから消えたので止めて外します"
+  systemctl disable --now "$name" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$name.service"
+  systemctl daemon-reload
+done
+echo "$INSTALLED" > "$SVC_LIST"
+
+# ---- 監視 (Prometheus / Grafana。deploy/monitoring/) ----
+# Prometheus の見張り先は、このサーバーで実際に動かしているものから毎回作り直す (targets/ は git に入れない)。
+# Prometheus はこのファイルの変更を自分で拾う。なので bot も道具も、動き始めれば Grafana に出る。
+# Grafana をまだ置いていないサーバーでは、ファイルができるだけで何も起きない (置き方は docs/vps.md)
+echo "== 監視の見張り先"
+install -d -m 0755 "$MON/prometheus/secrets"
+for m in paper live; do
+  tok="$MON/prometheus/secrets/${m}_token"
+  case " $MODES " in
+    *" $m "*)
+      write_target "$TARGETS/trade-bot-$m.json" "[{\"targets\": [\"127.0.0.1:$(env_port "$m")\"]}]"
+      # bot の /metrics を読むトークンは、bot の設定 (ADMIN_TOKEN) からそのまま写す。変えたら次の更新で追従する
+      t="$(grep -E '^ADMIN_TOKEN=' "/etc/trade-bot/$m.env" | tail -1 | cut -d= -f2- | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/" || true)"
+      if [ -n "$t" ]; then
+        install -m 0600 -o 65534 -g 65534 /dev/null "$tok.tmp"
+        printf '%s' "$t" > "$tok.tmp"
+        mv -f "$tok.tmp" "$tok"
+      fi
+      ;;
+    *) write_target "$TARGETS/trade-bot-$m.json" "[]" ;;
+  esac
+  # 動かしていない mode でも、ファイルが無いと Prometheus が設定を読めないことがあるので、空のものを置いておく
+  [ -f "$tok" ] || install -m 0600 -o 65534 -g 65534 /dev/null "$tok"
+done
+unset t
+# アラートや設定 (prometheus/*.yml) の変更は、Prometheus に合図を送って読み直させる (止めない)。
+# ダッシュボード (grafana/dashboards/) は Grafana が自分で読み直す
+if command -v docker >/dev/null 2>&1 \
+  && [ -n "$(docker compose -f "$MON/docker-compose.vps.yml" ps -q prometheus 2>/dev/null || true)" ]; then
+  if docker compose -f "$MON/docker-compose.vps.yml" kill -s SIGHUP prometheus >/dev/null 2>&1; then
+    echo "Prometheus に設定を読み直させました"
+  else
+    echo "warning: Prometheus に合図を送れませんでした: cd $MON && docker compose -f docker-compose.vps.yml restart prometheus"
+  fi
 fi
 
 if [ -n "$REF" ]; then
@@ -244,6 +333,9 @@ if [ -n "$REF" ]; then
 else
   rm -f "$SKIP_FILE"
 fi
+# 「この版の設置を、この版のスクリプトで最後までやった」印。自動更新は、版が同じでもこの印が違えばもう一度流す
+# (この印を知らない古い版のスクリプトが新しい版を入れた直後に、新しい手順を一度通すため。deploy/auto-update.sh)
+echo "$NEW" > "$(dirname "$SKIP_FILE")/applied"
 
 if [ "$AUTO_UPDATE" = on ] || [ -f /etc/systemd/system/trade-bot-update.timer ]; then
   install -m 0644 "$APP_DIR/deploy/trade-bot-update.service" "$APP_DIR/deploy/trade-bot-update.timer" /etc/systemd/system/
@@ -260,8 +352,8 @@ fi
 cat <<MSG
 
 完了: ${NEW:0:12} が動いています ($MODES)。
-  状態:           systemctl status 'trade-bot@*'
-  ログ:           journalctl -u trade-bot@paper -f   (指値: journalctl -u okxlimit -f)
+  状態:           systemctl status 'trade-bot@*'$(for n in $INSTALLED; do printf ' %s' "$n"; done)
+  ログ:           journalctl -u trade-bot@paper -f   (道具: journalctl -u <名前> -f)
   設定:           /etc/trade-bot/<mode>.env を編集して systemctl restart trade-bot@<mode>  (reload では反映されません)
   外への到達確認: cd $APP_DIR && sudo -u $RUN_USER $VENV/bin/python -m tbf.server check --mode paper --net
   ダッシュボード: 手元で ssh -L 8787:127.0.0.1:8787 <このサーバー> → http://localhost:8787/

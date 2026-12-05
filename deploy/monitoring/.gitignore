@@ -1,2 +1,3 @@
 secrets/
 prometheus/secrets/
+prometheus/targets/

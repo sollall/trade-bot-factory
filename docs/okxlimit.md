@@ -53,14 +53,15 @@ uv run python -m tbf.okxlimit reset --order buy-paxg          # 約定済み・�
 
 ## VPS で動かしっぱなしにする
 
-bot と同じサーバー (`docs/vps.md`) で、常に見張らせておけます。**一度置けば、あとは main へのマージで勝手に更新されます**
-(`okxlimit.toml` を変える PR をマージ → 自動更新が取り込んで okxlimit を再起動)。
+bot と同じサーバー (`docs/vps.md`) で、常に見張らせます。**サーバーでの設置作業はありません。main に入っていれば、
+サーバーの更新 (自動更新なら main へのマージ) のたびに勝手に入って起動し、Grafana にも出ます**
+(`deploy/services/okxlimit.service`。仕組みは `docs/vps.md` の「常駐の道具」)。指値を変えるのも `okxlimit.toml` を変える PR をマージするだけです。
 
-最初に 1 回だけ、サーバーで鍵のファイルを置きます (root だけ読める。リポジトリには入れない):
+サーバーでやるのは鍵を書くことだけです。鍵のファイルのひな形は更新のときに置かれます (root だけ読める。リポジトリには入れない):
 
 ```bash
-sudo install -m 0600 /dev/null /etc/trade-bot/okxlimit.env
-sudo nano /etc/trade-bot/okxlimit.env
+sudo nano /etc/trade-bot/okxlimit.env      # 行頭の # を外して値を書く
+sudo systemctl restart okxlimit
 ```
 
 ```
@@ -72,8 +73,8 @@ OKXLIMIT_WALLET=0x...            # 自分のウォレットのアドレス (okxl
 # OKXLIMIT_SEND=1                # これがあるときだけ本当に注文する。無ければドライラン (ログを出すだけ)
 ```
 
-置いたら `sudo bash /opt/trade-bot-factory/deploy/setup-bot-server.sh` を 1 回 (以後は自動更新が面倒を見ます)。
-
+- **鍵を書くまでは「鍵待ち」で動いています** (見積もりも注文もしない)。落ちているのではなく待っているだけで、
+  Grafana の okxlimit の欄に「鍵待ち」と出ます。ログにも足りない鍵の名前が出ます
 - 動いているか: `systemctl status okxlimit` / ログ: `journalctl -u okxlimit -f`
 - **本当に注文するかは、サーバーの上でだけ決めます** (`OKXLIMIT_SEND=1`)。PR のマージでは切り替わりません。
   変えたら `sudo systemctl restart okxlimit`
@@ -82,23 +83,22 @@ OKXLIMIT_WALLET=0x...            # 自分のウォレットのアドレス (okxl
   ```bash
   sudo bash -c 'set -a; . /etc/trade-bot/okxlimit.env; set +a; cd /opt/trade-bot-factory; export OKXLIMIT_STATE_PATH=/var/lib/trade-bot-okxlimit/state.json; exec sudo -E -u tradebot /opt/trade-bot-venv/bin/python -m tbf.okxlimit status'
   ```
-- 全部の指値が終わる (約定・停止) と、サービスは止まったままになります。`reset` してから `sudo systemctl restart okxlimit`
-- やめるときは `/etc/trade-bot/okxlimit.env` を消して `setup-bot-server.sh` を流す (止めて無効にします)
+- 全部の指値が終わっても (約定・停止)、サービスは止まらずに最後の状態を出し続けます。もう一度見張らせるには `reset` してから `sudo systemctl restart okxlimit`
+- このサーバーでは動かさないとき: `sudo SERVICES_OFF="okxlimit" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`
+  (サーバーが覚えます。戻すときは `SERVICES_OFF=""`)。どのサーバーでもやめるなら、main から `deploy/services/okxlimit.service` を消します
 - okxlimit の起動に失敗しても、bot の更新は戻しません (更新のログに警告が出るだけ)
 
 ### Grafana で見る
 
-VPS のサービスは `127.0.0.1:8789/metrics` に数字を出し、bot と同じ Grafana (`docs/vps.md` の「Grafana で見る」) の
-ダッシュボードの下の方「okxlimit」に出ます: 動いているか・本番かドライランか、指値ごとの状態、指値までの距離 (%)、
-最低受取量と指値の推移、エラーの数、最後に見積もりが取れてからの時間。
+サービスは `127.0.0.1:8789/metrics` に数字を出し、bot と同じ Grafana (`docs/vps.md` の「Grafana で見る」) の
+ダッシュボードの下の方「okxlimit」に出ます: 動いているか・鍵があるか・本番かドライランか、指値ごとの状態、指値までの距離 (%)、
+最低受取量と指値の推移、エラーの数、最後に見積もりが取れてからの時間。**Grafana 側の作業もありません**
+(見張り先はサーバーの更新のたびに作り直され、アラートの変更も Prometheus に読み直させます)。
 
-- **この仕組みが入った版に更新したら、Prometheus を 1 回再起動します** (Prometheus は設定ファイルの変更を自分では読み直さない。
-  ダッシュボードは Grafana が勝手に読み直す):
-  `cd /opt/trade-bot-factory/deploy/monitoring && sudo docker compose -f docker-compose.vps.yml restart prometheus`
-- アラート (`deploy/monitoring/prometheus/alerts.yml`): 止まった (`OkxlimitDown`)・見積もりが 5 分取れない・エラーが続く・
-  指値が停止した・約定した。**全部の指値が終わるとサービスが止まるので、`OkxlimitDown` も出ます。**
-- okxlimit を動かしていないサーバーでは、`prometheus.vps.yml` の `okxlimit` の job を消してください (残すと `OkxlimitDown` が出続ける)
+- アラート (`deploy/monitoring/prometheus/alerts.yml`): 止まった (`ServiceDown`)・鍵待ち (`OkxlimitNotConfigured`)・
+  見積もりが 5 分取れない・エラーが続く・指値が停止した・約定した
 - 手元で動かすときも `--metrics-port 8789` (か `OKXLIMIT_METRICS_PORT`) を付ければ同じ数字が出ます
+  (付けると、鍵が無くても・全部終わっても止まらずに待ちます。止めるのは Ctrl+C)
 
 ## 署名する前に確かめていること
 

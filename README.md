@@ -35,7 +35,8 @@ sudo systemctl restart trade-bot@paper
 sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # 任意: main が進むたびに自動で更新 (5 分おき)
 ```
 
-Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動は手で行う。自動更新は Grafana を起動・再起動しない)。
+Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (okxlimit など) も、
+main に入れば自動で起動して Grafana に出る)。
 
 **出先から Grafana を見る (Tailscale)** — 自分の端末同士だけがつながる網を作る。AWS のファイアウォールは SSH のみのままでよい:
 

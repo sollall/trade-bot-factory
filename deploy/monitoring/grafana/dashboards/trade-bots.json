@@ -856,6 +856,15 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
+          "expr": "okxlimit_configured",
+          "legendFormat": "鍵",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "expr": "okxlimit_send_enabled",
           "legendFormat": "注文",
           "refId": "B"
@@ -934,6 +943,32 @@
                       },
                       "1": {
                         "text": "本番 (注文する)",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "鍵待ち (何もしていない)",
+                        "color": "orange"
+                      },
+                      "1": {
+                        "text": "鍵あり",
                         "color": "green"
                       }
                     }

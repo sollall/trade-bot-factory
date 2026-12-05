@@ -427,3 +427,50 @@ async def test_metrics_server_answers_only_metrics():
     finally:
         server.close()
         await server.wait_closed()
+
+
+# --- サーバーの常駐 (deploy/services/okxlimit.service): 鍵が無くても落ちずに「鍵待ち」を出す ---
+
+
+def test_metrics_say_when_keys_are_missing():
+    from tbf.okxlimit import metrics
+
+    assert _value(metrics.render([], send=False, poll_interval_sec=10), "okxlimit_configured") == 1
+    text = metrics.render([], send=False, poll_interval_sec=10, configured=False)
+    assert _value(text, "okxlimit_configured") == 0
+    assert _value(text, "okxlimit_up") == 1
+
+
+async def test_run_without_keys_waits_and_serves_metrics(tmp_path, monkeypatch):
+    import asyncio
+    import socket
+
+    from tbf.okxlimit import __main__ as cli
+    from tbf.okxlimit.order import load_config
+
+    for k in ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE", "OKXLIMIT_WALLET", "OKXLIMIT_STATE_PATH"):
+        monkeypatch.delenv(k, raising=False)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    stop = asyncio.Event()
+    task = asyncio.create_task(cli._wait_unconfigured(port, load_config("okxlimit.toml"), cli._missing_keys(), stop))
+    await asyncio.sleep(0.1)
+    assert not task.done()  # 落ちずに待っている
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    w.write(b"GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n")
+    await w.drain()
+    body = (await r.read()).decode()
+    w.close()
+    assert "okxlimit_configured 0" in body
+    stop.set()
+    assert await asyncio.wait_for(task, timeout=5) == 0
+
+
+async def test_config_command_needs_no_keys(monkeypatch, capsys):
+    from tbf.okxlimit import __main__ as cli
+
+    for k in ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE", "OKXLIMIT_WALLET"):
+        monkeypatch.delenv(k, raising=False)
+    assert await cli.main(["config", "--config", "okxlimit.toml"]) == 0
+    assert "buy-paxg" in capsys.readouterr().out

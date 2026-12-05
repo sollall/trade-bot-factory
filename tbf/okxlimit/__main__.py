@@ -7,6 +7,7 @@ OKX DEX (Intent 注文) で指値を出す。見積もりを見張り、指値�
   python -m tbf.okxlimit status                指値ごとの状態と、出した注文のいまの状態
   python -m tbf.okxlimit cancel --order <名前>  出ている注文を取り消す (秘密鍵が要る)
   python -m tbf.okxlimit reset --order <名前>   約定済み・停止中の指値を、もう一度見張れるように戻す
+  python -m tbf.okxlimit config                設定ファイルが読めるかだけ確かめる (鍵も通信も要らない。サーバーの更新前のチェック用)
 共通オプション: --config okxlimit.toml
 環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE (OKX の開発者ポータルで作る)、
           OKXLIMIT_PRIVATE_KEY (--send と cancel のときだけ。ファイルやログには書かない)
@@ -44,8 +45,15 @@ class _RetryHttp:
         return await request_retrying(self.inner, method, url, headers, body)
 
 
+_API_KEYS = ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE")
+
+
+def _missing_keys() -> list[str]:
+    return [k for k in _API_KEYS if not os.environ.get(k)]
+
+
 def _api() -> OkxDex:
-    missing = [k for k in ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE") if not os.environ.get(k)]
+    missing = _missing_keys()
     if missing:
         raise SystemExit(f"環境変数が無い: {', '.join(missing)}")
     creds = Credentials(os.environ["OKX_API_KEY"], os.environ["OKX_SECRET_KEY"], os.environ["OKX_PASSPHRASE"])
@@ -68,7 +76,7 @@ def _engines(cfg: Config, api: OkxDex, store: StateStore, signer) -> list[Engine
 
 async def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m tbf.okxlimit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["check", "approve", "run", "status", "cancel", "reset"])
+    ap.add_argument("command", choices=["check", "approve", "run", "status", "cancel", "reset", "config"])
     ap.add_argument("--config", default="okxlimit.toml")
     ap.add_argument("--send", action="store_true", help="run で本当に注文する (無ければドライラン)")
     ap.add_argument("--order", default=None, help="cancel / reset の対象 (orders の name)")
@@ -79,6 +87,13 @@ async def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
 
     cfg = load_config(a.config)
+    if a.command == "config":
+        _log(f"設定は読めた: {', '.join(o.name for o in cfg.orders)}")
+        return 0
+    if a.command == "run" and a.metrics_port and _missing_keys():
+        # サーバーの常駐 (deploy/services/okxlimit.service): 鍵がまだ無くても落ちずに待ち、「鍵が無い」を Grafana に出す。
+        # 落ちて起こし直されるのを繰り返すより、何が足りないかが見える
+        return await _wait_unconfigured(a.metrics_port, cfg, _missing_keys())
     store = StateStore(cfg.state_path)
     by_name = {o.name: o for o in cfg.orders}
     if a.command in ("cancel", "reset") and a.order not in by_name:
@@ -157,10 +172,31 @@ async def main(argv: list[str]) -> int:
             await asyncio.wait_for(stop.wait(), timeout=cfg.poll_interval_sec)
         except asyncio.TimeoutError:
             pass
-    _log("全部の指値が終わった" if all(e.done for e in engines) else "止めた (出ている注文は期限まで生きている。status で確かめる)")
+    if server is not None and not stop.is_set():
+        # 常駐のときは、全部終わっても止まらない。最後の状態 (約定・停止) を Grafana に出し続ける。
+        # もう一度見張らせるには reset してから再起動 (docs/okxlimit.md)
+        _log("全部の指値が終わった。状態を出したまま待つ (もう一度使うなら reset してから再起動)")
+        await stop.wait()
+    else:
+        _log("全部の指値が終わった" if all(e.done for e in engines) else "止めた (出ている注文は期限まで生きている。status で確かめる)")
     if server is not None:
         server.close()
         await server.wait_closed()
+    return 0
+
+
+async def _wait_unconfigured(port: int, cfg: Config, missing: list[str], stop: asyncio.Event | None = None) -> int:
+    """鍵が無いあいだ、何もせずに待つ (見積もりも注文もしない)。鍵を書いて再起動すると普通に動く"""
+    if stop is None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop.set)
+    server = await metrics.serve(port, lambda: metrics.render([], False, cfg.poll_interval_sec, configured=False))
+    _log(f"鍵が無いので待つ (何もしない): {', '.join(missing)} を /etc/trade-bot/okxlimit.env に書いて再起動する")
+    await stop.wait()
+    server.close()
+    await server.wait_closed()
     return 0
 
 

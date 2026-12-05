@@ -6,11 +6,13 @@
 #     bots/ だけの変更なら、再起動の代わりに止めずに読み直す (どちらにするかは setup-bot-server.sh が決める)
 #   - 失敗した版は二度試さない。main が次に進んだら、また試す
 #   - 文書だけの変更では何もしない
+#   - bot のほか、常駐の道具 (deploy/services/) の起動と Grafana の見張り先の作り直しも setup-bot-server.sh がやる
 set -euo pipefail
 
 BRANCH="${BRANCH:-main}"
 APP_DIR=/opt/trade-bot-factory
 SKIP_FILE=/var/lib/trade-bot-update/skip
+APPLIED_FILE=/var/lib/trade-bot-update/applied
 
 # 同時に 2 つは走らせない
 exec 9>/run/trade-bot-update.lock
@@ -19,10 +21,14 @@ flock -n 9 || exit 0
 git -C "$APP_DIR" fetch -q origin "$BRANCH"
 CUR="$(git -C "$APP_DIR" rev-parse HEAD)"
 NEW="$(git -C "$APP_DIR" rev-parse "origin/$BRANCH")"
-[ "$NEW" != "$CUR" ] || exit 0
 [ "$NEW" != "$(cat "$SKIP_FILE" 2>/dev/null || true)" ] || exit 0
+if [ "$NEW" = "$CUR" ]; then
+  # 版は同じでも、この版の設置をこの版のスクリプトでやり終えた印が無ければ、もう一度流す。
+  # 設置の手順が変わる版を、変わる前のスクリプトが入れた直後がこれに当たる (新しい手順がまだ一度も走っていない)
+  [ "$(cat "$APPLIED_FILE" 2>/dev/null || true)" != "$CUR" ] || exit 0
+  echo "${CUR:0:12} の設置がまだ済んでいないので、もう一度流します"
 # サーバーで動くものに関係しない変更だけなら何もしない (次に関係する変更が来たときにまとめて入る)
-if git -C "$APP_DIR" diff --quiet "$CUR" "$NEW" -- . ':(exclude,glob)**/*.md' ':(exclude).claude' ':(exclude).github' ':(exclude)docs'; then
+elif git -C "$APP_DIR" diff --quiet "$CUR" "$NEW" -- . ':(exclude,glob)**/*.md' ':(exclude).claude' ':(exclude).github' ':(exclude)docs'; then
   exit 0
 fi
 
