@@ -18,7 +18,9 @@ def _esc(v: str) -> str:
     return v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-def render(engines: list[Engine], send: bool, poll_interval_sec: float, now: Callable[[], float] = time.time) -> str:
+def render(
+    engines: list[Engine], send: bool, poll_interval_sec: float, now: Callable[[], float] = time.time, configured: bool = True
+) -> str:
     lines: list[str] = []
 
     def metric(name: str, help_: str, typ: str, rows: list[tuple[dict, float]]) -> None:
@@ -29,6 +31,7 @@ def render(engines: list[Engine], send: bool, poll_interval_sec: float, now: Cal
             lines.append(f"{name}{{{lab}}} {value}" if lab else f"{name} {value}")
 
     metric("okxlimit_up", "okxlimit が動いている", "gauge", [({}, 1)])
+    metric("okxlimit_configured", "1 なら API キーがある。0 は鍵待ち (何もしていない)", "gauge", [({}, 1 if configured else 0)])
     metric("okxlimit_send_enabled", "1 なら本当に注文する。0 はドライラン", "gauge", [({}, 1 if send else 0)])
     metric("okxlimit_poll_interval_seconds", "見積もりを見に行く間隔", "gauge", [({}, poll_interval_sec)])
     metric("okxlimit_scrape_timestamp_seconds", "この数字を作った時刻", "gauge", [({}, round(now(), 3))])

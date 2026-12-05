@@ -43,14 +43,23 @@ groups:
         annotations:
           summary: "{{ $labels.mode }}: デプロイから外れた {{ $labels.bot }} に持ち高 {{ $labels.instrument }} が残っています"
 
-  - name: okxlimit
+  - name: services
     rules:
-      - alert: OkxlimitDown
-        # 全部の指値が終わってサービスが止まったときも出る (docs/okxlimit.md)
-        expr: up{job="okxlimit"} == 0
+      - alert: ServiceDown
+        # 常駐の道具 (deploy/services/。okxlimit など) の /metrics が取れない = 止まっている
+        expr: up{service!=""} == 0
         for: 5m
         annotations:
-          summary: "okxlimit の /metrics が取得できません (止まっているか、全部の指値が終わった)"
+          summary: "{{ $labels.service }} の /metrics が取得できません (止まっている)"
+
+  - name: okxlimit
+    rules:
+      - alert: OkxlimitNotConfigured
+        # 起動はしているが、API キーが無いので何もしていない (/etc/trade-bot/okxlimit.env。docs/okxlimit.md)
+        expr: okxlimit_configured == 0
+        for: 10m
+        annotations:
+          summary: "okxlimit は鍵待ちです (/etc/trade-bot/okxlimit.env に鍵を書いて再起動する)"
 
       - alert: OkxlimitQuoteStale
         # 見張り中なのに見積もりが 5 分取れていない (API キーの期限切れ・API の不調など)

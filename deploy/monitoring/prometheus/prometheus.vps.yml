@@ -1,6 +1,10 @@
-# 同じサーバーで動いている bot (deploy/setup-bot-server.sh) を見る。docker-compose.vps.yml が使う。
-# トークンは /etc/trade-bot/<mode>.env の ADMIN_TOKEN と同じ値を
-# prometheus/secrets/{paper,live}_token に 1 行で置く (git には入れない)
+# 同じサーバーで動いている bot と常駐の道具を見る。docker-compose.vps.yml が使う。
+# 見張り先 (targets/) とトークン (secrets/) は、deploy/setup-bot-server.sh が更新のたびに、このサーバーで実際に
+# 動かしているものから作り直す (どちらも git には入れない)。なので、このファイルを手で書き換える必要は無い:
+#   - bot:  MODES にある mode だけ (live を動かしていなければ live の見張り先は空)
+#   - 道具: deploy/services/*.service のうち「# tbf-metrics-port:」を書いてあるもの全部 (okxlimit など)
+# targets/ のファイルの変更は Prometheus が自分で拾う。このファイルと alerts.yml の変更は、setup-bot-server.sh が
+# 合図 (SIGHUP) を送って読み直させる
 global:
   scrape_interval: 60s       # bot の tick と同じ 1 分
   scrape_timeout: 20s
@@ -15,21 +19,26 @@ scrape_configs:
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/secrets/paper_token
-    static_configs:
-      - targets: ["127.0.0.1:8787"]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/trade-bot-paper.json]
+        refresh_interval: 1m
 
-  # live を動かしていなければ、この job は消す (残すと「取得できません」のアラートが出続ける)
   - job_name: trade-bot-live
     metrics_path: /metrics
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/secrets/live_token
-    static_configs:
-      - targets: ["127.0.0.1:8788"]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/trade-bot-live.json]
+        refresh_interval: 1m
 
-  # OKX DEX の指値 (deploy/okxlimit.service)。127.0.0.1 でだけ出しているのでトークンは無い。
-  # okxlimit を動かしていなければ、この job は消す (残すと「取得できません」のアラートが出続ける)
-  - job_name: okxlimit
+  # 常駐の道具。127.0.0.1 でだけ出しているのでトークンは無い。
+  # job の名前は道具の名前にする (okxlimit なら job="okxlimit")。service のラベルも残る
+  - job_name: services
     metrics_path: /metrics
-    static_configs:
-      - targets: ["127.0.0.1:8789"]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/services/*.json]
+        refresh_interval: 1m
+    relabel_configs:
+      - source_labels: [service]
+        target_label: job

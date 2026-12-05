@@ -71,18 +71,23 @@ ssh -L 8787:127.0.0.1:8787 ubuntu@<サーバー>          # 手元から。http:
 ```bash
 sudo apt-get install -y docker.io docker-compose-v2
 cd /opt/trade-bot-factory/deploy/monitoring
-sudo mkdir -p secrets prometheus/secrets
+sudo mkdir -p secrets
 openssl rand -base64 24 | sudo tee secrets/grafana_admin_password      # Grafana の admin のパスワード (控えておく)
-echo -n '<paper の ADMIN_TOKEN>' | sudo tee prometheus/secrets/paper_token > /dev/null
-echo -n '<live の ADMIN_TOKEN>'  | sudo tee prometheus/secrets/live_token  > /dev/null   # live を動かしていれば
-sudo chmod 600 secrets/* prometheus/secrets/*
+sudo chmod 600 secrets/grafana_admin_password
 sudo chown 472 secrets/grafana_admin_password      # コンテナの中の Grafana のユーザー
-sudo chown 65534 prometheus/secrets/*              # コンテナの中の Prometheus のユーザー
+sudo bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # 見張り先とトークンを作る (下)
 sudo docker compose -f docker-compose.vps.yml up -d
 ```
 
-live を動かしていなければ、`prometheus/prometheus.vps.yml` の `trade-bot-live` の job を消してください
-(このファイルを書き換えると、次の更新で元に戻ります。消したままにしたいなら、その変更を main に入れてください)。
+**手でやるのはこの最初の 1 回だけです。** 何を見張るかは、サーバーの更新 (`setup-bot-server.sh`。自動更新も同じ) のたびに、
+このサーバーで実際に動かしているものから作り直されます:
+
+- 見張り先 (`prometheus/targets/`): 動かしている mode の bot と、常駐の道具 (下の「常駐の道具」) の全部。
+  live を動かしていなければ live は空になるだけで、設定を書き換える必要はありません。Prometheus は自分で拾います
+- bot の数字を読むトークン (`prometheus/secrets/`): `/etc/trade-bot/<mode>.env` の `ADMIN_TOKEN` から写します。
+  `ADMIN_TOKEN` を変えたら、bot を再起動したあと `setup-bot-server.sh` を流してください (次の更新でも追従します)
+- アラートと設定 (`prometheus/*.yml`) の変更: Prometheus に合図を送って読み直させます (止めません)
+- ダッシュボード (`grafana/dashboards/`): Grafana が自分で読み直します。新しい bot は、数字が出始めれば同じダッシュボードに並びます
 
 手元から:
 
@@ -91,10 +96,9 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 ```
 
 ダッシュボード「trade-bot-factory」が最初から入っています。数字が出るまで 1〜2 分かかります。
-OKX DEX の指値 (okxlimit) を同じサーバーで動かしていれば、その欄も出ます (`docs/okxlimit.md`)。
-動かしていなければ `prometheus/prometheus.vps.yml` の `okxlimit` の job を消してください。
-`prometheus/` の設定を変える版に更新したら `sudo docker compose -f docker-compose.vps.yml restart prometheus` が要ります
-(自動更新は Prometheus を再起動しません。ダッシュボードは Grafana が勝手に読み直します)。
+OKX DEX の指値 (okxlimit) の欄も同じダッシュボードにあります (`docs/okxlimit.md`)。
+Prometheus と Grafana のコンテナそのもの (`docker-compose.vps.yml` の版など) を変えたときだけは、手で `up -d` し直します
+(更新は、動いている Prometheus に読み直しの合図を送るだけで、コンテナを起動・作り直しはしません)。
 Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。出先から見たいときは次の節。
 アラートの一覧は `-L 9090:127.0.0.1:9090` も付けて http://localhost:9090/alerts (中身は `docs/ops.md`)。
 
@@ -160,6 +164,26 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
   ```
   取引所側で処理済みなら `ALLOW_UNMANAGED=<bot id>` を付けてスクリプトを実行すると通せます。
 
+## 常駐の道具 (`deploy/services/`)
+
+bot (`bots/`) のほかに、ずっと動かしておく道具 (OKX DEX の指値 `okxlimit` など) も、**main に入れるだけでサーバーで起動し、
+Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/services/*.service` を全部入れて起動するためです。
+
+- 足す: `deploy/services/<名前>.service` を置く。消す: そのファイルを消す (次の更新で止めて外します)
+- 鍵が要る道具は、ひな形 `deploy/services/<名前>.env` (値は書かない) を置く。サーバーに `/etc/trade-bot/<名前>.env` が
+  無ければそのまま置かれるので、サーバーで値を書いて `sudo systemctl restart <名前>`。
+  **鍵を書くことだけは、サーバーの上で人がやります** (リポジトリには入れられないため)
+- Grafana に出す: 道具が `127.0.0.1:<番号>/metrics` に数字を出し、unit の先頭に `# tbf-metrics-port: <番号>` と書く。
+  それだけで Prometheus の見張り先に入ります (`job` と `service` のラベルが道具の名前になる)。止まれば `ServiceDown` のアラートが出ます。
+  グラフは `deploy/monitoring/grafana/dashboards/` に、アラートは `prometheus/alerts.yml` に足す
+- 入れ替える前のチェック: unit の先頭に `# tbf-precheck: <python の引数>` と書くと、通らない版では入れ替えません (動いているものは前の版のまま)
+- このサーバーでだけ動かさない: `sudo SERVICES_OFF="<名前> <名前>" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`
+  (サーバーが覚えます。戻すときは `SERVICES_OFF=""`)
+- 道具は更新のたびに再起動されます。bot とは独立で、道具の起動に失敗しても bot の更新は戻しません (警告だけ)
+- 決まりごとは `tests/test_deploy_services.py` が見ています (番号の重なり・ひな形の有無・チェックが鍵なしで通るか)
+
+アビトラのシャドーモード (`deploy/arb-shadow.service`) は別のスクリプト (`deploy/setup-server.sh`) のままで、この仕組みには入っていません。
+
 ## 自動更新 (サーバーが main を見に行く)
 
 ```bash
@@ -175,6 +199,9 @@ journalctl -u trade-bot-update -n 100             # 何をしたか
 - **失敗したら直前の版に戻り、その版は二度試しません。** main が次に進んだら、また試します。結果は `WEBHOOK_URL` に通知します。
 - **文書だけの変更では何もしません** (`*.md`・`docs/`・`.claude/`・`.github/`)。`deploy/` の変更は反映します。
 - **`bots/` だけの変更は止めずに読み直し、それ以外は再起動**します (上の「更新する・戻す」と同じ判断)。
+- **設置の手順 (`deploy/setup-bot-server.sh`) が変わる版は、新しい版の手順で入ります。** 取り込んだあとでスクリプトが
+  変わっていたら、新しい方で最初からやり直します。この仕組みを知らない古い版から上がるときだけは、古い手順で入ったあと、
+  次の見回り (5 分後) にもう一度流します (bot がもう一度再起動します)。
 - **手動で版を指定して戻したとき** (`REF=<commit>`) は、main が次に進むまで自動更新は保留になります。
   直したコミットを main に入れれば、また自動で進みます。
 - **GitHub Actions のテストは待ちません。** main に入った時点で更新します。テストは PR の CI で通してからマージしてください。
