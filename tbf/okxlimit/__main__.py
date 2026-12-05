@@ -22,6 +22,7 @@ import sys
 import time
 
 from tbf.http import UrllibHttp, request_retrying
+from tbf.okxlimit import metrics
 from tbf.okxlimit.client import STATUS_TEXT, Credentials, OkxDex
 from tbf.okxlimit.order import SUBMITTED, WATCH, Config, Engine, StateStore, load_config, to_raw
 from tbf.okxlimit.signer import EthAccountSigner
@@ -71,6 +72,10 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--config", default="okxlimit.toml")
     ap.add_argument("--send", action="store_true", help="run で本当に注文する (無ければドライラン)")
     ap.add_argument("--order", default=None, help="cancel / reset の対象 (orders の name)")
+    ap.add_argument(
+        "--metrics-port", type=int, default=int(os.environ.get("OKXLIMIT_METRICS_PORT") or 0),
+        help="run のとき、この番号で 127.0.0.1:<port>/metrics を出す (Grafana 用。0 なら出さない。環境変数 OKXLIMIT_METRICS_PORT)",
+    )
     a = ap.parse_args(argv)
 
     cfg = load_config(a.config)
@@ -136,18 +141,26 @@ async def main(argv: list[str]) -> int:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    server = None
+    if a.metrics_port:
+        server = await metrics.serve(a.metrics_port, lambda: metrics.render(engines, a.send, cfg.poll_interval_sec))
+        _log(f"数字を http://127.0.0.1:{a.metrics_port}/metrics に出す")
     _log(f"{'本番 (届いたら注文する)' if a.send else 'ドライラン (注文しない)'}: {', '.join(e.cfg.name for e in engines)} を {cfg.poll_interval_sec} 秒ごとに見る")
     while not stop.is_set() and not all(e.done for e in engines):
         for e in engines:
             try:
                 await e.step()
             except Exception as ex:  # noqa: BLE001
+                e.errors += 1
                 _log(f"{e.cfg.name}: {type(ex).__name__}: {ex}")
         try:
             await asyncio.wait_for(stop.wait(), timeout=cfg.poll_interval_sec)
         except asyncio.TimeoutError:
             pass
     _log("全部の指値が終わった" if all(e.done for e in engines) else "止めた (出ている注文は期限まで生きている。status で確かめる)")
+    if server is not None:
+        server.close()
+        await server.wait_closed()
     return 0
 
 

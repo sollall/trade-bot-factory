@@ -367,3 +367,63 @@ def test_real_eip712_signature_recovers_to_signer():
     sig = signer.sign_typed_data(sd)
     assert sig.startswith("0x") and len(sig) == 132
     assert Account.recover_message(encode_typed_data(full_message=sd), signature=sig) == signer.address
+
+
+# --- Grafana 用の数字 (tbf/okxlimit/metrics.py) ---
+
+
+def _value(text: str, name: str, **labels) -> float:
+    lab = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    key = f"{name}{{{lab}}}" if lab else name
+    for line in text.splitlines():
+        if line.startswith(key + " "):
+            return float(line.split()[-1])
+    raise KeyError(key)
+
+
+async def test_metrics_show_state_gap_and_errors(tmp_path):
+    from tbf.okxlimit import metrics
+
+    e, _, _ = engine(tmp_path, FakeApi([quote("0.028")]))
+    text = metrics.render([e], send=False, poll_interval_sec=10)
+    assert _value(text, "okxlimit_order_state", order="buy", state="watch") == 1
+    assert _value(text, "okxlimit_order_state", order="buy", state="filled") == 0
+    assert "okxlimit_order_gap_percent{" not in text  # 見積もりを取る前は出さない
+    assert _value(text, "okxlimit_send_enabled") == 0
+
+    await e.step()
+    e.errors += 2
+    text = metrics.render([e], send=True, poll_interval_sec=10)
+    need = 100 / 3500
+    assert _value(text, "okxlimit_order_limit_receive", order="buy") == pytest.approx(need)
+    assert _value(text, "okxlimit_order_signed_min_receive", order="buy") == pytest.approx(0.028)
+    assert _value(text, "okxlimit_order_gap_percent", order="buy") == pytest.approx((0.028 / need - 1) * 100, abs=1e-4)
+    assert _value(text, "okxlimit_order_last_quote_timestamp_seconds", order="buy") == NOW
+    assert _value(text, "okxlimit_order_errors_total", order="buy") == 2
+    assert _value(text, "okxlimit_send_enabled") == 1
+    assert "0xsig" not in text and WALLET not in text  # 署名やウォレットは出さない
+
+
+async def test_metrics_server_answers_only_metrics():
+    import asyncio
+
+    from tbf.okxlimit import metrics
+
+    server = await metrics.serve(0, lambda: "okxlimit_up 1\n")
+    port = server.sockets[0].getsockname()[1]
+
+    async def get(path):
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        w.write(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        await w.drain()
+        data = await r.read()
+        w.close()
+        return data.decode()
+
+    try:
+        ok = await get("/metrics")
+        assert ok.startswith("HTTP/1.1 200") and ok.endswith("okxlimit_up 1\n")
+        assert (await get("/")).startswith("HTTP/1.1 404")
+    finally:
+        server.close()
+        await server.wait_closed()

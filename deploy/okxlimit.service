@@ -13,6 +13,8 @@ WorkingDirectory=/opt/trade-bot-factory
 EnvironmentFile=/etc/trade-bot/okxlimit.env
 # 状態 (約定済みの指値を二度出さないための記録) はコードの外に置く。更新しても消えない
 Environment=OKXLIMIT_STATE_PATH=/var/lib/trade-bot-okxlimit/state.json
+# Grafana 用の数字を 127.0.0.1:8789/metrics に出す (deploy/monitoring/prometheus/prometheus.vps.yml)
+Environment=OKXLIMIT_METRICS_PORT=8789
 ExecStart=/bin/sh /opt/trade-bot-factory/deploy/run-okxlimit.sh
 # 全部の指値が終わったら正常に終わる (そのまま止まっている)。落ちたときだけ起こし直す
 Restart=on-failure
