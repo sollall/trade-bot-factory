@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Callable, Optional
@@ -25,6 +26,14 @@ from tbf.okxlimit.signer import Signer
 WATCH, SUBMITTED, UNSURE, FILLED_STATE, STOPPED_STATE = "watch", "submitted", "unsure", "filled", "stopped"
 #: OKX の上限 (見積もりの expiration は最大 300 秒)
 MAX_EXPIRATION_SEC = 300
+#: 置きっぱなし (resting) の注文を OKX に断られたら、この秒数は置きっぱなしを試さない (その間はふつうに見張る)
+REST_BACKOFF_SEC = 300
+#: 出した注文の履歴 (StateStore)。指値ごとに新しい方からこの件数だけ残す。Grafana の表に出す (tbf/okxlimit/metrics.py)
+HISTORY_KEY, HISTORY_KEEP = "_history", 50
+#: 履歴の「結果」。出した直後は pending、通信が切れて出たか分からないものは unsure
+R_PENDING, R_UNSURE, R_FILLED = "pending", "unsure", "filled"
+# intent/order-status の status (tbf/okxlimit/client.py の STATUS_TEXT と同じ番号)
+RESULT_OF_STATUS = {FILLED: R_FILLED, -7: "expired", -1: "no_fill", -6: "insufficient", -2: "cancelled"}
 
 
 @dataclass(frozen=True)
@@ -51,10 +60,15 @@ class OrderConfig:
     settlement_contract: str = ""
     # OKX が付ける手数料の行 (commissionInfos) があっても署名するか。受取量から更に引かれる恐れがあるので既定は拒否
     allow_commission: bool = False
+    # true なら、見積もりが指値に届くのを待たず、最低受取量を指値にした注文を先に出しておく (切れるたびに出し直す)。
+    # 見に行く間隔より短い動きも、注文が生きている間ならソルバーが拾える。OKX が受け付けるかは本物で未確認 (docs/okxlimit.md)
+    resting: bool = False
     # 売るトークンの桁数 (USDC = 6、WETH = 18)。書かなければ OKX に聞く。書いた値が OKX と違えば止まる
     sell_decimals: Optional[int] = None
 
     def validate(self) -> None:
+        if not self.name or self.name.startswith("_"):
+            raise ValueError(f"orders の name は空や _ 始まりにしない ({self.name!r})")
         if self.sell_amount <= 0:
             raise ValueError(f"{self.name}: sell_amount は正の数")
         limits = [x for x in (self.min_receive, self.max_price, self.min_price) if x is not None]
@@ -74,6 +88,13 @@ class OrderConfig:
         if self.max_price is not None:
             return self.sell_amount / self.max_price
         return self.sell_amount * self.min_price
+
+    def price(self, sell: Decimal, buy: Decimal) -> Optional[Decimal]:
+        """売る量と受け取る量を「値段」に直す。向きは指値の書き方に合わせる:
+        min_price (売りの指値) なら売るトークン 1 枚で受け取る量、ほかは買うトークン 1 枚に払う量"""
+        if self.min_price is not None:
+            return buy / sell if sell else None
+        return sell / buy if buy else None
 
 
 @dataclass(frozen=True)
@@ -101,6 +122,7 @@ def load_config(path: str | Path) -> Config:
             expiration_sec=int(o.get("expiration_sec", 180)),
             settlement_contract=o.get("settlement_contract", "").lower(),
             allow_commission=bool(o.get("allow_commission", False)),
+            resting=bool(o.get("resting", False)),
             sell_decimals=int(o["sell_decimals"]) if "sell_decimals" in o else None,
             **num,
         )
@@ -157,6 +179,24 @@ class Look:
         )
 
 
+@dataclass(frozen=True)
+class Prices:
+    """値段で見た指値と見積もり (向きは OrderConfig.price)。買いは signed <= limit、売りは signed >= limit で指値に届いている"""
+
+    limit: Optional[Decimal]
+    signed: Optional[Decimal]
+    quoted: Optional[Decimal]
+
+
+def prices(cfg: OrderConfig, look: Look) -> Prices:
+    sell = from_raw(look.sell_raw, look.sell_decimals)
+    return Prices(*(cfg.price(sell, from_raw(raw, look.buy_decimals)) for raw in (look.need_raw, look.signed_min_raw, look.quoted_raw)))
+
+
+def _num(x: Optional[Decimal]) -> Optional[float]:
+    return None if x is None else float(f"{x:.8g}")
+
+
 def read_quote(cfg: OrderConfig, quote: dict, sell_raw: int) -> Look:
     ft, tt = quote["fromToken"], quote["toToken"]
     sd, bd = int(ft["decimal"]), int(tt["decimal"])
@@ -170,6 +210,14 @@ def read_quote(cfg: OrderConfig, quote: dict, sell_raw: int) -> Look:
         sell_symbol=ft.get("tokenSymbol", "?"),
         buy_symbol=tt.get("tokenSymbol", "?"),
     )
+
+
+def rest_at_limit(quote: dict, look: Look) -> tuple[dict, Look]:
+    """見積もりの写しを作り、署名する最低受取量だけを指値に書き換える (置きっぱなしの注文)。ほかの値は OKX が返したまま"""
+    q = copy.deepcopy(quote)
+    m = q["signData"]["message"]
+    m["toTokenAmount"] = type(m["toTokenAmount"])(look.need_raw)
+    return q, replace(look, signed_min_raw=look.need_raw)
 
 
 def check_before_signing(cfg: OrderConfig, wallet: str, quote: dict, look: Look, now: float) -> list[str]:
@@ -217,6 +265,35 @@ class StateStore:
 
     def put(self, name: str, **fields) -> None:
         self.data[name] = fields
+        self._save()
+
+    # --- 出した注文の履歴 (指値ごとに新しい方から HISTORY_KEEP 件)。reset しても消さない ---
+
+    def _hist(self, name: str) -> dict:
+        return self.data.setdefault(HISTORY_KEY, {}).setdefault(name, {"total": 0, "items": []})
+
+    def history(self, name: str) -> list[dict]:
+        return list(self.data.get(HISTORY_KEY, {}).get(name, {}).get("items", []))
+
+    def submissions_total(self, name: str) -> int:
+        return int(self.data.get(HISTORY_KEY, {}).get(name, {}).get("total", 0))
+
+    def record(self, name: str, **entry) -> None:
+        """注文を 1 件足す。seq は指値ごとの通し番号 (出した回数)"""
+        h = self._hist(name)
+        h["total"] += 1
+        h["items"] = (h["items"] + [{"seq": h["total"], **entry}])[-HISTORY_KEEP:]
+        self._save()
+
+    def close(self, name: str, uid: str, **fields) -> None:
+        """その orderUid の履歴に結果を書く。履歴に無ければ (古い版が出した注文) 何もしない"""
+        for item in reversed(self._hist(name)["items"]):
+            if item.get("uid") == uid:
+                item.update(fields)
+                self._save()
+                return
+
+    def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
@@ -280,41 +357,64 @@ class Engine:
             self.store.put(self.cfg.name, state=WATCH)
         elif st["state"] == SUBMITTED:
             await self._follow(st)
-            return
+            # 置きっぱなしは、切れたらすぐ出し直す (次の回まで待つと、その間が空く)
+            if not (self.cfg.resting and self.state["state"] == WATCH):
+                return
         await self._watch()
 
     async def _watch(self) -> None:
         c = self.cfg
         quote, look = await self._quote()
+        resting = False
         if not look.hit:
-            self.log(f"{c.name}: 待ち  {look.text()}")
-            return
+            if not c.resting or self.clock() < self.state.get("rest_after", 0):
+                self.log(f"{c.name}: 待ち  {look.text()}")
+                return
+            market = look.text()
+            quote, look = rest_at_limit(quote, look)
+            resting = True
         problems = check_before_signing(c, self.wallet, quote, look, self.clock())
         if problems:
             self.log(f"{c.name}: 指値に届いたが署名しない: " + " / ".join(problems))
             return
         if self.signer is None:
-            self.log(f"{c.name}: 指値に届いた (ドライランなので注文しない)  {look.text()}")
+            if resting:
+                self.log(f"{c.name}: 待ち (本番なら指値で置きっぱなしの注文を出す。ドライランなので出さない)  {market}")
+            else:
+                self.log(f"{c.name}: 指値に届いた (ドライランなので注文しない)  {look.text()}")
             return
         valid_to = int(quote["signData"]["message"]["validTo"])
         signature = self.signer.sign_typed_data(quote["signData"])
         # ここから先で失敗すると、注文が出たかどうか分からない。先に「不明」と書いてから投げる
         self.store.put(c.name, state=UNSURE, valid_to=valid_to)
+        pr = prices(c, look)
+        entry = dict(at=round(self.clock(), 3), valid_to=valid_to, limit_price=_num(pr.limit), signed_price=_num(pr.signed), quoted_price=_num(pr.quoted))
         try:
             uid = await self.api.create_order(c.chain, quote, signature)
         except OkxError as e:
             # OKX がはっきり断った = 注文は出ていない
-            self.store.put(c.name, state=WATCH)
-            self.log(f"{c.name}: 注文を断られた: {e}")
+            if resting:
+                self.store.put(c.name, state=WATCH, rest_after=self.clock() + REST_BACKOFF_SEC)
+                self.log(f"{c.name}: 置きっぱなしの注文を断られた。{REST_BACKOFF_SEC} 秒はふつうに見張る: {e}")
+            else:
+                self.store.put(c.name, state=WATCH)
+                self.log(f"{c.name}: 注文を断られた: {e}")
             return
+        except Exception:
+            # 出たかどうか分からない (状態は UNSURE のまま)。履歴にも「不明」で残して、呼び出し側に返す
+            self.store.record(c.name, uid="", result=R_UNSURE, **entry)
+            raise
+        self.store.record(c.name, uid=uid, result=R_PENDING, **entry)
         self.store.put(c.name, state=SUBMITTED, order_uid=uid, valid_to=valid_to)
-        self.log(f"{c.name}: 注文を出した  {look.text()}  orderUid {uid}")
+        self.log(f"{c.name}: {'指値で置きっぱなしの注文を出した' if resting else '注文を出した'}  {look.text()}  orderUid {uid}")
 
     async def _follow(self, st: dict) -> None:
         c, uid = self.cfg, st["order_uid"]
         res = await self.api.order_status(uid)
         status = int(res.get("status", 3))
         text = STATUS_TEXT.get(status, f"不明な状態 {status}")
+        if status not in PENDING:
+            self.store.close(c.name, uid, result=RESULT_OF_STATUS.get(status, f"status_{status}"), closed_at=round(self.clock(), 3))
         if status == FILLED:
             self.store.put(c.name, state=FILLED_STATE, order_uid=uid, sold=res.get("fromTokenAmount"), bought=res.get("toTokenAmount"))
             self.log(f"{c.name}: 約定  売り {res.get('fromTokenAmount')} / 受取 {res.get('toTokenAmount')}  orderUid {uid}")

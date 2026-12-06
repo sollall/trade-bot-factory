@@ -1215,6 +1215,176 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "指値の値段 と 今の値段",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 71,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_order_limit_price",
+          "legendFormat": "{{order}} 指値",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_order_signed_price",
+          "legendFormat": "{{order}} 注文が出る値段 (最低受取量)",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_order_quoted_price",
+          "legendFormat": "{{order}} 見積もり",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 24,
+      "type": "table",
+      "title": "出した注文の履歴 (新しい順)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 71,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_submission_timestamp_seconds * 1000",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "service": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "order": 1,
+              "seq": 2,
+              "result": 3,
+              "limit_price": 4,
+              "signed_price": 5,
+              "uid": 6
+            },
+            "renameByName": {
+              "Value": "出した時刻",
+              "order": "指値",
+              "seq": "回",
+              "result": "結果",
+              "limit_price": "指値の値段",
+              "signed_price": "出したときの値段",
+              "uid": "orderUid (頭)"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "出した時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "pending": {
+                  "text": "結果待ち"
+                },
+                "filled": {
+                  "text": "約定",
+                  "color": "green"
+                },
+                "expired": {
+                  "text": "期限切れ (約定せず)"
+                },
+                "no_fill": {
+                  "text": "約定せず (オークションで決まらず)"
+                },
+                "insufficient": {
+                  "text": "無効 (残高か承認が足りない)",
+                  "color": "red"
+                },
+                "cancelled": {
+                  "text": "取り消し",
+                  "color": "orange"
+                },
+                "unsure": {
+                  "text": "出たか不明",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "出した時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "annotations": {
