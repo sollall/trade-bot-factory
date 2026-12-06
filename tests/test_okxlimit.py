@@ -423,6 +423,38 @@ async def test_history_skips_rejections_marks_unsure_and_is_capped(tmp_path):
     assert len(items) == HISTORY_KEEP and items[-1]["seq"] == e.store.submissions_total("buy") == HISTORY_KEEP + 6
 
 
+async def test_dry_run_records_once_per_hit_apart_from_real_history(tmp_path):
+    from tbf.okxlimit import metrics
+
+    api = FakeApi([quote("0.03")])
+    e, _, clock = engine(tmp_path, api, signer=None)
+    await e.step()
+    await e.step()  # 届いたまま: 増やさない
+    (h,) = e.store.history("buy", dry=True)
+    assert h["seq"] == 1 and h["result"] == "dry_run" and h["at"] == NOW and h["limit_price"] == 3500
+    assert api.created == [] and e.store.history("buy") == [] and e.store.submissions_total("buy") == 0
+
+    api.quotes = [quote("0.028")]
+    await e.step()  # 離れた
+    clock["t"] = NOW + 60
+    api.quotes = [quote("0.03", now=clock["t"])]
+    await e.step()  # また届いた: 1 行増える
+    assert [h["seq"] for h in e.store.history("buy", dry=True)] == [1, 2]
+
+    text = metrics.render([e], send=False, poll_interval_sec=10)
+    assert _sub(text, seq="d2", result="dry_run") == NOW + 60
+    assert _value(text, "okxlimit_order_submissions_total", order="buy") == 0
+    # 再起動しても残る
+    assert len(StateStore(tmp_path / "state.json").history("buy", dry=True)) == 2
+
+
+async def test_dry_run_does_not_record_what_would_be_refused(tmp_path):
+    api = FakeApi([quote("0.03", commissionInfos=[{"feePercent": "1", "referrerWalletAddress": "0x" + "33" * 20, "flag": "0"}])])
+    e, _, _ = engine(tmp_path, api, signer=None)
+    await e.step()
+    assert e.store.history("buy", dry=True) == []
+
+
 def test_price_direction_follows_how_the_limit_is_written():
     from tbf.okxlimit.order import prices
 

@@ -44,9 +44,12 @@ def render(
         state_rows += [({**o, "state": s}, 1 if s == cur else 0) for s in STATES]
         errs.append((o, e.errors))
         sub_total.append((o, e.store.submissions_total(e.cfg.name)))
-        for h in e.store.history(e.cfg.name):
+        # ドライランの履歴は seq の頭に d を付ける (本物と番号がぶつからないように)。結果は dry_run
+        hist = [(h, str(h["seq"])) for h in e.store.history(e.cfg.name)]
+        hist += [(h, f"d{h['seq']}") for h in e.store.history(e.cfg.name, dry=True)]
+        for h, seq in hist:
             # orderUid は頭だけ出す (全体にはウォレットのアドレスが入っていることがある)。seq が指値ごとの通し番号
-            labels = {**o, "seq": h["seq"], "uid": str(h.get("uid") or "")[:10], "result": h.get("result", "")}
+            labels = {**o, "seq": seq, "uid": str(h.get("uid") or "")[:10], "result": h.get("result", "")}
             labels.update({k: f"{h[k]:.8g}" for k in ("limit_price", "signed_price") if h.get(k) is not None})
             subs.append((labels, h["at"]))
         look = e.last_look
@@ -80,7 +83,7 @@ def render(
     metric("okxlimit_order_submissions_total", "注文を出した回数 (出し直しを含む。再起動しても続く)", "counter", sub_total)
     metric(
         "okxlimit_submission_timestamp_seconds",
-        "出した注文 1 件ごと (新しい方から 50 件)。値は出した時刻、ラベルに指値と出したときの値段、結果 (pending / filled / expired / no_fill / insufficient / cancelled / unsure)",
+        "出した注文 1 件ごと (新しい方から 50 件)。値は出した時刻、ラベルに指値と出したときの値段、結果 (pending / filled / expired / no_fill / insufficient / cancelled / unsure / dry_run = ドライランで本番なら出していた)",
         "gauge", subs,
     )
     metric("okxlimit_order_last_quote_timestamp_seconds", "最後に見積もりが取れた時刻", "gauge", last)

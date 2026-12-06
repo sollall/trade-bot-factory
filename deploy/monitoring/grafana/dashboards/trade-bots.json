@@ -1365,6 +1365,10 @@
                 "unsure": {
                   "text": "出たか不明",
                   "color": "orange"
+                },
+                "dry_run": {
+                  "text": "ドライラン (本番なら出していた)",
+                  "color": "blue"
                 }
               }
             }
