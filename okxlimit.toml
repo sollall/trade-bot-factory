@@ -1,7 +1,8 @@
 # OKX DEX (Intent 注文) の指値。使い方は python -m tbf.okxlimit --help と docs/okxlimit.md
 # 鍵はここに書かない。環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE / OKXLIMIT_PRIVATE_KEY
 
-# 自分のウォレットのアドレス (公開してよい方。秘密鍵ではない)
+# 自分のウォレットのアドレス (公開してよい方。秘密鍵ではない)。
+# 環境変数 OKXLIMIT_WALLET があればそちらが優先。そちらに書くなら、この行は消してよい (docs/okxlimit.md)
 wallet = "0x0000000000000000000000000000000000000000"
 # 見積もりを見に行く間隔 (秒)。お試しの API キーは 1 秒に 1 回までなので、指値の数 × 2 秒より長くする
 poll_interval_sec = 10
@@ -22,5 +23,8 @@ max_price = "3500"          # 買い: 買うトークン 1 枚に、売るトー
 # min_receive = "0.0285"    # 受け取る量の下限をじかに書く
 # 見積もりから「署名する最低受取量」までの余裕 (%)。指値はこの最低受取量で判定するので、指値より悪くは約定しない
 slippage_percent = "0.5"
+# true にすると、見積もりが指値に届くのを待たずに、指値の値段の注文を先に出しておく (切れるたびに出し直す)。
+# 10 秒の間の一瞬の動きも拾える見込み。ただし OKX が受け付けるかは本物で未確認。少額で試す (docs/okxlimit.md)
+# resting = true
 # 1 回の注文が生きている秒数 (OKX の上限 300)。切れたら見張りに戻り、また届けば出し直す
 expiration_sec = 180

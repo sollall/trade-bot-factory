@@ -315,6 +315,166 @@ async def test_network_error_after_signing_blocks_until_expiry(tmp_path):
     assert len(api.created) == 1 and e.state["state"] == SUBMITTED
 
 
+# --- 置きっぱなし (resting) ---
+
+from dataclasses import replace as _replace  # noqa: E402
+
+REST = _replace(CFG, resting=True)
+
+
+async def test_resting_submits_at_limit_before_quote_reaches_it(tmp_path):
+    api, signer = FakeApi([quote("0.028")], statuses=[5, -7, 1]), FakeSigner()
+    e, logs, clock = engine(tmp_path, api, signer, cfg=REST)
+    await e.step()
+    need = to_raw(Decimal(100) / Decimal(3500), 18, round_up=True)
+    q, _ = api.created[0]
+    assert q["signData"]["message"]["toTokenAmount"] == str(need)  # 最低受取量は指値ちょうど (それより悪くは約定しない)
+    assert signer.signed[0] is q["signData"] and q["quoteId"] == "777"  # 出した中身そのものに署名している
+    assert api.quotes[0]["signData"]["message"]["toTokenAmount"] != str(need)  # 元の見積もりは書き換えない
+    assert e.state["state"] == SUBMITTED and "置きっぱなし" in logs[-1]
+    assert e.last_look.signed_min_raw == to_raw(Decimal("0.028"), 18)  # Grafana には相場の方を出す
+    assert e.store.history("buy")[0]["signed_price"] == pytest.approx(3500)
+    await e.step()  # オークション中
+    assert len(api.created) == 1
+    clock["t"] = NOW + 200
+    api.quotes = [quote("0.028", now=clock["t"])]
+    await e.step()  # 期限切れ -> 次の回を待たずに出し直す
+    assert len(api.created) == 2 and e.state["state"] == SUBMITTED
+    await e.step()  # 約定
+    assert e.done and len(api.created) == 2
+
+
+async def test_resting_uses_the_quote_as_is_when_it_already_hits(tmp_path):
+    api = FakeApi([quote("0.03")])
+    e, _, _ = engine(tmp_path, api, FakeSigner(), cfg=REST)
+    await e.step()
+    assert api.created[0][0] is api.quotes[0]
+
+
+async def test_resting_rejection_backs_off_to_plain_watching(tmp_path):
+    from tbf.okxlimit.order import REST_BACKOFF_SEC
+
+    api = FakeApi([quote("0.028")], create_error=OkxError("51000", "bad"))
+    e, logs, clock = engine(tmp_path, api, FakeSigner(), cfg=REST)
+    await e.step()
+    assert e.state["state"] == WATCH and "置きっぱなしの注文を断られた" in logs[-1]
+    api.create_error = None
+    clock["t"] = NOW + 10
+    await e.step()
+    assert api.created == [] and "待ち" in logs[-1]  # 断られた直後は置きっぱなしを試さない
+    api.quotes = [quote("0.03", now=clock["t"])]
+    await e.step()
+    assert len(api.created) == 1  # その間も、見積もりが届けばふつうに出す
+
+
+async def test_resting_dry_run_and_default_off(tmp_path):
+    api = FakeApi([quote("0.028")])
+    e, logs, _ = engine(tmp_path, api, signer=None, cfg=REST)
+    await e.step()
+    assert api.created == [] and e.state["state"] == WATCH and "ドライラン" in logs[-1]
+    assert CFG.resting is False
+
+
+# --- 出した注文の履歴 (Grafana の表に出す) ---
+
+
+async def test_history_records_each_submission_and_its_result(tmp_path):
+    api = FakeApi([quote("0.03")], statuses=[5, -7, 1])
+    e, _, clock = engine(tmp_path, api, FakeSigner())
+    await e.step()  # 1 回目を出す
+    (h,) = e.store.history("buy")
+    assert h["seq"] == 1 and h["uid"] == "0xuid1" and h["result"] == "pending" and h["at"] == NOW
+    assert h["limit_price"] == 3500 and h["signed_price"] == pytest.approx(100 / 0.03)  # 指値と、出したときの値段
+    await e.step()  # オークション中: まだ結果待ち
+    assert e.store.history("buy")[0]["result"] == "pending"
+    clock["t"] = NOW + 200
+    await e.step()  # 期限切れ
+    assert e.store.history("buy")[0]["result"] == "expired" and e.store.history("buy")[0]["closed_at"] == NOW + 200
+    api.quotes = [quote("0.03", now=clock["t"])]
+    await e.step()  # 出し直す
+    await e.step()  # 約定
+    assert [(h["seq"], h["uid"], h["result"]) for h in e.store.history("buy")] == [(1, "0xuid1", "expired"), (2, "0xuid2", "filled")]
+    assert e.store.submissions_total("buy") == 2
+
+    # 再起動しても履歴は残り、状態の読み書きを邪魔しない。reset しても消えない
+    store = StateStore(tmp_path / "state.json")
+    assert len(store.history("buy")) == 2 and store.get("buy")["state"] == FILLED_STATE
+    store.put("buy", state=WATCH)
+    assert len(StateStore(tmp_path / "state.json").history("buy")) == 2
+
+
+async def test_history_skips_rejections_marks_unsure_and_is_capped(tmp_path):
+    api = FakeApi([quote("0.03")], create_error=OkxError("51000", "bad"))
+    e, _, _ = engine(tmp_path, api, FakeSigner())
+    await e.step()
+    assert e.store.history("buy") == []  # 断られた = 出ていない。履歴を埋めない
+
+    api.create_error = OSError("timeout")
+    with pytest.raises(OSError):
+        await e.step()
+    (h,) = e.store.history("buy")
+    assert h["result"] == "unsure" and h["uid"] == ""
+
+    from tbf.okxlimit.order import HISTORY_KEEP
+
+    for i in range(HISTORY_KEEP + 5):
+        e.store.record("buy", uid=f"0x{i}", result="expired", at=NOW + i)
+    items = e.store.history("buy")
+    assert len(items) == HISTORY_KEEP and items[-1]["seq"] == e.store.submissions_total("buy") == HISTORY_KEEP + 6
+
+
+def test_price_direction_follows_how_the_limit_is_written():
+    from tbf.okxlimit.order import prices
+
+    buy = prices(CFG, read_quote(CFG, quote("0.028"), 100_000_000))
+    assert buy.limit == pytest.approx(Decimal(3500)) and buy.signed == pytest.approx(Decimal(100) / Decimal("0.028"))
+    assert buy.signed > buy.limit  # 買い: 指値より高い = まだ届いていない
+    sell_cfg = OrderConfig(name="s", chain=1, sell=USDC, buy=PAXG, sell_amount=Decimal("100"), min_price=Decimal("0.0003"), sell_decimals=6)
+    sell = prices(sell_cfg, read_quote(sell_cfg, quote("0.028"), 100_000_000))
+    assert sell.limit == pytest.approx(Decimal("0.0003")) and sell.signed == pytest.approx(Decimal("0.00028"))
+
+
+def test_order_name_cannot_collide_with_history_key():
+    with pytest.raises(ValueError):
+        OrderConfig(name="_history", chain=1, sell=USDC, buy=PAXG, sell_amount=Decimal("1"), max_price=Decimal("1")).validate()
+
+
+def _sub(text: str, **labels) -> float:
+    """okxlimit_submission_timestamp_seconds のうち、ラベルが全部合う 1 行の値"""
+    rows = [ln for ln in text.splitlines() if ln.startswith("okxlimit_submission_timestamp_seconds{") and all(f'{k}="{v}"' in ln for k, v in labels.items())]
+    assert len(rows) == 1, rows
+    return float(rows[0].split()[-1])
+
+
+async def test_metrics_show_prices_and_submission_history(tmp_path):
+    from tbf.okxlimit import metrics
+
+    api = FakeApi([quote("0.03")], statuses=[-7, 1])
+    e, _, clock = engine(tmp_path, api, FakeSigner())
+    await e.step()
+    text = metrics.render([e], send=True, poll_interval_sec=10)
+    assert _value(text, "okxlimit_order_limit_price", order="buy") == 3500
+    assert _value(text, "okxlimit_order_signed_price", order="buy") == pytest.approx(100 / 0.03)
+    assert _value(text, "okxlimit_order_quoted_price", order="buy") == pytest.approx(100 / 0.03 / 1.005)
+    assert _sub(text, seq="1", result="pending", limit_price="3500") == NOW
+    await e.step()  # 期限切れ
+    clock["t"] = NOW + 300
+    api.quotes = [quote("0.03", now=clock["t"])]
+    await e.step()  # 出し直す
+    await e.step()  # 約定
+    text = metrics.render([e], send=True, poll_interval_sec=10)
+    assert _value(text, "okxlimit_order_submissions_total", order="buy") == 2
+    assert _sub(text, seq="1", result="expired") == NOW
+    assert _sub(text, seq="2", result="filled", uid="0xuid2") == NOW + 300
+    assert 'result="pending"' not in text  # 結果が出たら、結果待ちの行は残らない
+    assert WALLET not in text
+
+    # orderUid は頭の 10 文字だけ出す (全体にウォレットのアドレスが入っていても漏らさない)
+    e.store.record("buy", uid="0x" + "cd" * 32 + WALLET[2:], result="pending", at=NOW)
+    text = metrics.render([e], send=True, poll_interval_sec=10)
+    assert 'uid="0xcdcdcdcd"' in text and WALLET[2:] not in text
+
+
 async def test_decimals_are_probed_when_not_configured_and_mismatch_stops(tmp_path):
     from dataclasses import replace
 
