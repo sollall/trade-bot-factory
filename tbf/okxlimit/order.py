@@ -30,8 +30,10 @@ MAX_EXPIRATION_SEC = 300
 REST_BACKOFF_SEC = 300
 #: 出した注文の履歴 (StateStore)。指値ごとに新しい方からこの件数だけ残す。Grafana の表に出す (tbf/okxlimit/metrics.py)
 HISTORY_KEY, HISTORY_KEEP = "_history", 50
+#: ドライランで「本番なら注文を出していた」ものの履歴。本物の履歴とは別に残す (本物を押し出さない・回数に数えない)
+DRY_HISTORY_KEY = "_dry_history"
 #: 履歴の「結果」。出した直後は pending、通信が切れて出たか分からないものは unsure
-R_PENDING, R_UNSURE, R_FILLED = "pending", "unsure", "filled"
+R_PENDING, R_UNSURE, R_FILLED, R_DRY_RUN = "pending", "unsure", "filled", "dry_run"
 # intent/order-status の status (tbf/okxlimit/client.py の STATUS_TEXT と同じ番号)
 RESULT_OF_STATUS = {FILLED: R_FILLED, -7: "expired", -1: "no_fill", -6: "insufficient", -2: "cancelled"}
 
@@ -268,19 +270,22 @@ class StateStore:
         self._save()
 
     # --- 出した注文の履歴 (指値ごとに新しい方から HISTORY_KEEP 件)。reset しても消さない ---
+    # dry=True はドライランの「本番なら出していた」履歴。本物とは別の棚で、通し番号も別
 
-    def _hist(self, name: str) -> dict:
-        return self.data.setdefault(HISTORY_KEY, {}).setdefault(name, {"total": 0, "items": []})
+    def _hist(self, name: str, dry: bool = False) -> dict:
+        key = DRY_HISTORY_KEY if dry else HISTORY_KEY
+        return self.data.setdefault(key, {}).setdefault(name, {"total": 0, "items": []})
 
-    def history(self, name: str) -> list[dict]:
-        return list(self.data.get(HISTORY_KEY, {}).get(name, {}).get("items", []))
+    def history(self, name: str, dry: bool = False) -> list[dict]:
+        key = DRY_HISTORY_KEY if dry else HISTORY_KEY
+        return list(self.data.get(key, {}).get(name, {}).get("items", []))
 
     def submissions_total(self, name: str) -> int:
         return int(self.data.get(HISTORY_KEY, {}).get(name, {}).get("total", 0))
 
-    def record(self, name: str, **entry) -> None:
+    def record(self, name: str, dry: bool = False, **entry) -> None:
         """注文を 1 件足す。seq は指値ごとの通し番号 (出した回数)"""
-        h = self._hist(name)
+        h = self._hist(name, dry)
         h["total"] += 1
         h["items"] = (h["items"] + [{"seq": h["total"], **entry}])[-HISTORY_KEEP:]
         self._save()
@@ -315,6 +320,8 @@ class Engine:
     last_look: Optional[Look] = field(default=None, repr=False)
     last_quote_at: Optional[float] = field(default=None, repr=False)
     errors: int = field(default=0, repr=False)
+    # ドライランで指値に届いている間 True。届いた瞬間だけ履歴に書くため (届いている間ずっと書くと履歴が埋まる)
+    _dry_hit: bool = field(default=False, repr=False)
 
     @property
     def state(self) -> dict:
@@ -367,6 +374,7 @@ class Engine:
         quote, look = await self._quote()
         resting = False
         if not look.hit:
+            self._dry_hit = False
             if not c.resting or self.clock() < self.state.get("rest_after", 0):
                 self.log(f"{c.name}: 待ち  {look.text()}")
                 return
@@ -382,6 +390,14 @@ class Engine:
                 self.log(f"{c.name}: 待ち (本番なら指値で置きっぱなしの注文を出す。ドライランなので出さない)  {market}")
             else:
                 self.log(f"{c.name}: 指値に届いた (ドライランなので注文しない)  {look.text()}")
+                if not self._dry_hit:
+                    # 本番ならここで注文を出していた。Grafana の履歴で見られるように、届いた瞬間を 1 行残す
+                    self._dry_hit = True
+                    pr = prices(c, look)
+                    self.store.record(
+                        c.name, dry=True, uid="", result=R_DRY_RUN, at=round(self.clock(), 3),
+                        limit_price=_num(pr.limit), signed_price=_num(pr.signed), quoted_price=_num(pr.quoted),
+                    )
             return
         valid_to = int(quote["signData"]["message"]["validTo"])
         signature = self.signer.sign_typed_data(quote["signData"])
