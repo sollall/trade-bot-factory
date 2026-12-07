@@ -18,7 +18,7 @@ class VenueMarket(Protocol):
 #: 価格・足を取れる取引所。bot の instruments の price_venue はここにある名前でなければならない
 #: (発注先の venue は別。国内業者で建てて価格は海外で見る、という組み合わせがある)。
 #: scripts/check_bots.py がデプロイ前に突き合わせる。
-MARKET_VENUES = ("coinbase", "hyperliquid", "binance")
+MARKET_VENUES = ("coinbase", "hyperliquid", "binance", "okx")
 
 #: Cloudflare Workers から安定して取れない取得元。手元 (バックテスト) からは 200 で取れるので、
 #: バックテストは通るのに本番だけ毎 tick 落ちる、という形でしか表に出ない (TRA-81)。
@@ -45,10 +45,13 @@ def default_markets(
     from tbf.market.binance import DEFAULT_MARKET_DATA_URL, BinanceMarket
     from tbf.market.coinbase import EXCHANGE_URL, CoinbaseMarket
     from tbf.market.hyperliquid import INFO_URL, HyperliquidMarket
+    from tbf.market.okx import OkxMarket
 
     return {
         "coinbase": CoinbaseMarket(http, coinbase_url or EXCHANGE_URL),
         "hyperliquid": HyperliquidMarket(http, hyperliquid_url or INFO_URL),
         # Workers からは使えない (UNREACHABLE_FROM_WORKERS)。手元での比較・調査用に残してある
         "binance": BinanceMarket(http, binance_url or DEFAULT_MARKET_DATA_URL),
+        # OKX の取引所 (先物・現物)。VPS からの到達は `python -m tbf.server check --net` で確かめる
+        "okx": OkxMarket(http),
     }

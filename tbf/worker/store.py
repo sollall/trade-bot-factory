@@ -173,6 +173,30 @@ class Store:
             "INSERT INTO events (bot_id, time, level, message) VALUES (?,?,?,?)", (bot_id, now, level, message)
         )
 
+    # ---- 外から届いた通知 ----
+    async def add_signal(self, bot_id: str, symbol: str, payload: dict, now: int) -> None:
+        await self.db.execute(
+            "INSERT INTO signals (bot_id, time, symbol, payload) VALUES (?,?,?,?)",
+            (bot_id, now, symbol, json.dumps(payload, ensure_ascii=False)),
+        )
+
+    async def pending_signals(self, bot_id: str, limit: int = 500) -> list[dict[str, Any]]:
+        """まだ戦略に渡していない通知 (古い順)"""
+        rows = await self.db.query(
+            "SELECT id, time, symbol, payload FROM signals WHERE bot_id=? AND consumed_at IS NULL ORDER BY id LIMIT ?",
+            (bot_id, limit),
+        )
+        return [{"id": r["id"], "time": r["time"], "symbol": r["symbol"], "data": json.loads(r["payload"] or "{}")} for r in rows]
+
+    async def consume_signals(self, bot_id: str, upto_id: int, now: int) -> None:
+        await self.db.execute(
+            "UPDATE signals SET consumed_at=? WHERE bot_id=? AND consumed_at IS NULL AND id<=?", (now, bot_id, upto_id)
+        )
+
+    async def signal_rows(self, bot_id: str, limit: int = 100) -> list[dict]:
+        """新しい順"""
+        return await self.db.query("SELECT * FROM signals WHERE bot_id=? ORDER BY id DESC LIMIT ?", (bot_id, limit))
+
     async def fills(self, bot_id: str, limit: int = 1000) -> list[Fill]:
         rows = await self.fill_rows(bot_id, limit)
         return [

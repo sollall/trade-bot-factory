@@ -44,11 +44,11 @@ main に入れば自動で起動して Grafana に出る)。
 # 先に、見るのに使うスマホ・PC に Tailscale のアプリを入れてログインしておく (https://tailscale.com/)
 curl -fsSL https://tailscale.com/install.sh | sh   # サーバーに入れる
 sudo tailscale up                                  # 表示された URL を開いて、同じアカウントでログイン
-sudo tailscale serve --bg 3000                     # Grafana を網の中にだけ出す
-sudo tailscale serve status                        # 出ている URL (https://<サーバー名>.<網の名前>.ts.net) を端末のブラウザで開く
+sudo tailscale serve --bg --https=8443 3000        # Grafana を網の中にだけ出す (443 番は通知の受け口用に空けておく)
+sudo tailscale serve status                        # 出ている URL (https://<サーバー名>.<網の名前>.ts.net:8443) を端末のブラウザで開く
 ```
 
-- **`tailscale funnel` は使わない。** こちらはインターネット全体に公開してしまいます。
+- **`tailscale funnel` を手で使わない。** こちらはインターネット全体に公開してしまいます (例外は通知の受け口だけ。`docs/vps.md`)。
 - サーバーは Tailscale の管理画面で「Disable key expiry」にしておく (しないと数か月でつながらなくなる)。
 - 止めるとき: `sudo tailscale serve reset`。詳しくは [docs/vps.md](docs/vps.md) の「出先から見る」。
 
@@ -277,6 +277,8 @@ Hyperliquid の 1 時間足は直近約 208 日までなので、窓の数を確
 | `POST /api/bots/:id/halt?flatten=true` | 手動停止 (flatten で手仕舞い) |
 | `POST /api/bots/:id/resume` | 再開 (ピーク・連敗数は現在値から数え直し) |
 | `POST /api/tick` | 次の分を待たずに 1 回実行 |
+| `POST /api/signals/:id` | 外のアラート (TradingView など) から bot へ通知を渡す (`SIGNAL_TOKEN` でも通る。`docs/vps.md`) |
+| `GET /api/bots/:id/signals` | 届いた通知の記録 (直近 100 件) |
 | `GET /metrics` | Prometheus 形式のメトリクス (資産・DD・持ち高・停止・エラー・tick の遅れ) |
 | `GET /healthz` | **認証なし**。tick が 3 分以上完了していなければ 503 (更新後の確認用) |
 

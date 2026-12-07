@@ -22,6 +22,7 @@ from tbf.worker.fast import FastCache, fast_tick
 from tbf.worker.notify import Notifier
 from tbf.worker.ops import EXECUTION_WINDOW_MS, execution_summary, health, render_metrics, unmanaged_positions
 from tbf.worker.runner import Runtime, bots_for_mode, daily_report, fetch_prices, halt, tick
+from tbf.worker.signals import parse_signal
 from tbf.worker.store import Store
 
 DAILY_CRON = "5 0 * * *"
@@ -40,6 +41,9 @@ class Settings:
     webhook_url: Optional[str] = None
     notify_fills: bool = True
     admin_token: Optional[str] = None
+    # 通知の受け口 (POST /api/signals/<bot id>) だけを通すトークン。アラートの送り元に渡すのはこちら
+    # (ADMIN_TOKEN を渡すと、送り元が bot の停止・再開までできてしまう)
+    signal_token: Optional[str] = None
     # cron が正常に終わるたびに GET する URL (Healthchecks.io / Uptime Kuma の push 監視など。死活監視用)
     heartbeat_url: Optional[str] = None
     # 通知の先頭に付ける名前 (既定は mode)
@@ -60,6 +64,7 @@ class Settings:
             webhook_url=get("WEBHOOK_URL"),
             notify_fills=(get("NOTIFY_FILLS") or "true") == "true",
             admin_token=get("ADMIN_TOKEN"),
+            signal_token=get("SIGNAL_TOKEN"),
             heartbeat_url=get("HEARTBEAT_URL"),
             instance=get("INSTANCE"),
         )
@@ -188,10 +193,42 @@ class App:
         by_venue = await fetch_prices([bot], self.runtime(now))
         return {a: by_venue.get(i.price_venue, {}).get(i.price_symbol, 0.0) for a, i in bot.instruments.items()}
 
-    async def handle(self, method: str, url: str, headers: dict[str, str], now: Optional[int] = None) -> HttpResponse:
+    def _signal_authorized(self, headers: dict[str, str], query: dict[str, list[str]]) -> bool:
+        """通知の受け口は SIGNAL_TOKEN で通す (ADMIN_TOKEN があればそれでも通る)。
+        SIGNAL_TOKEN だけ設定されているときも、トークンなしでは通さない"""
+        token = self.settings.signal_token
+        if not token:
+            return self._authorized(headers, query)
+        auth = headers.get("authorization", "")
+        given = auth[7:] if auth.startswith("Bearer ") else (query.get("token") or [""])[0]
+        if hmac.compare_digest(given.encode(), token.encode()):
+            return True
+        return bool(self.settings.admin_token) and self._authorized(headers, query)
+
+    async def _receive_signal(self, bot_id: str, body: str, query: dict[str, list[str]], now: int) -> HttpResponse:
+        """通知を貯める。戦略に渡るのは、その bot が次に動く回 (高頻度 bot なら interval 秒以内)。
+        ここでは売買しない。どの銘柄に来たかを後で調べられるよう、bot が扱わない銘柄の通知も残す"""
+        bot = next((b for b in self.bots if b.id == bot_id), None)
+        if not bot:
+            return _json({"error": "bot not found"}, 404)
+        symbol, data = parse_signal(body, query)
+        if not symbol:
+            return _json({"error": "symbol が読めません (JSON の symbol か、DOGEUSDT のような銘柄を含む本文か、?symbol= で渡してください)"}, 400)
+        await self.store.add_signal(bot.id, symbol, data, now)
+        return _json({"ok": True, "symbol": symbol, "tradable": symbol in bot.instruments})
+
+    async def handle(
+        self, method: str, url: str, headers: dict[str, str], now: Optional[int] = None, body: str = ""
+    ) -> HttpResponse:
         now = now if now is not None else int(time.time() * 1000)
         u = urlparse(url)
         query = parse_qs(u.query)
+        sig = [p for p in u.path.split("/") if p]
+        if method == "POST" and len(sig) == 3 and sig[:2] == ["api", "signals"]:
+            # 通知の受け口。トークンが別なので、下の認証より先に見る
+            if not self._signal_authorized({k.lower(): v for k, v in headers.items()}, query):
+                return HttpResponse(401, "unauthorized", "text/plain")
+            return await self._receive_signal(sig[2], body, query, now)
         if method == "GET" and u.path.rstrip("/") == "/healthz":
             # 外部の死活監視とデプロイ後の確認用。成績は含めないので認証なし
             h = health(await self.store.heartbeat(), now, len(self.bots), self.build)
@@ -298,6 +335,8 @@ class App:
                         "events": await self.store.events(bot.id, 50),
                     }
                 )
+            if method == "GET" and action == "signals":
+                return _json(await self.store.signal_rows(bot.id, 100))
             if method == "POST" and action == "halt":
                 await self.store.get_or_init(bot, now)
                 flatten = (query.get("flatten") or [""])[0] == "true"

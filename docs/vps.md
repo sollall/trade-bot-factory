@@ -116,18 +116,20 @@ SSH トンネルなしで、出先のスマホや PC から Grafana を開ける
    ```
 3. Grafana を網の中に出す:
    ```bash
-   sudo tailscale serve --bg 3000         # https://<サーバーの名前>.<網の名前>.ts.net → サーバー内の Grafana
+   sudo tailscale serve --bg --https=8443 3000   # https://<サーバーの名前>.<網の名前>.ts.net:8443 → サーバー内の Grafana
+   # 443 番 (番号なし) は使わない。通知の受け口を Funnel で外に出すとき、443 番にあるものは全部公開されるため
    sudo tailscale serve status            # 出している URL を確認
    ```
    初回は「HTTPS を有効にしてください」と URL が出ることがあります。開いて有効にしてから、もう一度実行します。
 4. Tailscale をつないだ端末のブラウザで、`serve status` に出た URL を開く (admin / Grafana のパスワード)
 
-- **`tailscale funnel` は使わない。** 名前は似ていますが、こちらはインターネット全体に公開します。使うのは `serve` だけです。
+- **`tailscale funnel` を手で使わない。** 名前は似ていますが、こちらはインターネット全体に公開します。使うのは `serve` だけです。
+  例外は通知の受け口だけで、`SIGNAL_FUNNEL=on` (下の「外のアラートを受けて売買する bot」) が確かめながら出します。
 - **Grafana のパスワードは残す。** 端末を失くしたときの二重の鍵です。失くした端末は Tailscale の管理画面から外します。
 - **サーバーの鍵の期限を切らさない。** Tailscale の端末は既定で数か月ごとに再ログインが要ります。
   サーバーは管理画面で「Disable key expiry」にしておくと、ある日つながらなくなるのを防げます。
 - 止めるとき: `sudo tailscale serve reset`
-- bot のダッシュボードも同じやり方で出せます (`sudo tailscale serve --bg --https=8443 8787` → `https://<同じ名前>:8443/`)。
+- bot のダッシュボードも同じやり方で出せます (`sudo tailscale serve --bg --https=10000 8787` → `https://<同じ名前>:10000/`)。
   こちらは bot の停止・再開ができるので、**`ADMIN_TOKEN` を必ず設定**しておきます。
 - SSH も網の中の名前で入れます (`ssh ubuntu@<サーバーの名前>`)。これに慣れたら、AWS 側の SSH (22) を閉じることもできます。
   ただし Tailscale が止まると入れなくなるので、AWS のコンソールから入る手段 (EC2 Instance Connect など) を確かめてからにしてください。
@@ -276,6 +278,51 @@ bot = Bot(id="my_fast_bot", instruments={"main": perp("BTC")}, interval=5, timef
 > 高頻度のループと読み直しは、テストと手元での起動 (paper、SIGHUP を送る) で確かめました。
 > systemd の上 (`systemctl reload`、`setup-bot-server.sh` の「読み直しか再起動か」の判断) は実機で確かめていません。
 > 最初に `bots/` だけの変更を入れるときは、スクリプトの出力と `journalctl -u trade-bot@paper` の `reloaded: build ...` を見てください。
+
+## 外のアラートを受けて売買する bot (通知の受け口)
+
+外で動かしているアラート (TradingView のインジケーターなど) を bot に渡す入口です。
+
+```bash
+curl -X POST "http://127.0.0.1:8787/api/signals/alt_pump_follow?token=<SIGNAL_TOKEN>" -d '{"symbol": "DOGEUSDT", "price": 0.123}'
+# -> {"ok": true, "symbol": "DOGE", "tradable": true}
+```
+
+- 本文は JSON (`symbol`。`ticker` / `instId` / `coin` / `pair` でもよい) を勧めます。ただの文字なら、1 語だけ (`DOGE`) か、
+  `DOGEUSDT` のように銘柄の形をした語を含む文 (`Pump alert DOGEUSDT +5%`) を受けます。文の中の裸の通貨名は読みません
+  (`Pump alert DOGE` は 400。`Pump` を PUMP と読み違えないため)。本文なしで `?symbol=DOGE` でも受けます。`DOGEUSDT`・`DOGE-USDT-SWAP`・`OKX:DOGEUSDT.P` などは通貨名 (`DOGE`) にそろえます。
+  TradingView なら、アラートのメッセージを `{"symbol": "{{ticker}}", "price": {{close}}}` にします。
+- 受け口は**貯めるだけ**で、売買はしません。bot が次に動く回 (高頻度 bot なら `interval` 秒以内。`alt_pump_follow` は 1 分以内) に `ctx.signals` で戦略へ渡します。
+  渡すのは 1 回だけです。bot が止まっていた間の通知もまとめて渡るので、古いものは戦略の側で捨てます
+  (`alt_pump_follow` は `watch_days` より古い通知では見張りを始めません)。
+- bot が扱わない銘柄の通知も記録は残ります (`"tradable": false`)。届いた通知は `GET /api/bots/<id>/signals` か、
+  `sqlite3 /var/lib/trade-bot/paper.sqlite "SELECT * FROM signals ORDER BY id DESC LIMIT 20"` で見られます。
+- **トークン**: `/etc/trade-bot/<mode>.env` に `SIGNAL_TOKEN` を書くと、この受け口はそのトークン (か `ADMIN_TOKEN`) が無いと通りません。
+  `SIGNAL_TOKEN` で通るのはこの受け口だけなので、アラートの送り元に渡すのはこちらにします
+  (`ADMIN_TOKEN` を渡すと bot の停止・再開までできてしまいます)。
+  `SIGNAL_TOKEN` が無いときは `ADMIN_TOKEN` で守られ、両方無いと届く相手なら誰でも通知を入れられます。
+  **`SIGNAL_TOKEN` はこの受け口しか守りません。** 外へ開けるなら `ADMIN_TOKEN` も必ず設定します (無いと停止・再開の API が誰でも通ります)。
+- **外 (TradingView など) から受けるとき**: サーバーは `127.0.0.1` でしか待ち受けないので、Tailscale Funnel で
+  この受け口**だけ**を外に出します。Tailscale を入れてログインし (上の「出先から見る」)、`SIGNAL_TOKEN` を書いてから:
+  ```bash
+  echo "SIGNAL_TOKEN=$(openssl rand -hex 24)" | sudo tee -a /etc/trade-bot/paper.env && sudo systemctl restart trade-bot@paper
+  sudo SIGNAL_FUNNEL=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # 止めるとき: SIGNAL_FUNNEL=off
+  ```
+  出るのは `https://<サーバーの名前>.<網の名前>.ts.net/api/signals/...` だけで、ダッシュボードや停止・再開の API は外から見えません。
+  設定は Tailscale が覚えるので、実行は 1 回で済みます (更新や自動更新では触りません)。
+  TradingView の Webhook URL は `https://<その名前>/api/signals/alt_pump_follow?token=<SIGNAL_TOKEN>` です。
+  - TradingView は 443 番にしか送れないので 443 を使います。Funnel は 443 で出しているもの全部を公開するため、
+    **443 にほかのもの (以前の手順 `tailscale serve --bg 3000` で出した Grafana など) があると、スクリプトは出さずに止まります。**
+    その場合は Grafana を別の番号へ移してからやり直します (`sudo tailscale serve reset && sudo tailscale serve --bg --https=8443 3000`)。
+  - `SIGNAL_TOKEN` が無い・短いときも止まります。初回は Tailscale の管理画面で Funnel を許可するよう URL が出ることがあります。
+  - アラートを同じサーバーか Tailscale の中で動かすなら、これは要りません。
+
+  > `SIGNAL_FUNNEL` は実機で確かめていません (書式の確認とコードを読んだだけ)。`tailscale funnel` の書き方と
+  > `tailscale serve status --json` の形は版で変わることがあるので、最初の実行では出力と `tailscale funnel status` を見てください。
+
+`bots/alt_pump_follow` はこの受け口を使う bot です (OKX 無期限先物、paper)。TradingView のインジケーターの点灯を受け、
+数日見張って、日足で上げた翌日にロングします (判断は日足、損切りは 1 分ごと)。本物の通知の履歴が無いので
+戦略そのものはバックテストできません。paper で動かして、`signals` と `fills` の記録から成績を見ます。
 
 ## live を VPS で動かす前に
 

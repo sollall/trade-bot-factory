@@ -5,6 +5,7 @@
 #   sudo REF=<commit> bash deploy/setup-bot-server.sh         # 版を指定 (手動で戻すとき)
 # MODES は一度指定するとサーバーが覚える (/etc/trade-bot/modes)。以後は省略しても同じものを更新する。
 #   sudo AUTO_UPDATE=on bash deploy/setup-bot-server.sh       # main が進んだら自動で更新する (止めるときは off)
+#   sudo SIGNAL_FUNNEL=on bash deploy/setup-bot-server.sh     # 通知の受け口 (/api/signals) だけを Tailscale Funnel で外に出す (止めるときは off)
 # 自動更新 (deploy/auto-update.sh) もこのスクリプトを呼ぶ。
 # 更新のときは: 新しい版を取り込み → チェック → 再起動 → 新しい版の tick 完了を確認。だめなら直前の版に戻す。
 # bots/ だけの変更なら、再起動の代わりに止めずに読み直す (systemctl reload)。
@@ -25,6 +26,10 @@ SKIP_SYSTEM="${SKIP_SYSTEM:-}"
 AUTO_UPDATE="${AUTO_UPDATE:-}"
 # 自動更新が「この版は試さない」と覚えておく場所 (失敗した版・手動で版を指定したときの main の先頭)
 SKIP_FILE=/var/lib/trade-bot-update/skip
+# on / off: 通知の受け口 (POST /api/signals/<bot id>) だけを Tailscale Funnel でインターネットに出す。省略なら今のまま。
+# 設定は Tailscale が覚えるので、指定するのは 1 回でよい。出すのは SIGNAL_FUNNEL_MODE (既定 paper) のサーバー
+SIGNAL_FUNNEL="${SIGNAL_FUNNEL:-}"
+SIGNAL_FUNNEL_MODE="${SIGNAL_FUNNEL_MODE:-paper}"
 ALLOW_UNMANAGED="${ALLOW_UNMANAGED:-}"
 # 1 なら、bots/ だけの変更でも読み直しで済ませず再起動する
 RESTART="${RESTART:-}"
@@ -42,6 +47,7 @@ for m in $MODES; do
   case "$m" in paper|live) ;; *) echo "MODES は paper / live だけです: $m"; exit 1 ;; esac
 done
 case "$AUTO_UPDATE" in ""|on|off) ;; *) echo "AUTO_UPDATE は on / off です"; exit 1 ;; esac
+case "$SIGNAL_FUNNEL" in ""|on|off) ;; *) echo "SIGNAL_FUNNEL は on / off です"; exit 1 ;; esac
 if [ ! -s /root/.ssh/authorized_keys ] && ! ls /home/*/.ssh/authorized_keys >/dev/null 2>&1; then
   echo "SSH 公開鍵が登録されていません。パスワードログインを無効化すると締め出されるので中止します"; exit 1
 fi
@@ -115,7 +121,7 @@ NEW="$(git -C "$APP_DIR" rev-parse HEAD)"
 if [ -z "${TBF_REEXEC:-}" ] && [ -n "$SELF_SUM" ] \
   && [ "$(sha256sum "$APP_DIR/deploy/setup-bot-server.sh" | cut -d' ' -f1)" != "$SELF_SUM" ]; then
   echo "== 設置スクリプトが変わったので、新しい版 ${NEW:0:12} のもので続けます"
-  export REPO_URL BRANCH REF MODES AUTO_UPDATE ALLOW_UNMANAGED RESTART SERVICES_OFF
+  export REPO_URL BRANCH REF MODES AUTO_UPDATE ALLOW_UNMANAGED RESTART SERVICES_OFF SIGNAL_FUNNEL SIGNAL_FUNNEL_MODE
   TBF_REEXEC=1 TBF_PREV="$PREV" TBF_REF="$NEW" SKIP_SYSTEM=1 exec bash "$APP_DIR/deploy/setup-bot-server.sh"
 fi
 # コードは root 所有 (bot から書き換えられないように)。Grafana 用の秘密のファイルはコンテナの中のユーザーが
@@ -157,6 +163,7 @@ for m in $MODES; do
       echo "INSTANCE=aws-$m"
       echo "# ADMIN_TOKEN=          # ダッシュボード / API の認証トークン"
       echo "# WEBHOOK_URL=          # Discord / Slack Incoming Webhook"
+      echo "# SIGNAL_TOKEN=         # 外のアラートが POST /api/signals/<bot id> に付けるトークン (ADMIN_TOKEN とは別の値にする)"
       echo "# HEARTBEAT_URL=        # tick が終わるたびに GET する URL (死活監視)"
       if [ "$m" = live ]; then
         echo "# BINANCE_API_KEY=      # 出金権限なし・この VPS の固定 IP に制限する"
@@ -349,6 +356,47 @@ elif [ "$AUTO_UPDATE" = off ]; then
   echo "自動更新を止めました"
 fi
 
+# 通知の受け口を外に出す。失敗しても bot は動いたままにする (ここまでの更新は取り消さない)
+# TradingView の Webhook は 443 番にしか送れないので 443 を使う。Funnel は「その番号で出しているもの全部」を
+# 公開するので、443 にほかのもの (tailscale serve で出した Grafana など) があるときは出さない
+signal_funnel_on() {
+  local m="$SIGNAL_FUNNEL_MODE" f="/etc/trade-bot/$SIGNAL_FUNNEL_MODE.env" other
+  command -v tailscale >/dev/null || { echo "tailscale が入っていません (docs/vps.md の「出先から見る」)"; return 1; }
+  tailscale status >/dev/null 2>&1 || { echo "tailscale にログインしていません: sudo tailscale up"; return 1; }
+  grep -qE '^SIGNAL_TOKEN=.{16,}' "$f" 2>/dev/null || {
+    echo "$f に SIGNAL_TOKEN (16 文字以上) がありません。無いまま出すと誰でも通知を入れられるので中止します"
+    echo "  例: echo \"SIGNAL_TOKEN=\$(openssl rand -hex 24)\" | sudo tee -a $f && sudo systemctl restart trade-bot@$m"
+    return 1
+  }
+  other="$(tailscale serve status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    cfg = json.loads(sys.stdin.read().strip() or "{}") or {}
+except ValueError:
+    print("?"); sys.exit()
+for host, web in (cfg.get("Web") or {}).items():
+    if host.endswith(":443"):
+        for path in (web.get("Handlers") or {}):
+            if path.rstrip("/") != "/api/signals":
+                print(path)
+' || echo '?')"
+  if [ -n "$other" ]; then
+    echo "443 番にほかのものが出ています ($(echo $other))。このまま Funnel を有効にするとそれも公開されるので中止します"
+    echo "  Grafana などは別の番号へ移してください: sudo tailscale serve reset && sudo tailscale serve --bg --https=8443 3000"
+    return 1
+  fi
+  tailscale funnel --bg --https=443 --set-path /api/signals "http://127.0.0.1:$(env_port "$m")/api/signals" || return 1
+  tailscale funnel status || true
+  echo "通知の受け口を外に出しました ([$m])。TradingView の Webhook URL:"
+  echo "  https://<上に出た名前>/api/signals/<bot id>?token=<$f の SIGNAL_TOKEN>"
+}
+if [ "$SIGNAL_FUNNEL" = on ]; then
+  signal_funnel_on || echo "通知の受け口は外に出していません (bot は動いています)。直してからもう一度 SIGNAL_FUNNEL=on で実行してください"
+elif [ "$SIGNAL_FUNNEL" = off ]; then
+  tailscale funnel --https=443 --set-path /api/signals off || true
+  echo "通知の受け口を外に出すのを止めました (確認: tailscale funnel status)"
+fi
+
 cat <<MSG
 
 完了: ${NEW:0:12} が動いています ($MODES)。
@@ -358,5 +406,6 @@ cat <<MSG
   外への到達確認: cd $APP_DIR && sudo -u $RUN_USER $VENV/bin/python -m tbf.server check --mode paper --net
   ダッシュボード: 手元で ssh -L 8787:127.0.0.1:8787 <このサーバー> → http://localhost:8787/
   更新:           sudo bash $APP_DIR/deploy/setup-bot-server.sh
+  通知を外から:   sudo SIGNAL_FUNNEL=on bash $APP_DIR/deploy/setup-bot-server.sh   (TradingView などの Webhook 用。docs/vps.md)
   自動更新:       sudo AUTO_UPDATE=on bash $APP_DIR/deploy/setup-bot-server.sh   (状態: systemctl list-timers trade-bot-update.timer)
 MSG

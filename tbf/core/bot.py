@@ -39,6 +39,11 @@ class Context:
     fills: list[Fill] = field(default_factory=list)
     # 別名 -> 最新価格。Worker では実行時点の値段 (確定足の終値とは限らない)。バックテストでは確定足の終値
     prices: dict[str, float] = field(default_factory=dict)
+    # 前回の戦略実行のあとに外から届いた通知 (POST /api/signals/<bot id>。docs/vps.md)。古い順。
+    # 1 件は {"id", "time" (受け取った時刻 ms), "symbol" (大文字の通貨名。例 "DOGE"), "data" (届いた本文)}。
+    # 渡されるのは 1 回だけ。bot が止まっていた間の通知もまとめて来るので、古いものは戦略の側で捨てる。
+    # バックテストでは常に空
+    signals: list[dict[str, Any]] = field(default_factory=list)
 
     def neutral_weight(self) -> float:
         """現物ロング + 先物ショートで資金を使い切るときの片側の比率"""

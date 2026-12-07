@@ -252,6 +252,11 @@ Cloudflare 利用者と合算される) ので、こちらの回数をどれだ�
 |---|---|---|
 | Coinbase (現物) | `https://api.exchange.coinbase.com` | `COINBASE_URL` |
 | Hyperliquid (先物) | `https://api.hyperliquid.xyz/info` | `HYPERLIQUID_URL` |
+| OKX (先物・現物) | `https://www.okx.com` | なし |
+
+OKX (`tbf/market/okx.py`) は高頻度 bot `alt_pump_follow` のために足した。手元からは取れる (2026-12-06)。
+**VPS からの到達は未確認** (`python -m tbf.server check --mode paper --net` で分かる)。
+ファンディングは多くの銘柄で 8 時間ごとで、履歴は直近 3 か月ほどしか無い。日足は UTC 区切り (`1Dutc`) で取っている。
 
 `tbf/market/binance.py` は**手元での比較・調査用に残してある** (`MARKET_DATA_HOSTS` を
 先頭から試す。先頭は Workers から唯一通ることがある `api-gcp.binance.com`)。

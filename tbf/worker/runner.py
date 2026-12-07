@@ -200,7 +200,11 @@ async def run_bot(bot: Bot, prices: dict[str, float], rt: Runtime) -> None:
     # 前の足で出した気配を、いま確定した足と突き合わせて約定させる (バックテストと同じ判定)。
     # 口座 (pf) には先に反映するが、DB への記録は戦略が通ってから (途中で落ちたら何も残さない)
     quote_filled = settle_quotes(bot, pf, state.pop(QUOTES_KEY, None), bars, latest_closed, now)
-    step = run_step(bot, latest_closed + tf, bars, funding, pf, prices, state, rt.mode, quote_filled)  # type: ignore[arg-type]
+    signals = await store.pending_signals(bot.id)
+    step = run_step(bot, latest_closed + tf, bars, funding, pf, prices, state, rt.mode, quote_filled, signals)  # type: ignore[arg-type]
+    if signals:
+        # 渡すのは 1 回だけ (発注が落ちても渡し直さない)
+        await store.consume_signals(bot.id, signals[-1]["id"], now)
     targets, reason = step.targets, step.reason
     if step.quotes is not None:
         if rt.mode != "paper":
