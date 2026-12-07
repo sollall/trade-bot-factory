@@ -29,6 +29,7 @@ def run_step(
     state: dict[str, Any],
     mode: Mode,
     fills: Sequence[Fill] = (),
+    signals: Sequence[Mapping[str, Any]] = (),
 ) -> Step:
     """バックテスト・ペーパー・本番で共通の意思決定。state は戦略が書き換えうる。
     fills は前回の実行のあとに約定した気配 (戦略が在庫の数え方を合わせるのに使う)"""
@@ -48,6 +49,7 @@ def run_step(
         leverage=bot.leverage,
         fills=list(fills),
         prices=dict(prices),
+        signals=[dict(s) for s in signals],
     )
     result = bot.strategy(ctx)
     targets, reason = normalize_targets(bot, result)

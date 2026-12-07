@@ -526,3 +526,21 @@ async def test_sighup_reloads_between_ticks():
     assert done == [1, 1]
     stop.set()
     await asyncio.wait_for(task, timeout=5)
+
+
+async def test_short_candles_do_not_wait_forever_for_a_source_that_is_always_one_bar_behind():
+    """1 分足で、取得元の最新の足がいつも 1 本遅れていても、戦略は呼ばれ続ける (待つのは足の半分まで)"""
+    MINUTE = 60_000
+    calls = []
+
+    class Lagging(FakeMarket):
+        async def recent(self, symbol, timeframe, count, now):
+            cur = now // MINUTE * MINUTE - MINUTE  # いつも 1 本古い
+            return [Candle(cur - i * MINUTE, 100, 101, 99, 100) for i in range(count, 0, -1)]
+
+    bot = fast_bot(lambda ctx: calls.append(ctx.time), timeframe="1m")
+    app = make_app([bot], market=Lagging())
+    t0 = NOW // MINUTE * MINUTE
+    for i in range(36):  # 3 分ぶん
+        await app.fast_scheduled(t0 + i * 5000, app.fast_bots)
+    assert len(calls) >= 24

@@ -51,6 +51,9 @@ DEFAULT_FEES: dict[tuple[str, str], Fees] = {
     ("binance", "spot"): Fees(0.001, 5.0),
     ("hyperliquid", "perp"): Fees(0.00045, 2.0),
     ("hyperliquid", "spot"): Fees(0.0007, 2.0),
+    # OKX 無期限先物: 基本ティアのテイカー 0.05% / メイカー 0.02% (記憶による値で、公式の手数料ページとは未照合)。
+    # スリッページは実測なし (仮置き)
+    ("okx", "perp"): Fees(0.0005, 5.0, maker_rate=0.0002),
     # GMOコイン 取引所: テイカー +0.05% / メイカー -0.01% (BTC・ETH 共通)。スリッページは BTC 側
     ("gmo", "spot"): Fees(0.0005, 4.2, maker_rate=-0.0001),
     # bitbank: 料率が銘柄で違う。ここは高い方の ETH (テイカー +0.12% / メイカー -0.02%)

@@ -26,6 +26,11 @@ from tbf.worker.runner import FUNDING_WINDOW_MS, Runtime, fetch_prices, halt, re
 ERROR_NOTIFY_MS = 60_000
 # 足の取り直しに失敗したあと、次に試すまでの間隔。失敗の多くは流量制限 (429) なので、毎秒叩き直すと悪化する
 REFRESH_RETRY_MS = 10_000
+# 足が確定した直後は、取得元がまだその足を返さないことがある (OKX は確定後 1〜3 秒ほど進行中の扱い)。
+# 確定からこの時間までは、いちばん新しい足がそろうまで取り直す。過ぎたら、そろっていなくてもその足で進める
+# (取引が止まった銘柄などで、いつまでも待ち続けないため)。待つのは長くても足の半分まで
+# (短い足で次の確定まで待ち続けると、足がいつも 1 本遅れる取得元では戦略が一度も呼ばれなくなる)
+FRESH_WAIT_MS = 120_000
 
 
 @dataclass
@@ -149,6 +154,15 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
             refresh_error = e
             st.retry_at = now + REFRESH_RETRY_MS
         else:
+            behind = sorted(a for a, cs in bars.items() if not cs or cs[-1].time < latest_closed)
+            if behind and now < latest_closed + tf + min(FRESH_WAIT_MS, tf // 2):
+                # まだ新しい足が出そろっていない。これを「取れた」ことにすると、次の足まで古い足のままになる
+                st.retry_at = now + REFRESH_RETRY_MS
+                bars = None
+            elif behind and should_notify(st, "stale candles", now):
+                # 待っても出そろわなかった。古い足で進めるが、黙っては進めない (この足の判断が抜けることがある)
+                await store.add_event(bot.id, "warn", f"最新の確定足が取れないまま進めます: {behind[:10]}", now)
+        if refresh_error is None and bars is not None:
             st.candle, st.bars, st.funding, st.retry_at = latest_closed, bars, funding, 0
             # ファンディングの受け払い。last_funding より新しいものだけなので、再起動で同じ足を取り直しても二重にならない
             for alias, hist in funding.items():
@@ -170,7 +184,11 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
     if ready:
         before = row.strategy_state
         state = json.loads(before)
-        step = run_step(bot, now, st.bars, st.funding, pf, prices, state, rt.mode)  # type: ignore[arg-type]
+        signals = await store.pending_signals(bot.id)
+        step = run_step(bot, now, st.bars, st.funding, pf, prices, state, rt.mode, signals=signals)  # type: ignore[arg-type]
+        if signals:
+            # 渡すのは 1 回だけ。このあとの発注が落ちても渡し直さない (同じ通知で何度も建てにいかない)
+            await store.consume_signals(bot.id, signals[-1]["id"], now)
         if step.quotes is not None:
             raise RuntimeError("高頻度 bot (interval) は気配 (Decision.quotes) に未対応です")
         row.strategy_state = json.dumps(state)

@@ -342,21 +342,22 @@ _REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found"
 
 
 async def handle_conn(app: App, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    """1 接続 1 リクエスト。API は本文を使わないので、本文は読み捨てる"""
+    """1 接続 1 リクエスト。本文を使うのは通知の受け口 (POST /api/signals/<bot id>) だけ。大きすぎる本文は断る"""
     try:
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
             lines = head.decode("latin-1").split("\r\n")
             method, target, _version = lines[0].split(" ", 2)
             headers = {k.strip().lower(): v.strip() for k, _, v in (ln.partition(":") for ln in lines[1:] if ":" in ln)}
-            length = min(int(headers.get("content-length") or 0), 65_536)
-            if length > 0:
-                await asyncio.wait_for(reader.readexactly(length), timeout=10)
+            length = int(headers.get("content-length") or 0)
+            if length < 0 or length > 65_536:
+                raise ValueError("body too large")
+            raw = await asyncio.wait_for(reader.readexactly(length), timeout=10) if length > 0 else b""
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ValueError):
             res = HttpResponse(400, "bad request", "text/plain")
         else:
             try:
-                res = await app.handle(method, target, headers)
+                res = await app.handle(method, target, headers, body=raw.decode("utf-8", errors="replace"))
             except Exception:  # noqa: BLE001
                 _log(f"{method} {target.split('?')[0]} failed:\n{traceback.format_exc()}")
                 res = HttpResponse(500, "internal error", "text/plain")

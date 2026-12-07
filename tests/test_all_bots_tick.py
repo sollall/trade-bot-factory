@@ -19,9 +19,25 @@ NOW = 1_800_000_000_000 // HOUR * HOUR + 30_000
 
 
 class FakeExchanges:
-    """Coinbase と Hyperliquid の公開 API の偽物 (tbf.http.Http)"""
+    """Coinbase・Hyperliquid・OKX の公開 API の偽物 (tbf.http.Http)"""
 
     async def request(self, method, url, headers=None, body=None):
+        if "okx.com" in url:  # alt_pump_follow: どの USDT 無期限でも値段 1・横ばいの日足・ファンディングなし
+            u = urlparse(url)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if u.path.endswith("/market/tickers"):
+                coins = load_bot("alt_pump_follow").instruments.values()
+                return 200, json.dumps({"code": "0", "data": [{"instId": i.symbol, "last": "1"} for i in coins]})
+            if u.path.endswith("/market/history-candles"):
+                day = 24 * HOUR
+                t0 = (int(q["after"]) - 1) // day * day
+                rows = [
+                    [str(t0 - i * day), "1", "1", "1", "1", "1", "1", "1", "1" if t0 - i * day + day <= NOW else "0"]
+                    for i in range(int(q["limit"]))
+                ]
+                return 200, json.dumps({"code": "0", "data": rows})
+            if u.path.endswith("/public/funding-rate-history"):
+                return 200, json.dumps({"code": "0", "data": []})
         if "hyperliquid" in url:
             req = json.loads(body)
             cur = NOW // HOUR * HOUR
