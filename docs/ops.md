@@ -121,6 +121,9 @@ Prometheus (収集・保存) + Grafana (ダッシュボード) を bot と同じ
 
 - Grafana: ダッシュボード「trade-bot-factory」が自動で入る。
   資産・リターン・ドローダウン・持ち高・連敗数・停止中の bot・エラー・管理外の持ち高・tick の遅れ・動いている build
+  - いちばん下の行「外からの通知で動く bot」: 届いた通知 (件数・最後からの経過・一覧)、見張り中の銘柄と見た日足の本数、
+    買わなかった理由。出どころは `/metrics` の `tbf_bot_signals_24h`・`tbf_signal_timestamp_seconds`・
+    `tbf_bot_watch_started_timestamp_seconds`・`tbf_bot_skip_timestamp_seconds`
 - Prometheus の `/alerts`: `prometheus/alerts.yml` のアラート (tick 停止・bot 停止・エラー多発・戦略の遅れ・管理外の持ち高)。
   通知は飛ばないので、止まったことの検知は `HEARTBEAT_URL` と bot 自身の Webhook 通知に頼ります
 

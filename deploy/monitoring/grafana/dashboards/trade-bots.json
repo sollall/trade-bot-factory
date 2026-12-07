@@ -2,7 +2,7 @@
   "uid": "trade-bot-factory",
   "title": "trade-bot-factory",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -1389,6 +1389,507 @@
           }
         ]
       }
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "外からの通知で動く bot (alt_pump_follow)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 26,
+      "type": "stat",
+      "title": "届いた通知 (24 時間)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tbf_bot_signals_24h{mode=~\"$mode\", bot=~\"$bot\"}",
+          "legendFormat": "{{bot}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "description": "POST /api/signals/<bot id> に届いた件数。対象外の銘柄も数える"
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "最後の通知からの経過",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 80,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - tbf_bot_signal_last_timestamp_seconds{mode=~\"$mode\", bot=~\"$bot\"}",
+          "legendFormat": "{{bot}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "見張り中の銘柄",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (bot) (tbf_bot_watch_started_timestamp_seconds{mode=~\"$mode\", bot=~\"$bot\"}) or on() vector(0)",
+          "legendFormat": "{{bot}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "description": "点灯のあと、日足で上げる日を待っている銘柄の数"
+    },
+    {
+      "id": 29,
+      "type": "stat",
+      "title": "保有中の銘柄",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 80,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (bot) (tbf_bot_position_qty{mode=~\"$mode\", bot=~\"$bot\"} != 0 and on (mode, bot) tbf_bot_signals_24h) or on() vector(0)",
+          "legendFormat": "{{bot}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "description": "通知を受けたことのある bot の持ち高の数"
+    },
+    {
+      "id": 30,
+      "type": "table",
+      "title": "見張り中 (点灯した順)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 84,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tbf_bot_watch_started_timestamp_seconds{mode=~\"$mode\", bot=~\"$bot\"} * 1000",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "mode": true,
+              "id": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "bot": 1,
+              "symbol": 2,
+              "bars": 3
+            },
+            "renameByName": {
+              "Value": "点灯した時刻",
+              "bot": "bot",
+              "symbol": "銘柄",
+              "bars": "見た日足の本数"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "点灯した時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "点灯した時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "description": "見た日足の本数が watch_days (既定 5) に達すると、買わずに見張りを終える"
+    },
+    {
+      "id": 31,
+      "type": "table",
+      "title": "届いた通知 (直近 7 日・新しい順)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 84,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tbf_signal_timestamp_seconds{mode=~\"$mode\", bot=~\"$bot\"} * 1000",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "mode": true,
+              "id": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "bot": 1,
+              "symbol": 2,
+              "price": 3,
+              "tradable": 4,
+              "delivered": 5
+            },
+            "renameByName": {
+              "Value": "届いた時刻",
+              "bot": "bot",
+              "symbol": "銘柄",
+              "price": "通知の値段",
+              "tradable": "対象の銘柄",
+              "delivered": "bot に渡した"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "届いた時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "yes": {
+                  "text": "はい",
+                  "color": "green"
+                },
+                "no": {
+                  "text": "いいえ"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "届いた時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 32,
+      "type": "table",
+      "title": "買わなかった理由 (新しい順)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 84,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tbf_bot_skip_timestamp_seconds{mode=~\"$mode\", bot=~\"$bot\"} * 1000",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "mode": true,
+              "id": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "bot": 1,
+              "symbol": 2,
+              "why": 3
+            },
+            "renameByName": {
+              "Value": "時刻",
+              "bot": "bot",
+              "symbol": "銘柄",
+              "why": "理由"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "unknown": {
+                  "text": "対象外の銘柄"
+                },
+                "stale": {
+                  "text": "古い通知"
+                },
+                "held": {
+                  "text": "すでに保有"
+                },
+                "watching": {
+                  "text": "すでに見張り中"
+                },
+                "cooldown": {
+                  "text": "手仕舞い直後"
+                },
+                "no rise": {
+                  "text": "上げた日が無いまま終了"
+                },
+                "full": {
+                  "text": "枠が埋まっていた",
+                  "color": "orange"
+                },
+                "chase": {
+                  "text": "終値より高すぎた",
+                  "color": "orange"
+                },
+                "late": {
+                  "text": "確定から時間がたちすぎ",
+                  "color": "orange"
+                },
+                "no price": {
+                  "text": "値段が取れない",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          }
+        ]
+      },
+      "description": "見送った通知と、買わずに終わった・その日は買わなかった見張り (直近 20 件)"
     }
   ],
   "annotations": {
