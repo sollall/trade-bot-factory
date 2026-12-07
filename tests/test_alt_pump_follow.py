@@ -434,3 +434,50 @@ async def test_okx_error_code_is_raised():
 
     with pytest.raises(RuntimeError, match="50011"):
         await OkxMarket(Bad()).prices(["DOGE-USDT-SWAP"])
+
+
+# ---- Grafana 用の数字 (/metrics) ----
+
+
+async def test_metrics_show_signals_watches_and_skip_reasons():
+    import re
+
+    m = FakeMarket()
+    app, db = make_app(m)
+    await run(app, NOW)
+    text = (await app.handle("GET", "https://w/metrics", {}, now=NOW)).body
+    assert "tbf_bot_signals_24h" not in text and "tbf_bot_watch_started" not in text  # 通知が来るまでは何も出さない
+
+    await app.handle("POST", URL, {}, now=NOW + 1000, body='{"symbol":"DOGEUSDT.P","price":0.123}')
+    await app.handle("POST", URL, {}, now=NOW + 2000, body="NOSUCHCOIN")
+    await run(app, NOW + MIN)
+    text = (await app.handle("GET", "https://w/metrics", {}, now=NOW + 2 * MIN)).body
+    assert 'tbf_bot_signals_24h{mode="paper",bot="alt_pump_follow"} 2' in text
+    assert f'tbf_bot_signal_last_timestamp_seconds{{mode="paper",bot="alt_pump_follow"}} {(NOW + 2000) / 1000:.10g}' in text
+    sig = [ln for ln in text.splitlines() if ln.startswith("tbf_signal_timestamp_seconds{")]
+    assert len(sig) == 2
+    assert any('symbol="DOGE"' in s and 'price="0.123"' in s and 'tradable="yes"' in s and 'delivered="yes"' in s for s in sig)
+    assert any('symbol="NOSUCHCOIN"' in s and 'tradable="no"' in s for s in sig)
+    assert f'tbf_bot_watch_started_timestamp_seconds{{mode="paper",bot="alt_pump_follow",symbol="DOGE",bars="0"}} {(NOW + 1000) / 1000:.10g}' in text
+    assert re.search(r'tbf_bot_skip_timestamp_seconds\{mode="paper",bot="alt_pump_follow",symbol="NOSUCHCOIN",why="unknown"\} ', text)
+
+    # 点灯より後に始まった日足が 1 本確定すると、見た日足の本数が進む。24 時間の件数は 0 に戻る
+    await run(app, D0 + 2 * DAY + MIN)
+    text = (await app.handle("GET", "https://w/metrics", {}, now=D0 + 2 * DAY + 2 * MIN)).body
+    assert 'tbf_bot_signals_24h{mode="paper",bot="alt_pump_follow"} 0' in text
+    assert 'symbol="DOGE",bars="1"' in text
+
+
+def test_dashboard_panels_only_use_metrics_that_exist():
+    """ダッシュボードの通知の行が、/metrics に無い名前を見ていないこと"""
+    import re
+
+    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/trade-bots.json").read_text())
+    ids = [p["id"] for p in d["panels"]]
+    assert len(ids) == len(set(ids))
+    row = next(p for p in d["panels"] if p["type"] == "row" and "alt_pump_follow" in p["title"])
+    panels = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
+    assert len(panels) == 7
+    names = {n for p in panels for t in p["targets"] for n in re.findall(r"tbf_[a-z0-9_]+", t["expr"])}
+    src = (ROOT / "tbf/worker/ops.py").read_text()
+    assert names and all(f'"{n}"' in src for n in names), names

@@ -124,6 +124,69 @@ class _Metrics:
         return "\n".join(lines) + "\n"
 
 
+SIGNAL_LIST = 30
+SKIP_LIST = 20
+
+
+def _signal_metrics(m: _Metrics, bots: Sequence[Bot], stats: Mapping[str, Mapping[str, int]], signals: Sequence[Mapping[str, Any]]) -> None:
+    """外から届いた通知 (POST /api/signals/<bot id>)。届いたことのある bot だけ出す"""
+    by_id = {b.id: b for b in bots}
+    for bot_id, s in stats.items():
+        if bot_id not in by_id:
+            continue
+        m.add("tbf_bot_signals_24h", "Signals received in the last 24h", s.get("recent", 0), bot=bot_id)
+        if s.get("last"):
+            m.add("tbf_bot_signal_last_timestamp_seconds", "Last signal received", s["last"] / 1000, bot=bot_id)
+    for row in list(signals)[:SIGNAL_LIST]:
+        bot = by_id.get(row["bot_id"])
+        if bot is None:
+            continue
+        try:
+            price = json.loads(row.get("payload") or "{}").get("price", "")
+        except (ValueError, AttributeError):
+            price = ""
+        m.add(
+            "tbf_signal_timestamp_seconds", "Recent signals (one series per signal)", int(row["time"]) / 1000,
+            bot=bot.id, id=str(row["id"]), symbol=str(row["symbol"]), price=str(price)[:20],
+            tradable="yes" if row["symbol"] in bot.instruments else "no",
+            delivered="yes" if row.get("consumed_at") else "no",
+        )
+
+
+def _watch_metrics(m: _Metrics, bot_id: str, strategy_state: str) -> None:
+    """通知を受けて動く bot (alt_pump_follow) が strategy_state に残す、見張り中の銘柄と買わなかった理由。
+    約束ごと: state["watch"] = {銘柄: {"t": 点灯の時刻 ms, "n": 見た足の本数}}、
+              state["skipped"] = [{"t": ms, "symbol": 銘柄, "why": 理由}, ...]。無い bot では何も出さない"""
+    try:
+        state = json.loads(strategy_state or "{}")
+    except ValueError:
+        return
+    if not isinstance(state, dict):
+        return
+    watch = state.get("watch")
+    if isinstance(watch, dict):
+        for symbol, w in watch.items():
+            if isinstance(w, dict) and isinstance(w.get("t"), (int, float)):
+                m.add(
+                    "tbf_bot_watch_started_timestamp_seconds", "Symbols being watched after a signal", w["t"] / 1000,
+                    bot=bot_id, symbol=str(symbol), bars=str(w.get("n", 0)),
+                )
+    skipped = state.get("skipped")
+    if isinstance(skipped, list):
+        seen = set()
+        for s in reversed(skipped[-SKIP_LIST:]):
+            if not isinstance(s, dict) or not isinstance(s.get("t"), (int, float)):
+                continue
+            key = (s.get("symbol"), s.get("why"), s["t"])
+            if key in seen:
+                continue
+            seen.add(key)
+            m.add(
+                "tbf_bot_skip_timestamp_seconds", "Signals / watches that ended without a trade", s["t"] / 1000,
+                bot=bot_id, symbol=str(s.get("symbol")), why=str(s.get("why")),
+            )
+
+
 def render_metrics(
     mode: str,
     build: str,
@@ -133,6 +196,8 @@ def render_metrics(
     heartbeat: Optional[dict],
     errors_1h: Mapping[str, int],
     execution: Optional[Mapping[str, Mapping[str, float]]] = None,
+    signal_stats: Optional[Mapping[str, Mapping[str, int]]] = None,
+    signals: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     m = _Metrics(mode)
     m.add("tbf_build_info", "Deployed build (commit)", 1, build=build)
@@ -176,6 +241,9 @@ def render_metrics(
         for alias, pos in r.load_portfolio(bot).holdings.items():
             if pos.qty:
                 m.add("tbf_bot_position_qty", "Position size", pos.qty, bot=bot.id, instrument=str(bot.instruments.get(alias, alias)))
+        _watch_metrics(m, bot.id, r.strategy_state)
+
+    _signal_metrics(m, bots, signal_stats or {}, signals)
 
     for bot_id, pos in unmanaged_positions([asdict(r) for r in rows], [b.id for b in bots]).items():
         for alias, qty in pos.items():

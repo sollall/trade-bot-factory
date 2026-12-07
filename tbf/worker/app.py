@@ -283,6 +283,8 @@ class App:
                 self.settings.mode, self.build, now, self.bots, await self.store.rows(),
                 await self.store.heartbeat(), await self.store.error_counts(now - 3_600_000),
                 execution_summary(await self.store.execution_rows(now - EXECUTION_WINDOW_MS)),
+                signal_stats=await self.store.signal_stats(now - 86_400_000),
+                signals=await self.store.recent_signals(now - 7 * 86_400_000),
             )
             return HttpResponse(200, text, "text/plain; version=0.0.4")
         if not parts or parts[0] != "api":

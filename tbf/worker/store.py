@@ -193,6 +193,21 @@ class Store:
             "UPDATE signals SET consumed_at=? WHERE bot_id=? AND consumed_at IS NULL AND id<=?", (now, bot_id, upto_id)
         )
 
+    async def signal_stats(self, since: int) -> dict[str, dict[str, int]]:
+        """bot ごとの {"recent": since 以降に届いた件数, "last": 最後に届いた時刻 (ms)}。通知が来たことのある bot だけ"""
+        rows = await self.db.query(
+            "SELECT bot_id, SUM(CASE WHEN time >= ? THEN 1 ELSE 0 END) AS recent, MAX(time) AS last FROM signals GROUP BY bot_id",
+            (since,),
+        )
+        return {r["bot_id"]: {"recent": int(r["recent"] or 0), "last": int(r["last"] or 0)} for r in rows}
+
+    async def recent_signals(self, since: int, limit: int = 30) -> list[dict]:
+        """since 以降に届いた通知 (新しい順、全 bot)。監視の一覧用"""
+        return await self.db.query(
+            "SELECT id, bot_id, time, symbol, payload, consumed_at FROM signals WHERE time >= ? ORDER BY id DESC LIMIT ?",
+            (since, limit),
+        )
+
     async def signal_rows(self, bot_id: str, limit: int = 100) -> list[dict]:
         """新しい順"""
         return await self.db.query("SELECT * FROM signals WHERE bot_id=? ORDER BY id DESC LIMIT ?", (bot_id, limit))
