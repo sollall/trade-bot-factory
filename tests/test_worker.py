@@ -60,8 +60,13 @@ def make_db():
 
 def single_bot(**kw):
     return Bot(
-        id="up", symbol="BTCUSDT", timeframe="1h", lookback=10, capital=1000, risk=Risk(max_drawdown=0.2),
-        strategy=lambda ctx: 1 if ctx.closes[-1] > ctx.closes[0] else 0, **kw,
+        **{
+            **dict(
+                id="up", symbol="BTCUSDT", timeframe="1h", lookback=10, capital=1000, risk=Risk(max_drawdown=0.2),
+                strategy=lambda ctx: 1 if ctx.closes[-1] > ctx.closes[0] else 0,
+            ),
+            **kw,
+        }
     )
 
 
@@ -406,3 +411,222 @@ async def test_a_candle_missed_for_a_whole_period_is_reported_as_an_error():
     assert [lvl for lvl, _ in await events(db, "up")] == ["warn", "error"]
     # 処理権は毎回戻しているので、取れるようになれば次の足から再開できる
     assert (await state(db, "up"))["last_candle"] < (NOW + HOUR) // HOUR * HOUR - HOUR
+
+
+def daily_loss_bot(**risk):
+    return single_bot(risk=Risk(max_drawdown=None, max_daily_loss=0.1, **risk))
+
+
+async def test_daily_loss_halt_resumes_automatically_after_the_set_hours():
+    db, http, m = make_db(), FakeHttp(), FakeMarket()
+    app = make_app([daily_loss_bot(daily_loss_resume_hours=24)], db, {"binance": m}, http)
+    await app.scheduled("* * * * *", NOW)
+    m.price = 100.0
+    halted_at = NOW + 60_000
+    await app.scheduled("* * * * *", halted_at)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and "daily loss" in s["halt_reason"] and s["resume_at"] == halted_at + 24 * HOUR
+    assert any("auto resume at" in p for p in http.posts)
+
+    await app.scheduled("* * * * *", halted_at + 24 * HOUR - 60_000)
+    assert (await state(db, "up"))["status"] == "halted"
+
+    await app.scheduled("* * * * *", halted_at + 24 * HOUR)
+    s = await state(db, "up")
+    assert s["status"] == "running" and s["resume_at"] is None and s["halt_reason"] is None
+    # 日初だけ数え直す。ピークは元のまま (ドローダウンの上限が効き続ける)
+    assert s["peak_equity"] == pytest.approx(1000) and s["day_start_equity"] < 700
+    assert sum("resumed automatically" in p for p in http.posts) == 1
+
+
+async def test_daily_loss_halt_without_resume_hours_stays_halted():
+    db, m = make_db(), FakeMarket()
+    app = make_app([daily_loss_bot()], db, {"binance": m})
+    await app.scheduled("* * * * *", NOW)
+    m.price = 100.0
+    await app.scheduled("* * * * *", NOW + 60_000)
+    await app.scheduled("* * * * *", NOW + 60_000 + 48 * HOUR)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and s["resume_at"] is None
+
+
+async def test_drawdown_and_manual_halts_do_not_resume_automatically():
+    db, m = make_db(), FakeMarket()
+    bot = single_bot(risk=Risk(max_drawdown=0.2, max_daily_loss=0.1, daily_loss_resume_hours=24))
+    app = make_app([bot], db, {"binance": m})
+    await app.scheduled("* * * * *", NOW)
+    m.price = 100.0  # ドローダウンと日次損失の両方を超える -> ドローダウンの停止として扱う
+    await app.scheduled("* * * * *", NOW + 60_000)
+    s = await state(db, "up")
+    assert "drawdown" in s["halt_reason"] and s["resume_at"] is None
+    await app.scheduled("* * * * *", NOW + 60_000 + 48 * HOUR)
+    assert (await state(db, "up"))["status"] == "halted"
+
+    # 日次損失で止まった後に手動で止めたら、自動再開の予定は消える
+    db2, m2 = make_db(), FakeMarket()
+    app2 = make_app([daily_loss_bot(daily_loss_resume_hours=24)], db2, {"binance": m2})
+    await app2.scheduled("* * * * *", NOW)
+    m2.price = 100.0
+    await app2.scheduled("* * * * *", NOW + 60_000)
+    assert (await state(db2, "up"))["resume_at"] is not None
+    await app2.handle("POST", "https://w/api/bots/up/halt", {})
+    await app2.scheduled("* * * * *", NOW + 60_000 + 48 * HOUR)
+    s = await state(db2, "up")
+    assert s["status"] == "halted" and s["halt_reason"] == "manual" and s["resume_at"] is None
+
+
+async def test_halt_in_paper_false_keeps_running_in_paper():
+    db, m = make_db(), FakeMarket()
+    app = make_app([single_bot(risk=Risk(max_drawdown=0.2, max_daily_loss=0.1, halt_in_paper=False))], db, {"binance": m})
+    await app.scheduled("* * * * *", NOW)
+    m.price = 50.0
+    await app.scheduled("* * * * *", NOW + 60_000)
+    assert (await state(db, "up"))["status"] == "running"
+
+
+async def halted_daily_loss_app(bot, mode="paper"):
+    db, http, m = make_db(), FakeHttp(), FakeMarket()
+    app = make_app([bot], db, {"binance": m}, http, mode=mode)
+    await app.scheduled("* * * * *", NOW)
+    m.price = 100.0
+    await app.scheduled("* * * * *", NOW + 60_000)
+    return app, db, http, m
+
+
+async def test_repeated_daily_loss_resumes_cannot_get_past_the_drawdown_limit():
+    bot = single_bot(risk=Risk(max_drawdown=0.5, max_daily_loss=0.1, daily_loss_resume_hours=24))
+    app, db, http, m = await halted_daily_loss_app(bot)
+    assert "daily loss" in (await state(db, "up"))["halt_reason"]
+    t = NOW + 60_000 + 24 * HOUR
+    await app.scheduled("* * * * *", t)  # 再開
+    await app.scheduled("* * * * *", t + HOUR)  # 買い直す
+    assert (await state(db, "up"))["portfolio"]["positions"]
+    m.price = 60.0  # 元のピーク 1000 から 50% を超える
+    await app.scheduled("* * * * *", t + HOUR + 60_000)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and "drawdown" in s["halt_reason"] and s["resume_at"] is None
+
+
+async def test_no_auto_resume_when_positions_are_left():
+    # 手仕舞いしない設定: 持ち高を持ったまま止まるので、自動では再開しない
+    bot = daily_loss_bot(daily_loss_resume_hours=24, flatten_on_halt=False)
+    app, db, http, m = await halted_daily_loss_app(bot)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and s["portfolio"]["positions"] and s["resume_at"] is None
+    assert any("no auto resume" in p for p in http.posts)
+
+    # 再開の予定があるのに持ち高が残っている (手仕舞いが途中で切れた など): 再開せず予定を消す
+    await db.execute("UPDATE bot_state SET resume_at=? WHERE bot_id='up'", (NOW,))
+    await app.scheduled("* * * * *", NOW + 2 * 60_000)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and s["resume_at"] is None and "daily loss" in s["halt_reason"]
+
+
+async def test_auto_resume_does_not_override_a_newer_halt():
+    app, db, http, m = await halted_daily_loss_app(daily_loss_bot(daily_loss_resume_hours=24))
+    store = app.store
+    stale = await store.get("up")
+    await store.set_status("up", "halted", "manual")  # 読んだ後に手動で止め直された
+    assert not await store.auto_resume("up", stale.resume_at, 1.0, NOW)
+    assert (await state(db, "up"))["halt_reason"] == "manual"
+
+
+async def test_halt_in_paper_false_still_halts_in_live():
+    bot = single_bot(risk=Risk(max_drawdown=0.2, halt_in_paper=False), deploy=["paper", "live"])
+    app, db, http, m = await halted_daily_loss_app(bot)  # paper: 20% を超えて下げても止まらない
+    assert (await state(db, "up"))["status"] == "running"
+    live = make_app([bot], db, {"binance": m}, http, mode="live")  # 同じ状態を live で見ると止まる
+    await live.scheduled("* * * * *", NOW + 2 * 60_000)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and "drawdown" in s["halt_reason"]
+
+
+async def test_manual_resume_clears_the_schedule():
+    app, db, http, m = await halted_daily_loss_app(daily_loss_bot(daily_loss_resume_hours=24))
+    assert (await state(db, "up"))["resume_at"] is not None
+    await app.handle("POST", "https://w/api/bots/up/resume", {})
+    s = await state(db, "up")
+    assert s["status"] == "running" and s["resume_at"] is None
+
+
+async def test_auto_resume_stops_after_the_set_number_of_times():
+    bot = daily_loss_bot(daily_loss_resume_hours=24, daily_loss_max_resumes=2)
+    db, http, m = make_db(), FakeHttp(), FakeMarket()
+    app = make_app([bot], db, {"binance": m}, http)
+    t = NOW
+    await app.scheduled("* * * * *", t)
+    for n in range(3):  # 買う -> 15% 下げて停止 -> 24 時間後
+        m.price *= 0.85
+        t += 60_000
+        await app.scheduled("* * * * *", t)
+        s = await state(db, "up")
+        assert s["status"] == "halted" and "daily loss" in s["halt_reason"], n
+        if n < 2:
+            assert s["resume_at"] == t + 24 * HOUR
+            t += 24 * HOUR
+            await app.scheduled("* * * * *", t)  # 再開
+            assert (await state(db, "up"))["auto_resumes"] == n + 1
+            t += HOUR
+            await app.scheduled("* * * * *", t)  # 買い直す
+            assert (await state(db, "up"))["portfolio"]["positions"]
+    # 3 回目の停止は予定なし。いくら待っても戻らない
+    assert s["resume_at"] is None and "auto resume used up: 2/2" in s["halt_reason"]
+    await app.scheduled("* * * * *", t + 30 * 24 * HOUR)
+    assert (await state(db, "up"))["status"] == "halted"
+
+    # 人間が再開すると回数は 0 に戻る
+    await app.handle("POST", "https://w/api/bots/up/resume", {})
+    assert (await state(db, "up"))["auto_resumes"] == 0
+
+
+async def test_manual_halt_during_a_risk_halt_is_not_overwritten(monkeypatch):
+    from tbf.worker import runner
+
+    bot = daily_loss_bot(daily_loss_resume_hours=24)
+    db, http, m = make_db(), FakeHttp(), FakeMarket()
+    app = make_app([bot], db, {"binance": m}, http)
+    await app.scheduled("* * * * *", NOW)
+
+    real = runner.rebalance
+
+    async def rebalance_then_manual_halt(b, *a, **kw):
+        await real(b, *a, **kw)
+        await app.store.set_status(b.id, "halted", "manual")  # 手仕舞いの間に人間が止めた
+
+    monkeypatch.setattr(runner, "rebalance", rebalance_then_manual_halt)
+    m.price = 100.0
+    await app.scheduled("* * * * *", NOW + 60_000)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and s["halt_reason"] == "manual" and s["resume_at"] is None
+    monkeypatch.setattr(runner, "rebalance", real)
+    await app.scheduled("* * * * *", NOW + 60_000 + 48 * HOUR)
+    assert (await state(db, "up"))["status"] == "halted"
+
+
+async def test_risk_halt_does_not_replace_an_earlier_manual_halt():
+    app, db, http, m = await halted_daily_loss_app(daily_loss_bot(daily_loss_resume_hours=24))
+    await app.store.set_status("up", "halted", "manual")
+    assert not await app.store.halt_if_running("up", "risk: daily loss x")
+    assert not await app.store.schedule_resume("up", "risk: daily loss x", NOW)
+    s = await state(db, "up")
+    assert s["halt_reason"] == "manual" and s["resume_at"] is None
+
+
+async def test_auto_resume_within_the_same_day_recounts_the_day_and_keeps_the_losing_streak():
+    bot = daily_loss_bot(daily_loss_resume_hours=1)
+    app, db, http, m = await halted_daily_loss_app(bot)
+    await db.execute("UPDATE bot_state SET consecutive_losses=2 WHERE bot_id='up'")
+    await app.scheduled("* * * * *", NOW + 60_000 + HOUR)  # 同じ UTC 日のうちに再開
+    s = await state(db, "up")
+    assert s["status"] == "running" and s["day_start_equity"] < 700 and s["consecutive_losses"] == 2
+    await app.scheduled("* * * * *", NOW + 2 * 60_000 + HOUR)
+    assert (await state(db, "up"))["status"] == "running"  # 古い日初で止まり直さない
+
+
+async def test_a_schedule_left_in_the_db_is_dropped_when_the_setting_is_removed():
+    app, db, http, m = await halted_daily_loss_app(daily_loss_bot(daily_loss_resume_hours=24))
+    assert (await state(db, "up"))["resume_at"] is not None
+    app2 = make_app([daily_loss_bot()], db, {"binance": m}, http)
+    await app2.scheduled("* * * * *", NOW + 60_000 + 48 * HOUR)
+    s = await state(db, "up")
+    assert s["status"] == "halted" and s["resume_at"] is None

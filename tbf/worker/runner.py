@@ -20,7 +20,7 @@ from tbf.core.portfolio import (
     settle_funding,
     simulate_fill,
 )
-from tbf.core.risk import check_risk, next_consecutive_losses
+from tbf.core.risk import check_risk, next_consecutive_losses, resume_delay_ms
 from tbf.core.step import run_step, utc_day
 from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, EquityPoint, Fill
 from tbf.market import VenueMarket
@@ -125,6 +125,7 @@ async def run_bot(bot: Bot, prices: dict[str, float], rt: Runtime) -> None:
     row.updated_at = now
     await store.save_monitor(row)
     if row.status != "running":
+        await auto_resume(bot, row, eq, rt)  # 再開しても、動き出すのは次の tick から
         return
 
     # ペーパーでは清算も再現する (本番は取引所が執行する)
@@ -138,15 +139,7 @@ async def run_bot(bot: Bot, prices: dict[str, float], rt: Runtime) -> None:
             await rebalance(bot, row, pf, prices, {}, "liquidation", rt)
             return
 
-    breach = check_risk(
-        bot.risk,
-        equity=eq,
-        peak_equity=row.peak_equity,
-        day_start_equity=row.day_start_equity,
-        consecutive_losses=row.consecutive_losses,
-    )
-    if breach:
-        await halt(bot, f"risk: {breach}", bot.risk.flatten_on_halt, prices, rt)
+    if await halt_on_risk(bot, row, eq, prices, rt):
         return
 
     # --- 戦略 (新しい確定足ごと) ---
@@ -353,10 +346,73 @@ async def save(bot: Bot, row: BotRow, pf: Portfolio, prices: dict[str, float], c
         await rt.store.add_equity(bot.id, EquityPoint(candle + TIMEFRAME_MS[bot.timeframe], equity(pf, bot.instruments, prices)))
 
 
-async def halt(bot: Bot, reason: str, flatten: bool, prices: dict[str, float], rt: Runtime) -> None:
-    """bot を停止する。flatten なら全ポジションを成行で手仕舞う"""
+async def halt_on_risk(bot: Bot, row: BotRow, eq: float, prices: dict[str, float], rt: Runtime) -> bool:
+    """risk の上限を超えていたら停止して True。halt_in_paper=False の bot は paper では止めない"""
+    if rt.mode == "paper" and not bot.risk.halt_in_paper:
+        return False
+    breach = check_risk(
+        bot.risk,
+        equity=eq,
+        peak_equity=row.peak_equity,
+        day_start_equity=row.day_start_equity,
+        consecutive_losses=row.consecutive_losses,
+    )
+    if not breach:
+        return False
+    delay = resume_delay_ms(bot.risk, breach, row.auto_resumes)
+    reason = f"risk: {breach}"
+    if delay is None and resume_delay_ms(bot.risk, breach) is not None:
+        reason += f" (auto resume used up: {row.auto_resumes}/{bot.risk.daily_loss_max_resumes})"
+    await halt(bot, reason, bot.risk.flatten_on_halt, prices, rt, None if delay is None else rt.now + delay, only_if_running=True)
+    return True
+
+
+async def auto_resume(bot: Bot, row: BotRow, eq: float, rt: Runtime) -> bool:
+    """停止中の bot の再開時刻 (resume_at) が来ていたら再開する"""
+    if row.status != "halted" or row.resume_at is None or rt.now < row.resume_at:
+        return False
+    if bot.risk.daily_loss_resume_hours is None:
+        # 予定を書いた後に、設定から自動の再開が外された。今の設定に従って止まったままにする
+        await rt.store.set_status(bot.id, "halted", row.halt_reason)
+        await rt.store.add_event(bot.id, "warn", "自動の再開が設定から外れたので、予定を取り消しました", rt.now)
+        return False
+    if row.load_portfolio(bot).holdings:
+        # 持ち高が残っている (手仕舞いが途中で切れた・保存に失敗した など)。再開せず、人間に任せる
+        await rt.store.set_status(bot.id, "halted", row.halt_reason)
+        msg = f"{bot.id}: 持ち高が残っているので自動では再開しません。確認して手動で再開してください"
+        await rt.store.add_event(bot.id, "warn", msg, rt.now)
+        await rt.notifier.send(f":warning: {msg}")
+        return False
+    if not await rt.store.auto_resume(bot.id, row.resume_at, eq, rt.now):
+        return False
+    await rt.store.add_event(bot.id, "info", f"resumed automatically (was: {row.halt_reason})", rt.now)
+    await rt.notifier.send(f":arrow_forward: {bot.id} resumed automatically (was: {row.halt_reason})")
+    return True
+
+
+def _utc(ms: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(ms / 1000))
+
+
+async def halt(
+    bot: Bot,
+    reason: str,
+    flatten: bool,
+    prices: dict[str, float],
+    rt: Runtime,
+    resume_at: Optional[int] = None,
+    only_if_running: bool = False,
+) -> None:
+    """bot を停止する。flatten なら全ポジションを成行で手仕舞う。
+    resume_at を渡すと、その時刻に自動で再開する。ただし持ち高が残ったら予定しない
+    (予定を書くのは手仕舞いが済んでから。途中で落ちても「止まったまま」の側に倒れる)。
+    only_if_running (リスクの停止): 先に手動で止められていたら何もしない。手動の停止を書き換えない"""
     store, now = rt.store, rt.now
-    await store.set_status(bot.id, "halted", reason)
+    if only_if_running:
+        if not await store.halt_if_running(bot.id, reason):
+            return
+    else:
+        await store.set_status(bot.id, "halted", reason)
     await store.add_event(bot.id, "warn", f"halted: {reason}", now)
     msg = f":octagonal_sign: {bot.id} halted — {reason}"
     row = await store.get(bot.id)
@@ -381,6 +437,14 @@ async def halt(bot: Bot, reason: str, flatten: bool, prices: dict[str, float], r
                 except Exception as e:  # noqa: BLE001
                     await store.add_event(bot.id, "error", f"flatten failed: {e}", now)
                     msg += f" — FLATTEN FAILED, manual action required: {e}"
+    if resume_at is not None:
+        after = await store.get(bot.id)
+        if after and after.load_portfolio(bot).holdings:
+            msg += " — no auto resume (positions left)"
+        elif await store.schedule_resume(bot.id, reason, resume_at):
+            msg += f" — auto resume at {_utc(resume_at)}"
+        else:
+            msg += " — no auto resume (status changed meanwhile)"
     await rt.notifier.send(msg)
 
 

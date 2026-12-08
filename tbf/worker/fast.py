@@ -17,10 +17,9 @@ from typing import Optional, Sequence
 
 from tbf.core.bot import Bot
 from tbf.core.portfolio import equity, liquidate_venue, liquidated_venues, settle_funding
-from tbf.core.risk import check_risk
 from tbf.core.step import run_step, utc_day
 from tbf.core.types import TIMEFRAME_MS, Candle, FundingPoint
-from tbf.worker.runner import FUNDING_WINDOW_MS, Runtime, fetch_prices, halt, rebalance, save
+from tbf.worker.runner import FUNDING_WINDOW_MS, Runtime, auto_resume, fetch_prices, halt, halt_on_risk, rebalance, save
 
 # 同じエラーを知らせる間隔
 ERROR_NOTIFY_MS = 60_000
@@ -117,6 +116,7 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
     row.updated_at = now
     await store.save_monitor(row)
     if row.status != "running":
+        await auto_resume(bot, row, eq, rt)
         return
 
     if rt.mode == "paper" and any(bot.instruments[a].is_perp for a in pf.holdings):
@@ -129,15 +129,7 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
             await rebalance(bot, row, pf, prices, {}, "liquidation", rt)
             return
 
-    breach = check_risk(
-        bot.risk,
-        equity=eq,
-        peak_equity=row.peak_equity,
-        day_start_equity=row.day_start_equity,
-        consecutive_losses=row.consecutive_losses,
-    )
-    if breach:
-        await halt(bot, f"risk: {breach}", bot.risk.flatten_on_halt, prices, rt)
+    if await halt_on_risk(bot, row, eq, prices, rt):
         return
 
     # --- 足とファンディング (確定足が変わったときだけ取り直す) ---

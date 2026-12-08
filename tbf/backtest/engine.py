@@ -31,7 +31,7 @@ from tbf.core.portfolio import (
     settle_funding,
     simulate_fill,
 )
-from tbf.core.risk import check_risk, next_consecutive_losses
+from tbf.core.risk import check_risk, next_consecutive_losses, resume_delay_ms
 from tbf.core.step import run_step, utc_day
 from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, EquityPoint, Fill, FundingPoint
 
@@ -47,7 +47,7 @@ class Halt:
 @dataclass
 class Event:
     time: int
-    kind: str  # enter | exit | rebalance | liquidation | halt
+    kind: str  # enter | exit | rebalance | liquidation | halt | resume
     detail: str = ""
 
 
@@ -118,6 +118,8 @@ class BacktestResult:
             "rebalances": self.count("rebalance"),
             "liquidations": self.count("liquidation"),
             "halted": self.halted.reason if self.halted else None,
+            "halts": self.count("halt"),
+            "resumes": self.count("resume"),
         }
 
 
@@ -158,6 +160,8 @@ async def backtest_async(
     pending_quotes: Optional[dict[str, Quote]] = None
     last_targets: Targets = {}
     day, day_start, peak, losses = "", bot.capital, bot.capital, 0
+    resume_at: Optional[int] = None  # 停止中に自動で再開する時刻
+    auto_resumes = 0  # 自動で再開した回数 (バックテストには人間の再開が無いので戻らない)
     premium = {a: 0.0 for a in fund}
     cur_time = 0
     cur_bar: dict[str, Candle] = {}
@@ -267,11 +271,22 @@ async def backtest_async(
             pending, last_targets = {}, {}
             continue
         if res.halted:
-            continue
+            if resume_at is None or t_end < resume_at:
+                continue
+            if pf.holdings:  # 持ち高が残っている停止は自動では再開しない (Worker と同じ)
+                resume_at = None
+                continue
+            # 自動の再開 (Worker の Store.auto_resume と同じく、日初だけ数え直す。ピークと連敗数はそのまま)
+            res.events.append(Event(t_end, "resume", res.halted.reason))
+            res.halted, resume_at = None, None
+            day_start = eq
+            auto_resumes += 1
         breach = check_risk(bot.risk, equity=eq, peak_equity=peak, day_start_equity=day_start, consecutive_losses=losses)
         if breach:
             res.halted = Halt(t_end, breach)
             res.events.append(Event(t_end, "halt", breach))
+            delay = resume_delay_ms(bot.risk, breach, auto_resumes)
+            resume_at = None if delay is None else t_end + delay
             if bot.risk.flatten_on_halt and pf.holdings:
                 pending = {}
             continue

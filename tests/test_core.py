@@ -150,3 +150,47 @@ def test_sample_bots_load():
 
     ids = {b.id for b in load_all()}
     assert {"sma_cross", "rsi_reversion", "btc_carry_breaker"} <= ids
+
+
+def test_backtest_resumes_after_daily_loss_halt():
+    risk = Risk(max_drawdown=None, max_daily_loss=0.1, daily_loss_resume_hours=2)
+    r = backtest(make_bot(risk=risk), candles([100, 100, 80, 80, 80, 80, 80]))
+    kinds = [(e.kind, e.time) for e in r.events if e.kind in ("halt", "resume")]
+    assert [k for k, _ in kinds] == ["halt", "resume"]
+    assert kinds[1][1] - kinds[0][1] == 2 * H
+    assert r.halted is None and r.final.holdings  # 再開後にまた買っている
+    assert r.summary()["halts"] == 1 and r.summary()["resumes"] == 1
+
+    # 再開してもピークは数え直さない: 日次損失の停止を挟んでも、元のピークからのドローダウンで止まる
+    both = Risk(max_drawdown=0.3, max_daily_loss=0.1, daily_loss_resume_hours=2)
+    r = backtest(make_bot(risk=both), candles([100, 100, 85, 85, 85, 85, 85, 80, 69, 69]))
+    assert [e.kind for e in r.events if e.kind in ("halt", "resume")] == ["halt", "resume", "halt"]
+    assert "drawdown" in r.halted.reason
+
+    # 時間を指定しなければ止まったまま。ドローダウンの停止は指定しても戻らない
+    stay = backtest(make_bot(risk=Risk(max_drawdown=None, max_daily_loss=0.1)), candles([100, 100, 80, 80, 80, 80, 80]))
+    assert "daily loss" in stay.halted.reason and not stay.final.holdings
+    dd = backtest(make_bot(risk=Risk(max_drawdown=0.1, daily_loss_resume_hours=2)), candles([100, 100, 80, 80, 80, 80, 80]))
+    assert "drawdown" in dd.halted.reason and not dd.final.holdings
+
+
+def test_resume_hours_must_be_positive():
+    for bad in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            Risk(daily_loss_resume_hours=bad)
+
+
+def test_backtest_auto_resume_is_limited():
+    risk = Risk(max_drawdown=None, max_daily_loss=0.1, daily_loss_resume_hours=2, daily_loss_max_resumes=1)
+    r = backtest(make_bot(risk=risk), candles([100, 100, 80, 80, 80, 80, 60, 60, 60, 60, 60]))
+    assert [e.kind for e in r.events if e.kind in ("halt", "resume")] == ["halt", "resume", "halt"]
+    assert "daily loss" in r.halted.reason and not r.final.holdings
+    for bad in (0, -1, 1.5, True):
+        with pytest.raises(ValueError):
+            Risk(daily_loss_max_resumes=bad)
+
+
+def test_backtest_does_not_resume_while_positions_are_left():
+    risk = Risk(max_drawdown=None, max_daily_loss=0.1, daily_loss_resume_hours=2, flatten_on_halt=False)
+    r = backtest(make_bot(risk=risk), candles([100, 100, 80, 80, 80, 80, 80]))
+    assert r.summary()["resumes"] == 0 and "daily loss" in r.halted.reason and r.final.holdings

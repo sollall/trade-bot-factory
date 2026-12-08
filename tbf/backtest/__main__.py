@@ -61,6 +61,8 @@ def _row(label: str, r: BacktestResult) -> str:
         line += f" 見送り{s['limit_skips']:>3}"
     if s["halted"]:
         line += f" 停止: {s['halted']}"
+    if s["resumes"]:
+        line += f" (停止{s['halts']}回・自動再開{s['resumes']}回)"
     return line
 
 
