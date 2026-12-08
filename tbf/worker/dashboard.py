@@ -95,6 +95,9 @@ def _status(row: Optional[BotRow]) -> str:
     status = row.status if row else "pending"
     label = {"running": "● 稼働中", "halted": "■ 停止", "pending": "○ 未実行"}.get(status, status)
     reason = f'<div class="sub">{_esc(row.halt_reason)}</div>' if row and row.halt_reason else ""
+    if row and row.status == "halted" and row.resume_at:
+        at = datetime.fromtimestamp(row.resume_at / 1000, timezone.utc).strftime("%m-%d %H:%M UTC")
+        reason += f'<div class="sub">自動再開 {at}</div>'
     return f'<span class="st {_esc(status)}">{_esc(label)}</span>{reason}'
 
 

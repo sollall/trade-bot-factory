@@ -28,6 +28,10 @@ class BotRow:
     last_prices: Optional[str] = None
     last_funding: int = 0
     account_version: int = 0
+    # 停止中に、この時刻 (ms) を過ぎたら自動で再開する。NULL = 人間が再開するまで止まったまま
+    resume_at: Optional[int] = None
+    # 人間が最後に再開してから、自動で再開した回数
+    auto_resumes: int = 0
     # 1 銘柄時代の列 (portfolio が空のときの移行用)
     cash: float = 0.0
     qty: float = 0.0
@@ -133,16 +137,45 @@ class Store:
             r.account_version += 1
         return n > 0
 
-    async def set_status(self, bot_id: str, status: str, reason: Optional[str]) -> None:
-        await self.db.execute("UPDATE bot_state SET status=?, halt_reason=? WHERE bot_id=?", (status, reason, bot_id))
+    async def set_status(self, bot_id: str, status: str, reason: Optional[str], resume_at: Optional[int] = None) -> None:
+        await self.db.execute(
+            "UPDATE bot_state SET status=?, halt_reason=?, resume_at=? WHERE bot_id=?", (status, reason, resume_at, bot_id)
+        )
 
     async def resume(self, bot_id: str, equity: float, now: int) -> None:
         """再開。ピーク・日初・連敗数を現在値から数え直さないと即座にまた停止する"""
         await self.db.execute(
-            "UPDATE bot_state SET status='running', halt_reason=NULL, peak_equity=?, day_start_equity=?, "
+            "UPDATE bot_state SET status='running', halt_reason=NULL, resume_at=NULL, auto_resumes=0, peak_equity=?, day_start_equity=?, "
             "consecutive_losses=0, updated_at=? WHERE bot_id=?",
             (equity, equity, now, bot_id),
         )
+
+    async def halt_if_running(self, bot_id: str, reason: str) -> bool:
+        """動いているときだけ停止にする。先に誰か (人間の手動停止など) が止めていたら何もせず False"""
+        n = await self.db.execute(
+            "UPDATE bot_state SET status='halted', halt_reason=?, resume_at=NULL WHERE bot_id=? AND status='running'",
+            (reason, bot_id),
+        )
+        return n > 0
+
+    async def schedule_resume(self, bot_id: str, reason: str, resume_at: int) -> bool:
+        """自分が書いた停止 (理由 reason) のままのときだけ、再開の予定を書く。
+        手仕舞いの間に手動で止め直された・再開された、のときは何もせず False"""
+        n = await self.db.execute(
+            "UPDATE bot_state SET resume_at=? WHERE bot_id=? AND status='halted' AND halt_reason=? AND resume_at IS NULL",
+            (resume_at, bot_id, reason),
+        )
+        return n > 0
+
+    async def auto_resume(self, bot_id: str, resume_at: int, equity: float, now: int) -> bool:
+        """自動の再開。日初だけ数え直す (ピークと連敗数はそのまま。数え直すとドローダウンの上限が効かなくなる)。
+        読んだ後に手動で止め直された・他の実行が先に再開した、のときは何もせず False"""
+        n = await self.db.execute(
+            "UPDATE bot_state SET status='running', halt_reason=NULL, resume_at=NULL, auto_resumes=auto_resumes+1, day_start_equity=?, updated_at=? "
+            "WHERE bot_id=? AND status='halted' AND resume_at=?",
+            (equity, now, bot_id, resume_at),
+        )
+        return n > 0
 
     async def add_fill(
         self, bot_id: str, f: Fill, order_id: Optional[str], reason: Optional[str], ex: Optional[ExecInfo] = None

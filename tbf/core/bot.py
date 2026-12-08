@@ -143,6 +143,23 @@ class Risk:
     max_consecutive_losses: Optional[int] = None
     # 停止時に全ポジションを解消するか
     flatten_on_halt: bool = True
+    # False にすると paper では上の上限で止めない (live だけ止める)。バックテストは live と同じに止める
+    halt_in_paper: bool = True
+    # 日次損失で止まってから、この時間 (時間) が経ったら自動で再開する。None = 人間が再開するまで止まったまま。
+    # ドローダウン・連敗・手動・注文エラーの停止と、持ち高が残っている停止は自動では再開しない。
+    # 自動の再開は日初だけを数え直す (ピークと連敗数はそのまま。ドローダウンの上限は元のピークから効き続ける)
+    daily_loss_resume_hours: Optional[float] = None
+    # 自動で再開する回数の上限。使い切った後の日次損失の停止は、人間が再開するまで止まったまま。
+    # 回数は人間が再開したときに 0 に戻る (時間が経っても戻らない)。None = 回数の上限なし
+    daily_loss_max_resumes: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        h = self.daily_loss_resume_hours
+        if h is not None and not (math.isfinite(h) and h > 0):
+            raise ValueError("daily_loss_resume_hours は正の有限の数にしてください")
+        n = self.daily_loss_max_resumes
+        if n is not None and not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
+            raise ValueError("daily_loss_max_resumes は 1 以上の整数にしてください")
 
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
