@@ -63,23 +63,36 @@ variants = [ { name = "deep", offset_pct = 0.07 } ]    # この組だけ置き�
 - パラメータを変えた置き方・消した置き方は、持っていた約定があれば今の値段で外して記録してから畳みます
 - 書き間違いで読めないときは、ログに出して前の設定のまま続けます
 
-## VPS で動かし続ける (人間がやる作業)
+## VPS で動かし続ける
 
-`deploy/wickladder.service` を使います。チェーンを読むだけで鍵は要りません。
+`deploy/services/wickladder.service` にあるので、**main に入ればサーバーで自動で起動し、Grafana に出ます**
+(`docs/vps.md` の「常駐の道具」)。チェーンを読むだけで鍵は要りません。動かしたくないサーバーでは
+`sudo SERVICES_OFF="wickladder" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`。
+
 設定と記録は `/var/lib/trade-bot-wickladder/` に置きます。repo の `wickladder.toml` を VPS で書き換えると、
-git の自動更新とぶつかって元に戻るためです。初回の起動で、repo のひな形がそこへ写されます。
+git の自動更新とぶつかって元に戻るためです。初回の起動で、repo のひな形がそこへ写されます
+(写したあとは、repo のひな形を変えてもサーバーの設定は変わりません)。RPC を差し替えるときは `/etc/trade-bot/wickladder.env`。
 
 ```bash
-sudo install -m 0644 /opt/trade-bot-factory/deploy/wickladder.service /etc/systemd/system/wickladder.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now wickladder
 journalctl -u wickladder -f                                    # ログ
 sudo -u tradebot nano /var/lib/trade-bot-wickladder/wickladder.toml   # 銘柄や幅を変える (保存すると読み直す)
 cd /opt/trade-bot-factory && sudo -u tradebot python3 -m tbf.wickladder report --hours 168 \
   --config /var/lib/trade-bot-wickladder/wickladder.toml --csv /var/lib/trade-bot-wickladder/wickladder.csv
 ```
 
-止めるときは `sudo systemctl disable --now wickladder` です。お金は動いていないので、手仕舞いは要りません。
+お金は動いていないので、止めても手仕舞いは要りません。
+
+### Grafana で見る
+
+`127.0.0.1:8790/metrics` に数字を出し、ダッシュボードの「wickladder」の段に出ます。上の「wickladder の組」で組を絞れます。
+
+- 動いているか、チェーンを最後に読んでからの経過、回収待ちの数、エラー
+- 置き方ごとの損益の累計 (プールに置く指値 / 残る型。ガス代の見積もりを引いた後)
+- 注文に触れた回数 (filled / bounced)、基準と薄いプールの値段と置いている注文の端
+- 置き方ごとの成績の表
+
+損益と回数は CSV と同じ累計で、再起動しても起動時に CSV から読み直して続きになります。いま設定にある置き方だけを出します。
+期間を区切った集計は `report` を使います。アラートは、10 分以上チェーンを読めていないときと、設定を読み直せなかったとき。
 
 ## 結果の読み方
 

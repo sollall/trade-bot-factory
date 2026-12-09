@@ -83,3 +83,18 @@ groups:
         for: 1m
         annotations:
           summary: "okxlimit の {{ $labels.order }} が約定しました"
+
+  - name: wickladder
+    rules:
+      - alert: WickladderStale
+        # 動いているのに、組のチェーンを 10 分読めていない (RPC の不調など。journalctl -u wickladder)
+        expr: (time() - wickladder_pair_last_ok_timestamp_seconds) > 600
+        for: 5m
+        annotations:
+          summary: "wickladder の {{ $labels.pair }} が 10 分以上チェーンを読めていません"
+
+      - alert: WickladderConfigNotReloaded
+        # 設定 (/var/lib/trade-bot-wickladder/wickladder.toml) を書き換えたが読めず、前の設定のまま動いている
+        expr: increase(wickladder_config_reload_errors_total[15m]) > 0
+        annotations:
+          summary: "wickladder が設定を読み直せませんでした (前の設定のまま。journalctl -u wickladder)"

@@ -476,7 +476,10 @@ def test_dashboard_panels_only_use_metrics_that_exist():
     ids = [p["id"] for p in d["panels"]]
     assert len(ids) == len(set(ids))
     row = next(p for p in d["panels"] if p["type"] == "row" and "alt_pump_follow" in p["title"])
-    panels = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
+    below = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
+    # 次の行 (row) の手前まで
+    end = min((p["gridPos"]["y"] for p in below if p["type"] == "row"), default=float("inf"))
+    panels = [p for p in below if p["gridPos"]["y"] < end]
     assert len(panels) == 7
     names = {n for p in panels for t in p["targets"] for n in re.findall(r"tbf_[a-z0-9_]+", t["expr"])}
     src = (ROOT / "tbf/worker/ops.py").read_text()

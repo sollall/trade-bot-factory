@@ -5,11 +5,11 @@ okxlimit の数字を Prometheus の形式で出す (Grafana で見る。deploy/
 
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import Callable
 
 from tbf.okxlimit.order import FILLED_STATE, STOPPED_STATE, SUBMITTED, UNSURE, WATCH, Engine, from_raw, prices
+from tbf.promtext import serve  # noqa: F401  (__main__ とテストがここから使う)
 
 STATES = (WATCH, SUBMITTED, UNSURE, FILLED_STATE, STOPPED_STATE)
 
@@ -89,28 +89,3 @@ def render(
     metric("okxlimit_order_last_quote_timestamp_seconds", "最後に見積もりが取れた時刻", "gauge", last)
     metric("okxlimit_order_errors_total", "起動してからのエラーの回数", "counter", errs)
     return "\n".join(lines) + "\n"
-
-
-async def serve(port: int, body: Callable[[], str]) -> asyncio.base_events.Server:
-    """GET /metrics だけに答える小さな HTTP サーバー (標準ライブラリだけ)"""
-
-    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        try:
-            line = await asyncio.wait_for(reader.readline(), timeout=5)
-            while (await asyncio.wait_for(reader.readline(), timeout=5)) not in (b"\r\n", b"\n", b""):
-                pass
-            parts = line.decode("latin-1").split()
-            if len(parts) >= 2 and parts[0] == "GET" and parts[1].split("?")[0] == "/metrics":
-                status, data, ctype = "200 OK", body().encode(), "text/plain; version=0.0.4; charset=utf-8"
-            else:
-                status, data, ctype = "404 Not Found", b"not found\n", "text/plain"
-            writer.write(
-                f"HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode() + data
-            )
-            await writer.drain()
-        except Exception:  # noqa: BLE001  見張りの本体を巻き込まない
-            pass
-        finally:
-            writer.close()
-
-    return await asyncio.start_server(handle, "127.0.0.1", port)

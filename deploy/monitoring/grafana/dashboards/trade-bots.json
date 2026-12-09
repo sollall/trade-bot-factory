@@ -56,6 +56,28 @@
         },
         "refresh": 2,
         "allValue": ".*"
+      },
+      {
+        "name": "wl_pair",
+        "label": "wickladder の組",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(wickladder_pair_info, pair)",
+          "refId": "wl_pair"
+        },
+        "definition": "label_values(wickladder_pair_info, pair)",
+        "includeAll": true,
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "allValue": ".*"
       }
     ]
   },
@@ -1890,6 +1912,611 @@
         ]
       },
       "description": "見送った通知と、買わずに終わった・その日は買わなかった見張り (直近 20 件)"
+    },
+    {
+      "id": 33,
+      "type": "row",
+      "title": "wickladder (薄い DEX プールに置きっぱなしの指値, paper)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 93,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "wickladder",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 94,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "up{job=\"wickladder\"}",
+          "legendFormat": "動作",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未起動",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "止まっている",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "動いている",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "description": "tx は送らない仮想売買。中身は docs/wickladder.md"
+    },
+    {
+      "id": 35,
+      "type": "stat",
+      "title": "チェーンを最後に読んでからの経過",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 94,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(time() - wickladder_pair_last_ok_timestamp_seconds{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 120
+              },
+              {
+                "color": "red",
+                "value": 600
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "description": "組のうち一番遅れているもの。RPC が不調だと伸びる"
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "回収待ち (触れて外す前)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 94,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(wickladder_ladder_holding{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "0"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 37,
+      "type": "stat",
+      "title": "エラー (直近 1 時間)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 94,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(wickladder_pair_errors_total{pair=~\"$wl_pair\"}[1h])) + sum(increase(wickladder_config_reload_errors_total[1h]))",
+          "legendFormat": "",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "0",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "description": "RPC の不調と、設定の読み直しの失敗 (ログ: journalctl -u wickladder)"
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "損益の累計 (ガス代を引いた後, 組のクオート建て)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 98,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "wickladder_ladder_pnl_quote{pair=~\"$wl_pair\"} - wickladder_ladder_gas_quote_total{pair=~\"$wl_pair\"}",
+          "legendFormat": "{{ladder}} ({{quote}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "description": "プールに置く指値 (値段が戻ると約定が消える型)。ガス代は gas_per_tx の見積もり (0 なら引いていない)。クオートが組ごとに違う (USDT と WETH など) ので、凡例の () を見て比べる"
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "残る型なら (上限の目安, ガス代を引いた後)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 98,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "wickladder_ladder_keep_pnl_quote{pair=~\"$wl_pair\"} - wickladder_ladder_gas_quote_total{pair=~\"$wl_pair\"}",
+          "legendFormat": "{{ladder}} ({{quote}})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "description": "値段が戻っても約定が残る指値だった場合。今すぐ作れる型ではない"
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "注文に触れた回数 (1 時間ごと)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 106,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, outcome) (increase(wickladder_ladder_touches_total{pair=~\"$wl_pair\"}[1h]))",
+          "legendFormat": "{{ladder}} {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "description": "filled = 回収のとき約定が残っていた、bounced = 外す前に値段が戻っていた"
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "値段と置いている注文 (組を上で選ぶ)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 106,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "wickladder_pair_ref_price{pair=~\"$wl_pair\"}",
+          "legendFormat": "{{pair}} 基準",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "wickladder_pair_thin_price{pair=~\"$wl_pair\"}",
+          "legendFormat": "{{pair}} 薄いプール",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "wickladder_ladder_order_price{pair=~\"$wl_pair\", edge=\"near\"}",
+          "legendFormat": "{{ladder}} {{side}}",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "description": "点線は注文の基準に近い端。触れて回収待ちの間は消える。値段はアルト 1 枚あたりのクオート"
+    },
+    {
+      "id": 42,
+      "type": "table",
+      "title": "置き方ごとの成績 (累計)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 114,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, pair) (wickladder_ladder_touches_total{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, pair) (wickladder_ladder_touches_total{pair=~\"$wl_pair\", outcome=\"filled\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, pair, quote) (wickladder_ladder_pnl_quote{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, pair, quote) (wickladder_ladder_keep_pnl_quote{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "D",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, pair, quote) (wickladder_ladder_gas_quote_total{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "E",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (ladder, pair) (wickladder_ladder_placements_total{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "F",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (ladder, pair, offset_pct, width_pct, recenter_pct, order_amount) (wickladder_ladder_info{pair=~\"$wl_pair\"})",
+          "legendFormat": "",
+          "refId": "G",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #G": true
+            },
+            "indexByName": {
+              "ladder": 0,
+              "quote": 1,
+              "offset_pct": 2,
+              "width_pct": 3,
+              "recenter_pct": 4,
+              "order_amount": 5,
+              "Value #A": 6,
+              "Value #B": 7,
+              "Value #C": 8,
+              "Value #D": 9,
+              "Value #E": 10,
+              "Value #F": 11,
+              "pair": 12
+            },
+            "renameByName": {
+              "ladder": "置き方",
+              "quote": "クオート",
+              "offset_pct": "距離 %",
+              "width_pct": "幅 %",
+              "recenter_pct": "置き直し %",
+              "order_amount": "片側の額",
+              "Value #A": "触れた",
+              "Value #B": "約定が残った",
+              "Value #C": "損益 (ガス代抜き)",
+              "Value #D": "残る型なら",
+              "Value #E": "ガス代の見積もり",
+              "Value #F": "置き直し",
+              "pair": "組"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "損益 (ガス代抜き)",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "触れた|約定が残った|置き直し"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "description": "CSV と同じ累計 (再起動しても続く)。期間を区切った集計は python -m tbf.wickladder report --hours <時間>"
     }
   ],
   "annotations": {
