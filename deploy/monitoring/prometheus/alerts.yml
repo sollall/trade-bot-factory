@@ -98,3 +98,19 @@ groups:
         expr: increase(wickladder_config_reload_errors_total[15m]) > 0
         annotations:
           summary: "wickladder が設定を読み直せませんでした (前の設定のまま。journalctl -u wickladder)"
+
+  - name: dexspike
+    rules:
+      - alert: DexspikeNotConfigured
+        # 起動はしているが、API キーが無いので何もしていない (/etc/trade-bot/dexspike.env。docs/dexspike.md)
+        expr: dexspike_configured == 0
+        for: 10m
+        annotations:
+          summary: "dexspike は鍵待ちです (/etc/trade-bot/dexspike.env に鍵を書いて再起動する)"
+
+      - alert: DexspikeDisconnected
+        # 鍵はあるのに WebSocket に 10 分つながっていない (鍵の間違い・OKX の不調など。journalctl -u dexspike)
+        expr: dexspike_connected == 0 and on() dexspike_configured == 1
+        for: 10m
+        annotations:
+          summary: "dexspike が 10 分以上 OKX DEX の WebSocket につながっていません"
