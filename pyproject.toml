@@ -8,6 +8,8 @@ requires-python = ">=3.12"
 dependencies = [
     # tbf/okxlimit で本当に注文するとき (--send) の署名 (EIP-712) に使う。VPS でも動かすので本体の依存に入れる
     "eth-account>=0.13",
+    # scripts/dex_spike_watch.py で OKX DEX の WebSocket (1 秒足) を受ける
+    "websockets>=13",
 ]
 
 [dependency-groups]
