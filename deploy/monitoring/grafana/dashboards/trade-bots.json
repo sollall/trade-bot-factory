@@ -2806,7 +2806,7 @@
     {
       "id": 48,
       "type": "timeseries",
-      "title": "値段 (1 分ごとの 1 秒足の高値・安値) と okxlimit の指値",
+      "title": "値段 (1 分ごとの 1 秒足の高値・安値)、拾う大きさの目安 (±)、okxlimit の指値",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2853,6 +2853,24 @@
           "expr": "okxlimit_order_limit_price",
           "legendFormat": "{{order}} 指値",
           "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "dexspike_price * (1 + dexspike_threshold_percent / 100)",
+          "legendFormat": "拾う目安 (上)",
+          "refId": "E"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "dexspike_price * (1 - dexspike_threshold_percent / 100)",
+          "legendFormat": "拾う目安 (下)",
+          "refId": "F"
         }
       ],
       "fieldConfig": {
@@ -2914,9 +2932,68 @@
                 "value": 0
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot",
+                  "dash": [
+                    2,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "F"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dot",
+                  "dash": [
+                    2,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
           }
         ]
-      }
+      },
+      "description": "灰色の点線は、いまの終値から上下に「拾う大きさ」(既定 2%) だけ離れた値段。1 秒でここを超えて動くと拾う目安 (実際の判定は 1 秒前の終値から測る)"
     },
     {
       "id": 49,
