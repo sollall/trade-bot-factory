@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -15,11 +16,59 @@ def C(ts, o, h, l, c):
     return w.Candle(ts, o, h, l, c, 0.0)
 
 
-def test_login_sign():
-    m = w.login_message("k", "s", "p", 1700000000.9)
-    a = m["args"][0]
-    want = base64.b64encode(hmac.new(b"s", b"1700000000GET/users/self/verify", hashlib.sha256).digest()).decode()
-    assert m["op"] == "login" and a["timestamp"] == "1700000000" and a["sign"] == want and a["apiKey"] == "k"
+class FakeHttp:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    async def request(self, method, url, headers=None, body=None):
+        self.calls.append((method, url, headers))
+        return self.replies.pop(0)
+
+
+def rows(*items):
+    """(ts, close, confirm) -> REST の 1 行。新しい順で返る想定で逆にして渡す"""
+    out = [[str(ts), str(c), str(c), str(c), str(c), "1", "100", str(conf)] for ts, c, conf in items]
+    return json.dumps({"code": "0", "msg": "", "data": out[::-1]})
+
+
+def test_fetch_signs_and_sorts():
+    http = FakeHttp([(200, rows((1000, 1.0, 1), (2000, 2.0, 1), (3000, 3.0, 0)))])
+    got = asyncio.run(w.fetch_candles(http, ["k", "s", "p"], w.PAXG, 70, 1700000000.5))
+    assert [(c.ts, ok) for c, ok in got] == [(1000, True), (2000, True), (3000, False)]
+    method, url, h = http.calls[0]
+    path = url.removeprefix(w.BASE_URL)
+    assert method == "GET" and "bar=1s" in path and "limit=70" in path and "chainIndex=1" in path
+    ts = "2023-11-14T22:13:20.500Z"
+    want = base64.b64encode(hmac.new(b"s", (ts + "GET" + path).encode(), hashlib.sha256).digest()).decode()
+    assert h["OK-ACCESS-TIMESTAMP"] == ts and h["OK-ACCESS-SIGN"] == want and h["OK-ACCESS-KEY"] == "k"
+
+
+def test_fetch_raises_on_okx_error():
+    http = FakeHttp([(402, json.dumps({"code": "60036", "msg": "nope"}))])
+    try:
+        asyncio.run(w.fetch_candles(http, ["k", "s", "p"], w.PAXG, 70, 0))
+    except w.OkxError as e:
+        assert "60036" in str(e)
+    else:
+        raise AssertionError
+
+
+def test_feed_skips_seen_and_unconfirmed_and_cuts_after_gap(tmp_path):
+    r = w.Recorder(tmp_path, "x", 2.0, now=lambda: 10)
+    batch = [(C(1000, 100, 100, 100, 100), True), (C(2000, 100, 100, 100, 101), True), (C(3000, 101, 101, 101, 101), False)]
+    last = w.feed(r, batch, None)
+    assert last == 2000 and r.n == 2 and r.last_price == 101
+    # 次の回: 2000 は見た、3000 が確定
+    last = w.feed(r, [(C(2000, 100, 100, 100, 101), True), (C(3000, 101, 101, 101, 101), True)], last)
+    assert last == 3000 and r.n == 3 and r.prev_close == 101
+    # 重ならない (取りこぼした): 前の終値からの差を 1 秒の動きにしない
+    last = w.feed(r, [(C(90_000, 110, 110, 110, 110), True)], last)
+    assert last == 90_000 and r.n_spikes == 0
+
+
+def test_fetch_limit_covers_interval():
+    assert w.fetch_limit(30) == 70 and w.fetch_limit(250) == 299 and w.fetch_limit(1) == 12
 
 
 def test_spike_range_and_gap():

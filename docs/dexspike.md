@@ -1,6 +1,10 @@
 # OKX DEX の 1 秒の動きを見る (`tbf/dexspike`)
 
-OKX DEX の WebSocket で 1 秒足を受け、1 秒で大きく (既定 2%) 動いた瞬間を拾います。**見るだけで、注文はしません。**
+OKX DEX の REST API で 1 秒足を 30 秒ごとにまとめて取り、1 秒で大きく (既定 2%) 動いた瞬間を拾います。**見るだけで、注文はしません。**
+
+最初は WebSocket で受けていましたが、OKX DEX の WebSocket は Market API の有料プラン (月 99 ドルから) が要り、無料のキーでは `60036 WebSocket access requires an active Market API subscription.` で断られるのでやめました。
+REST の `GET /api/v6/dex/market/candles?bar=1s` は無料枠 (Basic API で月 10 万回) で使えます。1 回で直近 70 本 (70 秒分) を取るので、30 秒ごとでも 1 秒足は取りこぼしません。30 秒ごとで月 9 万回ほどです。
+**`DEXSPIKE_POLL_SEC` を 27 秒より短くすると無料枠を超えます。** 取れないときは間を 10 分まで空けて取り直します (落ちません)。
 既定で見るのは Ethereum の PAXG (ゴールド) です。
 
 ## 手元で
@@ -21,7 +25,7 @@ uv run python -m tbf.dexspike --threshold 0.5 --hours 24
 ```bash
 sudo nano /etc/trade-bot/dexspike.env      # okxlimit.env の OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE の 3 行を写す
 sudo systemctl restart dexspike
-journalctl -u dexspike -f                  # 「つないだ」「動いた …」が出る
+journalctl -u dexspike -f                  # 「取れた」「動いた …」が出る
 ```
 
 秘密鍵 (`OKXLIMIT_PRIVATE_KEY`) は写しません。見るだけなので要りません。
@@ -38,7 +42,8 @@ Prometheus は 1 分に 1 回しか数字を集めないので、1 秒足その�
 
 ## まだ確かめていないこと
 
-- 本物のキーで 1 秒足が流れてくるか (お試しキーで WebSocket が使えるかも含む)。偽のキーでは `Invalid apiKey` が返り、接続先とログインの形は合っています
-- やり方は OKX 公式文書ではなく、第三者のまとめ (github.com/Sarnav07/Nexus.AI の `okx-dex-market/references/ws-protocol.md`) に合わせています
-- 取引の少ない PAXG で、取引の無い秒に足が来るかどうか。来なければ「最後の 1 秒足からの経過」が伸びます
-- WebSocket の値段は USD 建て、okxlimit の指値は USDC 建てなので、重ねた線は少しずれることがあります
+- 本物のキーで REST の 1 秒足 (`bar=1s`) が返ってくるか。公式文書 (https://web3.okx.com/onchainos/dev-docs/market/market-candlesticks) には 1s が載っている
+- 返ってくる足の並び順 (文書に書いていない)。取ったあとで古い順に並べ直しているので、どちらでも動く
+- 取引の少ない PAXG で、取引の無い秒に足が来るかどうか。来なければ「最後の 1 秒足からの経過」が伸びる
+- 無料枠を使い切ったときの返り方 (402 らしいが未確認)。取れないときは間を空けて取り直すだけなので、落ちはしない
+- 1 秒足の値段は USD 建て、okxlimit の指値は USDC 建てなので、重ねた線は少しずれることがある

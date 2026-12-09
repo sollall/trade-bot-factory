@@ -1,6 +1,6 @@
 # /etc/systemd/system/dexspike.service
 # deploy/services/ にある unit は、deploy/setup-bot-server.sh が全部入れて起動する (main に入れば自動。docs/vps.md)。
-# OKX DEX の 1 秒足を WebSocket で受け、1 秒で大きく動いた瞬間を拾って Grafana に出す。見るだけで発注はしない。
+# OKX DEX の 1 秒足を REST で 30 秒ごとにまとめて取り、1 秒で大きく動いた瞬間を拾って Grafana に出す。見るだけで発注はしない。
 # 鍵 (/etc/trade-bot/dexspike.env) がまだ無くても起動し、「鍵待ち」を Grafana に出して待つ
 # 下の 2 行は setup-bot-server.sh が読む: Prometheus の見張り先にする番号と、入れ替える前のチェック (python の引数)
 # tbf-metrics-port: 8791
@@ -14,15 +14,15 @@ Wants=network-online.target
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-# OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE / DEXSPIKE_THRESHOLD / DEXSPIKE_TOKEN (root だけ読める)
+# OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE / DEXSPIKE_THRESHOLD / DEXSPIKE_TOKEN / DEXSPIKE_POLL_SEC (root だけ読める)
 EnvironmentFile=/etc/trade-bot/dexspike.env
 # 拾った瞬間の記録はコードの外に置く。更新しても消えない。1 秒足を全部は書かない (1 日 8MB ほどになるので)
 Environment=DEXSPIKE_OUT=/var/lib/trade-bot-dexspike
 # Grafana 用の数字を 127.0.0.1:8791/metrics に出す (上の tbf-metrics-port と同じ番号にする)
 Environment=DEXSPIKE_METRICS_PORT=8791
-# websockets が要るので venv の python で動かす (deploy/setup-bot-server.sh が requirements.txt を入れる)
+# ほかの常駐と同じく venv の python で動かす (deploy/setup-bot-server.sh が requirements.txt を入れる)
 ExecStart=/opt/trade-bot-venv/bin/python -m tbf.dexspike --no-save-candles
-# ログインを断られたとき (鍵の間違い) も含め、落ちたら少し待って起こし直す
+# 取れないとき (鍵の間違い・OKX の不調) は中で間を空けて取り直すので、ふつうは落ちない。万一落ちたら少し待って起こし直す
 Restart=always
 RestartSec=60
 
