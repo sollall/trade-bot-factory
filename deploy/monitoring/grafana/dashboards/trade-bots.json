@@ -2570,7 +2570,7 @@
             "uid": "prometheus"
           },
           "expr": "dexspike_connected",
-          "legendFormat": "WebSocket",
+          "legendFormat": "取れている",
           "refId": "C"
         }
       ],

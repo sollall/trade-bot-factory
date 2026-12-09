@@ -1,31 +1,40 @@
 """
-OKX DEX の WebSocket で 1 秒足を受け、1 秒で大きく動いた瞬間を拾って記録する。発注はしない (見るだけ)。
+OKX DEX の 1 秒足を REST で数十秒ごとにまとめて取り、1 秒で大きく動いた瞬間を拾って記録する。発注はしない (見るだけ)。
 
 拾う条件 (どれか 1 つ):
   - 1 本の 1 秒足の中で 高値 / 安値 - 1 >= threshold %
   - 前の 1 秒足の終値から、この足の高値か安値までの差 >= threshold %
 
-接続先とやり方は OKX DEX の WebSocket (wss://wsdex.okx.com/ws/v6/dex)。公式文書では未確認で、
-第三者のまとめ (github.com/Sarnav07/Nexus.AI の okx-dex-market/references/ws-protocol.md) に合わせて書いた。
+取り方: GET /api/v6/dex/market/candles?bar=1s で直近の 1 秒足を何十本かまとめて取り、確定した足 (confirm=1) のうち
+まだ見ていないものだけを順に流す。1 回で POLL_SEC 秒より多く取るので、間の 1 秒足も取りこぼさない。
+仕様は https://web3.okx.com/onchainos/dev-docs/market/market-candlesticks (2026-12-10 に読んだもの)。
+WebSocket (dex-token-candle1s) は Market API の有料プラン (月 99 ドルから) が無いと 60036 で断られるのでやめた。
+無料枠は Basic API が月 10 万回。30 秒ごとなら月 9 万回ほどで収まる (https://web3.okx.com/onchainos/dev-docs/market/market-api-fee)。
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
-import hashlib
-import hmac
 import json
 import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
+from urllib.parse import urlencode
 
-WS_URL = "wss://wsdex.okx.com/ws/v6/dex"
+from tbf.http import Http
+from tbf.okxlimit.client import iso_timestamp, sign_request
+
+BASE_URL = "https://web3.okx.com"
+CANDLES_PATH = "/api/v6/dex/market/candles"
 PAXG = "1:0x45804880de22913dafe09f4980848ece6ecbaf78"
-PING_SEC = 25
-RECONNECT_SEC = 3
+#: 何秒ごとに取りに行くか。無料枠 (月 10 万回) に収めるには 27 秒以上
+POLL_SEC = 30.0
+#: 1 回に取れる本数の上限 (OKX の決まり)
+MAX_LIMIT = 299
+#: 失敗が続いたときに待つ最長 (秒)。無料枠を失敗で食い潰さないように、続くほど間を空ける
+MAX_BACKOFF_SEC = 600.0
 #: Grafana (Prometheus は 1 分に 1 回集める) に出す「直近の窓」の長さ。1 分の中の 1 秒のヒゲを取りこぼさないように
 WINDOW_SEC = 60
 #: Grafana の表に出す、拾った瞬間の件数
@@ -34,13 +43,6 @@ RECENT_SPIKES = 50
 
 def _log(msg: str) -> None:
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
-
-
-def login_message(api_key: str, secret_key: str, passphrase: str, now: float) -> dict:
-    """sign = Base64(HMAC-SHA256(secret, timestamp(秒) + "GET/users/self/verify"))"""
-    ts = str(int(now))
-    sign = base64.b64encode(hmac.new(secret_key.encode(), (ts + "GET/users/self/verify").encode(), hashlib.sha256).digest()).decode()
-    return {"op": "login", "args": [{"apiKey": api_key, "passphrase": passphrase, "timestamp": ts, "sign": sign}]}
 
 
 @dataclass
@@ -53,8 +55,9 @@ class Candle:
     vol_usd: float
 
     @classmethod
-    def parse(cls, d: dict) -> "Candle":
-        return cls(int(d["ts"]), float(d["o"]), float(d["h"]), float(d["l"]), float(d["c"]), float(d.get("volUsd") or 0))
+    def from_row(cls, r: list) -> "Candle":
+        """REST の 1 行: [ts, o, h, l, c, vol, volUsd, confirm] (どれも文字列)"""
+        return cls(int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[6] or 0) if len(r) > 6 else 0.0)
 
     def row(self) -> dict:
         return {"ts": self.ts, "o": self.o, "h": self.h, "l": self.l, "c": self.c, "volUsd": self.vol_usd}
@@ -155,58 +158,96 @@ class Recorder:
 
 
 class Status:
-    """Grafana に出すための、つながり具合"""
+    """Grafana に出すための、取れ具合"""
 
     def __init__(self, token: str, threshold: float, configured: bool) -> None:
         self.token = token
         self.threshold = threshold
         self.configured = configured
+        #: 最後に取りに行ったときに取れたか
         self.connected = False
+        #: 起動してから取れなかった回数
         self.reconnects = 0
 
 
-async def run(token: str, creds: list[str], rec: Recorder, status: Status, stop: asyncio.Event) -> None:
-    import websockets  # 依存。見るときだけ要る
+class OkxError(Exception):
+    pass
 
+
+def candles_query(token: str, limit: int) -> str:
     chain, addr = token.split(":", 1)
-    sub = {"channel": "dex-token-candle1s", "chainIndex": chain, "tokenContractAddress": addr.lower()}
+    q = {"chainIndex": chain, "tokenContractAddress": addr.lower(), "bar": "1s", "limit": str(limit)}
+    return CANDLES_PATH + "?" + urlencode(q)
+
+
+def fetch_limit(poll_sec: float) -> int:
+    """1 回に取る本数。間隔の 2 倍 + 余り。遅れても重なるように"""
+    return max(10, min(MAX_LIMIT, int(poll_sec * 2) + 10))
+
+
+async def fetch_candles(http: Http, creds: list[str], token: str, limit: int, now: float) -> list[tuple[Candle, bool]]:
+    """直近の 1 秒足を古い順に。(足, 確定しているか)"""
+    path = candles_query(token, limit)
+    ts = iso_timestamp(now)
+    api_key, secret, passphrase = creds
+    headers = {
+        "OK-ACCESS-KEY": api_key,
+        "OK-ACCESS-SIGN": sign_request(secret, ts, "GET", path),
+        "OK-ACCESS-TIMESTAMP": ts,
+        "OK-ACCESS-PASSPHRASE": passphrase,
+    }
+    status, text = await http.request("GET", BASE_URL + path, headers)
+    try:
+        res: Any = json.loads(text)
+    except ValueError:
+        raise OkxError(f"HTTP {status}: {text[:200]}") from None
+    if str(res.get("code")) != "0":
+        raise OkxError(f"HTTP {status} code {res.get('code')}: {res.get('msg') or text[:200]}")
+    rows = [(Candle.from_row(r), str(r[7]) == "1" if len(r) > 7 else True) for r in res.get("data") or []]
+    rows.sort(key=lambda x: x[0].ts)
+    return rows
+
+
+def feed(rec: Recorder, rows: list[tuple[Candle, bool]], last_ts: Optional[int]) -> Optional[int]:
+    """確定した足のうち、まだ見ていないものを rec に流す。返り値は最後に流した足の ts"""
+    if not rows:
+        return last_ts
+    if last_ts is not None and rows[0][0].ts > last_ts:
+        # 取った範囲が前回と重なっていない = 間の足を取りこぼした。離れた終値からの差を 1 秒の動きと見ないように切る
+        rec.prev_close = None
+    for c, confirmed in rows:
+        if confirmed and (last_ts is None or c.ts > last_ts):
+            rec.push(c, True)
+            last_ts = c.ts
+    if rows[-1][0].ts != last_ts:
+        # まだ確定していない一番新しい足は、値段の表示にだけ使う
+        rec.last_price = rows[-1][0].c
+    return last_ts
+
+
+async def run(
+    token: str, creds: list[str], rec: Recorder, status: Status, stop: asyncio.Event, http: Http, poll_sec: float = POLL_SEC
+) -> None:
+    limit = fetch_limit(poll_sec)
+    last_ts: Optional[int] = None
+    fails = 0
+    _log(f"見る: {token} の 1 秒足を {poll_sec:g} 秒ごとに {limit} 本ずつ取る。{rec.threshold}% 以上を拾う")
     while not stop.is_set():
+        wait = poll_sec
         try:
-            async with websockets.connect(WS_URL, ping_interval=None, open_timeout=15) as ws:
-                await ws.send(json.dumps(login_message(*creds, time.time())))
-                ack = json.loads(await asyncio.wait_for(ws.recv(), 10))
-                if ack.get("event") != "login" or str(ack.get("code")) != "0":
-                    raise SystemExit(f"ログインできない: {ack}")
-                await ws.send(json.dumps({"op": "subscribe", "args": [sub]}))
-                status.connected = True
-                _log(f"つないだ: {token} の 1 秒足。{rec.threshold}% 以上を拾う")
-                last_ping = time.monotonic()
-                while not stop.is_set():
-                    if time.monotonic() - last_ping >= PING_SEC:
-                        await ws.send("ping")
-                        last_ping = time.monotonic()
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), 1)
-                    except asyncio.TimeoutError:
-                        continue
-                    if raw == "pong":
-                        continue
-                    msg = json.loads(raw)
-                    if msg.get("event") == "error":
-                        raise SystemExit(f"購読できない: {msg}")
-                    if msg.get("event"):
-                        continue
-                    for d in msg.get("data") or []:
-                        rec.push(Candle.parse(d), str(d.get("confirm")) == "1")
-        except SystemExit:
-            raise
-        except Exception as ex:  # noqa: BLE001  切れたらつなぎ直す
-            rec.flush()
-            status.reconnects += 1
-            _log(f"切れた ({type(ex).__name__}: {ex})。{RECONNECT_SEC} 秒後につなぎ直す")
-        finally:
+            rows = await fetch_candles(http, creds, token, limit, time.time())
+            last_ts = feed(rec, rows, last_ts)
+            if not status.connected:
+                _log(f"取れた: 1 秒足 {len(rows)} 本")
+            status.connected = True
+            fails = 0
+        except Exception as ex:  # noqa: BLE001  取れなくても落ちない。間を空けて取り直す
             status.connected = False
+            status.reconnects += 1
+            fails += 1
+            wait = min(MAX_BACKOFF_SEC, poll_sec * 2 ** (fails - 1))
+            _log(f"取れない ({type(ex).__name__}: {ex})。{wait:.0f} 秒後に取り直す")
         try:
-            await asyncio.wait_for(stop.wait(), RECONNECT_SEC)
+            await asyncio.wait_for(stop.wait(), wait)
         except asyncio.TimeoutError:
             pass

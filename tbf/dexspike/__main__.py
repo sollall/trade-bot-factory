@@ -1,11 +1,12 @@
 """
-OKX DEX の 1 秒足を WebSocket で受け、1 秒で大きく動いた瞬間を拾う。見るだけで発注はしない
+OKX DEX の 1 秒足を REST で数十秒ごとにまとめて取り、1 秒で大きく動いた瞬間を拾う。見るだけで発注はしない
   python -m tbf.dexspike                                  PAXG (Ethereum) を 2% で、Ctrl-C まで
   python -m tbf.dexspike --threshold 0.5 --hours 24
+  python -m tbf.dexspike --poll-sec 30                    30 秒ごとに取りに行く (既定。27 秒より短いと無料枠の月 10 万回を超える)
   python -m tbf.dexspike --metrics-port 8791             Grafana 用の数字を 127.0.0.1:8791/metrics に出す (常駐のとき)
   python -m tbf.dexspike --check                          設定と依存の確認だけ (つながない)
 1 秒足は <out>/<token>_1s.jsonl (--no-save-candles で書かない)、拾ったものは <out>/<token>_spikes.jsonl に残る。
-環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE (okxlimit と同じキー。ログインに使う)
+環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE (okxlimit と同じキー。署名に使う)
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ import time
 from pathlib import Path
 
 from tbf.dexspike import metrics
-from tbf.dexspike.watch import PAXG, Recorder, Status, _log, run
+from tbf.dexspike.watch import PAXG, POLL_SEC, Recorder, Status, _log, fetch_limit, run
+from tbf.http import UrllibHttp
 
 KEYS = ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE")
 
@@ -32,6 +34,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--out", default=os.environ.get("DEXSPIKE_OUT") or "data/dex_spike")
     ap.add_argument("--no-save-candles", action="store_true", help="1 秒足を全部は書かない (拾ったものだけ書く。常駐向け)")
     ap.add_argument("--metrics-port", type=int, default=int(os.environ.get("DEXSPIKE_METRICS_PORT") or 0))
+    ap.add_argument("--poll-sec", type=float, default=float(os.environ.get("DEXSPIKE_POLL_SEC") or POLL_SEC), help="何秒ごとに取りに行くか")
     ap.add_argument("--check", action="store_true", help="設定と依存を確かめるだけ")
     a = ap.parse_args(argv)
     chain, _, addr = a.token.partition(":")
@@ -39,15 +42,16 @@ def _parse(argv: list[str]) -> argparse.Namespace:
         ap.error("--token は 1:0x... (チェーン番号:コントラクト) の形で")
     if a.threshold <= 0:
         ap.error("--threshold は正の数")
+    if not 1 <= a.poll_sec <= 250:
+        ap.error("--poll-sec は 1 から 250 (1 回に取れるのは 299 本まで)")
     return a
 
 
 async def main(argv: list[str]) -> int:
     a = _parse(argv)
     if a.check:
-        import websockets  # noqa: F401  依存が入っているか
-
-        print(f"ok: {a.token} を {a.threshold}% で見る設定")
+        per_month = 31 * 86400 / a.poll_sec
+        print(f"ok: {a.token} を {a.threshold}% で、{a.poll_sec:g} 秒ごとに {fetch_limit(a.poll_sec)} 本ずつ取る (月 {per_month:,.0f} 回)")
         return 0
 
     stop = asyncio.Event()
@@ -79,7 +83,7 @@ async def main(argv: list[str]) -> int:
         _log(f"数字を http://127.0.0.1:{a.metrics_port}/metrics に出す")
     started = time.time()
     try:
-        await run(a.token, creds, rec, st, stop)
+        await run(a.token, creds, rec, st, stop, UrllibHttp(timeout=20), a.poll_sec)
     finally:
         rec.flush()
         mins = (time.time() - started) / 60

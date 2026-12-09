@@ -109,8 +109,8 @@ groups:
           summary: "dexspike は鍵待ちです (/etc/trade-bot/dexspike.env に鍵を書いて再起動する)"
 
       - alert: DexspikeDisconnected
-        # 鍵はあるのに WebSocket に 10 分つながっていない (鍵の間違い・OKX の不調など。journalctl -u dexspike)
+        # 鍵はあるのに 10 分 1 秒足が取れていない (鍵の間違い・無料枠の使い切り・OKX の不調など。journalctl -u dexspike)
         expr: dexspike_connected == 0 and on() dexspike_configured == 1
         for: 10m
         annotations:
-          summary: "dexspike が 10 分以上 OKX DEX の WebSocket につながっていません"
+          summary: "dexspike が 10 分以上 OKX DEX から 1 秒足を取れていません"
