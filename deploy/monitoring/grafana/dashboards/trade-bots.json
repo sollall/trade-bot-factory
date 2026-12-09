@@ -2668,11 +2668,11 @@
                     "type": "value",
                     "options": {
                       "0": {
-                        "text": "つながっていない",
+                        "text": "取れていない",
                         "color": "red"
                       },
                       "1": {
-                        "text": "つながっている",
+                        "text": "取れている",
                         "color": "green"
                       }
                     }
