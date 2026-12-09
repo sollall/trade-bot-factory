@@ -1,0 +1,126 @@
+# 置きっぱなしの指値 (はしご) のペーパー運用の設定。使い方は docs/wickladder.md
+# 監視して仮想売買を記録するだけ。tx は送らない。
+#
+# run は、このファイルが書き換わると止めずに読み直す。組を足す・外す (enabled = false)・置き方や幅を変える、がそのままできる。
+# VPS では、このファイルを書き換えると git の自動更新とぶつかるので、コピーを repo の外に置いて
+# --config (または環境変数 WICKLADDER_CONFIG) で指す (docs/wickladder.md)。
+
+poll_interval_sec = 12.0
+# eth_getLogs で 1 回に読むブロック数の上限 (公開 RPC の制限に合わせる)
+max_block_range = 500
+
+# 置き方の既定の一覧。組ごとに variants を書かなければ、これを全部並べて別々に記録する (名前は「組/置き方」)
+# 2026-12-09 に 180 日ぶん (Ethereum の金トークン 3 組) で比べ、距離 2〜4%・置き直し 2% が安定していた
+variants = [
+  { name = "d2", offset_pct = 0.02 },
+  { name = "d3", offset_pct = 0.03 },
+  { name = "d4", offset_pct = 0.04 },
+]
+
+[params]
+# 片側に置く額 (クオート建て。USDT のプールなら USD、WETH のプールなら WETH)
+order_amount = 1000
+# 基準の値段から注文の手前の端までの距離
+offset_pct = 0.03
+# 注文の幅 (手前の端から奥の端まで)
+width_pct = 0.02
+# 基準がこれだけ動いたら置き直す
+recenter_pct = 0.02
+# 見てから自分の tx が着くまでの秒数 (Ethereum は 1 ブロック = 12 秒)
+react_delay_sec = 12.0
+# 手仕舞いの費用 (基準のプールの手数料と滑り)
+unwind_cost_pct = 0.001
+# tx 1 本のガス代 (クオート建て)。仮想売買には使わず、report の見積もりにだけ使う (0 = 出さない)
+# 下の組に書いた値は、2026-12-09 のガス価格 (Ethereum 0.18 gwei / Base 0.006 gwei、ETH 1,430 ドル) で
+# tx 1 本を 25 万ガスと置いたもの。ガス価格は相場が荒れると跳ねるので、目安として見る
+gas_per_tx = 0.0
+
+# RPC は環境変数 ARB_RPC_<名前の大文字> で上書きできる
+[rpc]
+ethereum = "https://rpc.mevblocker.io"
+base = "https://base-rpc.publicnode.com"
+
+# thin: 指値を置く薄いプール。ref: 値段の基準にする厚いプール。どちらも Uniswap V3 型
+# quote: thin のクオート側のトークン。ref のクオートが別のステーブルなら ref_quote に書く (1:1 とみなす)
+# 組ごとに params = { ... } で上書き、variants = [ ... ] で置き方を差し替え、enabled = false で止める
+
+# ---- Ethereum の金トークン (2026-12-09 の調べで、ヒゲが一番残っていた組)
+
+[[pairs]]
+name = "XAUT-USDT-0.3"
+chain = "ethereum"
+thin = "0xa91f80380d9cc9c86eb98d2965a0ded9e2000791"
+ref = "0x6546055f46e866a4b9a4a13e81273e3152bae5da"
+quote = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+params = { gas_per_tx = 0.07 }
+
+[[pairs]]
+name = "PAXG-USDT-0.05"
+chain = "ethereum"
+thin = "0x7cb85f75e61226060453a997a7733f76707df337"
+ref = "0x5ae13baaef0620fdae1d355495dc51a17adb4082"
+quote = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+ref_quote = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+params = { gas_per_tx = 0.07 }
+
+[[pairs]]
+name = "PAXG-USDC-0.3"
+chain = "ethereum"
+thin = "0xb431c70f800100d87554ac1142c4a94c5fe4c0c4"
+ref = "0x5ae13baaef0620fdae1d355495dc51a17adb4082"
+quote = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+params = { gas_per_tx = 0.07 }
+
+# ---- Ethereum の ETH のステーキングトークン (額は WETH 建て。0.7 WETH ≒ 1,000 ドル)
+
+[[pairs]]
+name = "RETH-WETH-0.3"
+chain = "ethereum"
+thin = "0xf0e02cf61b31260fd5ae527d58be16312bda59b1"
+ref = "0x553e9c493678d8606d6a5ba284643db2110df823"
+quote = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+params = { order_amount = 0.7, gas_per_tx = 0.000045 }
+variants = [
+  { name = "d1", offset_pct = 0.01 },
+  { name = "d2", offset_pct = 0.02 },
+  { name = "d3", offset_pct = 0.03 },
+]
+
+# ---- Base (1 ブロックが約 0.2 秒。見てから着くまでを 2 秒と置く。ガス代が安い)
+
+[[pairs]]
+name = "WEETH-WETH-AERO-BASE"
+chain = "base"
+thin = "0xbd3cd0d9d429b41f0a2e1c026552bd598294d5e0"
+ref = "0xb1419a7f9e8c6e434b1d05377e0dbc4154e3de78"
+quote = "0x4200000000000000000000000000000000000006"
+params = { order_amount = 0.7, react_delay_sec = 2.0, gas_per_tx = 0.000002 }
+
+[[pairs]]
+name = "WSTETH-WETH-AERO-BASE"
+chain = "base"
+thin = "0x861a2922be165a5bd41b1e482b49216b465e1b5f"
+ref = "0x20e068d76f9e90b90604500b84c7e19dcb923e7e"
+quote = "0x4200000000000000000000000000000000000006"
+params = { order_amount = 0.7, react_delay_sec = 2.0, gas_per_tx = 0.000002 }
+
+[[pairs]]
+name = "PAXG-USDC-PCS-BASE"
+chain = "base"
+thin = "0x57db0333fd91e67ebe9b8b21919024f3a297cc2c"
+ref = "0x108c5c97155d35847c61683f1a254d9c0470a591"
+quote = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+params = { react_delay_sec = 2.0, gas_per_tx = 0.003 }
+
+[[pairs]]
+name = "USDT-USDC-PCS-BASE"
+chain = "base"
+thin = "0x5f07bb9fee6062e9d09a52e6d587c64bad6ba706"
+ref = "0xd56da2b74ba826f19015e6b7dd9dae1903e85da1"
+quote = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+params = { width_pct = 0.01, recenter_pct = 0.002, react_delay_sec = 2.0, gas_per_tx = 0.003 }
+variants = [
+  { name = "d0.3", offset_pct = 0.003 },
+  { name = "d0.5", offset_pct = 0.005 },
+  { name = "d1", offset_pct = 0.01 },
+]

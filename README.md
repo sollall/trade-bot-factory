@@ -303,6 +303,19 @@ python -m tbf.arb report    # 集計
 
 設定は `arb.toml`、サーバー設置は `deploy/setup-server.sh`。詳細とセキュリティのチェックリストは [docs/arb.md](docs/arb.md)。
 
+## 薄い DEX プールの指値 (ペーパー)
+
+金トークンなどの薄いプールに、基準のプールから離して指値を置きっぱなしにしたら、ヒゲで刺さって儲かるかを、
+実際のスワップを見ながら記録します。チェーンを読むだけで売買はしません (秘密鍵不要)。
+
+```bash
+python -m tbf.wickladder check     # 設定確認
+python -m tbf.wickladder run       # 監視 (設定を書き換えると止めずに読み直す)
+python -m tbf.wickladder report    # 集計
+```
+
+設定は `wickladder.toml`、サーバーでの常駐は `deploy/wickladder.service`。詳細は [docs/wickladder.md](docs/wickladder.md)。
+
 ## 開発
 
 ```bash
