@@ -1,0 +1,52 @@
+# /etc/systemd/system/wickladder.service (手で配置する。手順は docs/wickladder.md)
+# 薄い DEX プールに置きっぱなしの指値のペーパー運用。チェーンを読むだけで、tx は送らない。秘密鍵も不要。
+[Unit]
+Description=trade-bot-factory wickladder (paper, read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+# RPC の上書き (ARB_RPC_ETHEREUM など) を書くなら、ここ。無くても動く
+EnvironmentFile=-/etc/trade-bot/wickladder.env
+# 設定と記録は repo の外に置く (repo の wickladder.toml を書き換えると、git の自動更新とぶつかる)
+Environment=WICKLADDER_CONFIG=/var/lib/trade-bot-wickladder/wickladder.toml
+Environment=WICKLADDER_CSV=/var/lib/trade-bot-wickladder/wickladder.csv
+# 初回だけ、repo のひな形を写す (あれば上書きしない)
+ExecStartPre=/bin/cp -n /opt/trade-bot-factory/wickladder.toml /var/lib/trade-bot-wickladder/wickladder.toml
+ExecStart=/usr/bin/python3 -m tbf.wickladder run
+# 設定は書き換えれば自動で読み直す。手で読み直させるときは systemctl reload wickladder
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=30
+
+# ---- サンドボックス: 乗っ取られても被害を広げない ----
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+StateDirectory=trade-bot-wickladder
+ReadWritePaths=/var/lib/trade-bot-wickladder
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
