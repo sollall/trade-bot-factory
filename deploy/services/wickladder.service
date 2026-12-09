@@ -1,5 +1,9 @@
-# /etc/systemd/system/wickladder.service (手で配置する。手順は docs/wickladder.md)
-# 薄い DEX プールに置きっぱなしの指値のペーパー運用。チェーンを読むだけで、tx は送らない。秘密鍵も不要。
+# /etc/systemd/system/wickladder.service
+# deploy/services/ にある unit は、deploy/setup-bot-server.sh が全部入れて起動する (main に入れば自動。docs/vps.md)。
+# 薄い DEX プールに置きっぱなしの指値のペーパー運用。チェーンを読むだけで、tx は送らない。秘密鍵も不要。中身は docs/wickladder.md
+# 下の 2 行は setup-bot-server.sh が読む: Prometheus の見張り先にする番号と、入れ替える前のチェック (python の引数)
+# tbf-metrics-port: 8790
+# tbf-precheck: -m tbf.wickladder config --config /opt/trade-bot-factory/wickladder.toml
 [Unit]
 Description=trade-bot-factory wickladder (paper, read-only)
 After=network-online.target
@@ -14,6 +18,8 @@ EnvironmentFile=-/etc/trade-bot/wickladder.env
 # 設定と記録は repo の外に置く (repo の wickladder.toml を書き換えると、git の自動更新とぶつかる)
 Environment=WICKLADDER_CONFIG=/var/lib/trade-bot-wickladder/wickladder.toml
 Environment=WICKLADDER_CSV=/var/lib/trade-bot-wickladder/wickladder.csv
+# Grafana 用の数字を 127.0.0.1:8790/metrics に出す (上の tbf-metrics-port と同じ番号にする)
+Environment=WICKLADDER_METRICS_PORT=8790
 # 初回だけ、repo のひな形を写す (あれば上書きしない)
 ExecStartPre=/bin/cp -n /opt/trade-bot-factory/wickladder.toml /var/lib/trade-bot-wickladder/wickladder.toml
 ExecStart=/usr/bin/python3 -m tbf.wickladder run

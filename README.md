@@ -314,7 +314,7 @@ python -m tbf.wickladder run       # 監視 (設定を書き換えると止め�
 python -m tbf.wickladder report    # 集計
 ```
 
-設定は `wickladder.toml`、サーバーでの常駐は `deploy/wickladder.service`。詳細は [docs/wickladder.md](docs/wickladder.md)。
+設定は `wickladder.toml`、サーバーでの常駐は `deploy/services/wickladder.service` (main に入れば起動し、Grafana に出る)。詳細は [docs/wickladder.md](docs/wickladder.md)。
 
 ## 開発
 

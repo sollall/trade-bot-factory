@@ -309,3 +309,98 @@ def test_pool_price_orientation():
     assert PoolInfo("0x0", False, 3000, 1.0, 6).price(sp) == pytest.approx(4.0)
     # クオートが token0 なら逆数。アルトの桁が 12 多ければ 10^12 倍
     assert PoolInfo("0x0", True, 3000, 1e12, 6).price(sp) == pytest.approx(0.25e12)
+
+
+# ---- Grafana 用の数字 (tbf/wickladder/metrics.py) ----
+
+
+def _metric(text: str, name: str, **labels) -> float:
+    want = {f'{k}="{v}"' for k, v in labels.items()}
+    for line in text.splitlines():
+        if line.startswith(name + "{") or line.startswith(name + " "):
+            lab = line[len(name):].split("}")[0].lstrip("{")
+            if want <= set(lab.split(",")):
+                return float(line.rsplit(" ", 1)[1])
+    raise AssertionError(f"{name} {labels} が無い")
+
+
+def test_metrics_show_orders_and_totals_that_survive_restart(tmp_path):
+    from tbf.wickladder.__main__ import Fleet
+    from tbf.wickladder.metrics import Stats, render
+
+    path = tmp_path / "w.toml"
+    path.write_text(CFG)
+    cfg = load_config(path)
+    csv_path = str(tmp_path / "r.csv")
+
+    def start() -> Fleet:
+        fleet = Fleet(csv_path, Stats.load(csv_path))
+        r = _runner(tmp_path, cfg.pairs[0])
+        r.stats = fleet.stats
+        fleet.runners, fleet.cfg = {"P": r}, cfg
+        return fleet
+
+    fleet = start()
+    r = fleet.runners["P"]
+    lad = r.ladders["P/a"]  # 距離 2%、幅 2% (既定)
+    lad.sim.on_ref(0, 100.0)
+    lad.sim.on_thin(20, 100.0)
+    r._record_placements(lad, 20)
+    text = render(fleet, fleet.stats, now=lambda: 1000.0)
+    assert _metric(text, "wickladder_up") == 1
+    assert _metric(text, "wickladder_ladder_order_price", ladder="P/a", side="buy", edge="near") == pytest.approx(98.0)
+    assert _metric(text, "wickladder_ladder_order_price", ladder="P/a", side="sell", edge="far") == pytest.approx(104.0)
+    assert _metric(text, "wickladder_ladder_holding", ladder="P/a") == 0
+    assert _metric(text, "wickladder_ladder_placements_total", ladder="P/a") == 1
+
+    # 買いに触れて回収待ち → 注文の端は消え、holding が 1
+    lad.sim.on_thin(30, 95.0, block=3)
+    text = render(fleet, fleet.stats)
+    assert _metric(text, "wickladder_ladder_holding", ladder="P/a") == 1
+    assert 'wickladder_ladder_order_price{ladder="P/a"' not in text
+    lad.sim.on_time(1000)
+    r._flush()
+    text = render(fleet, fleet.stats)
+    (row,) = read_csv(csv_path)
+    assert _metric(text, "wickladder_ladder_touches_total", ladder="P/a", side="buy", outcome="filled") == 1
+    assert _metric(text, "wickladder_ladder_touches_total", ladder="P/a", side="sell", outcome="bounced") == 0
+    assert _metric(text, "wickladder_ladder_pnl_quote", ladder="P/a") == pytest.approx(float(row["pnl_quote"]))
+    assert _metric(text, "wickladder_ladder_last_touch_timestamp_seconds", ladder="P/a") == 30
+
+    # 再起動しても、累計は CSV から続きになる
+    text = render(start(), Stats.load(csv_path))
+    assert _metric(text, "wickladder_ladder_touches_total", ladder="P/a", side="buy", outcome="filled") == 1
+    assert _metric(text, "wickladder_ladder_placements_total", ladder="P/a") == 1
+    assert _metric(text, "wickladder_ladder_pnl_quote", ladder="P/a") == pytest.approx(float(row["pnl_quote"]))
+
+
+def test_config_command_checks_without_network(tmp_path):
+    import asyncio
+
+    from tbf.wickladder.__main__ import main
+
+    good = tmp_path / "w.toml"
+    good.write_text(CFG)
+    assert asyncio.run(main(["config", "--config", str(good)])) == 0
+    bad = tmp_path / "bad.toml"
+    bad.write_text("[params]\noffset_pct = 2\n")
+    with pytest.raises(SystemExit):
+        asyncio.run(main(["config", "--config", str(bad)]))
+
+
+def test_dashboard_uses_only_metrics_that_exist():
+    """ダッシュボードの wickladder の行とアラートが、/metrics に無い名前を見ていないこと"""
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots.json").read_text())
+    row = next(p for p in d["panels"] if p["type"] == "row" and "wickladder" in p["title"])
+    below = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
+    end = min((p["gridPos"]["y"] for p in below if p["type"] == "row"), default=float("inf"))
+    exprs = [t["expr"] for p in below if p["gridPos"]["y"] < end for t in p["targets"]]
+    exprs.append((root / "deploy/monitoring/prometheus/alerts.yml").read_text())
+    names = {n for e in exprs for n in re.findall(r"wickladder_[a-z0-9_]+", e)}
+    src = (root / "tbf/wickladder/metrics.py").read_text()
+    assert len(names) > 5 and all(f'"{n}"' in src for n in names), names

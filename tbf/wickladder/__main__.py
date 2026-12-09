@@ -4,8 +4,10 @@
   python -m tbf.wickladder backfill --blocks 50000   直近のブロックをさかのぼって仮想売買し、集計を出して止まる
   python -m tbf.wickladder run                       監視を開始 (Ctrl-C で停止)。結果は CSV に足していく
   python -m tbf.wickladder report --hours 24         run の CSV を集計
+  python -m tbf.wickladder config                    設定ファイルが読めるかだけ確かめる (通信しない。サーバーの更新前のチェック用)
 共通オプション: --config wickladder.toml --csv <path> --pair <名前> --set offset_pct=0.02 (何個でも)
-環境変数: ARB_RPC_<CHAIN> (RPC URL の上書き)
+run のオプション: --metrics-port <番号> で 127.0.0.1:<番号>/metrics に Grafana 用の数字を出す
+環境変数: ARB_RPC_<CHAIN> (RPC URL の上書き)、WICKLADDER_CONFIG / WICKLADDER_CSV / WICKLADDER_METRICS_PORT
 
 run は設定ファイルが書き換わると (または SIGHUP で) 読み直す。組・置き方・幅は止めずに変えられる。
 """
@@ -23,9 +25,11 @@ from pathlib import Path
 
 from tbf.http import UrllibHttp
 from tbf.onchain.rpc import Rpc
-from tbf.wickladder import chain
+from tbf.promtext import serve
+from tbf.wickladder import chain, metrics
 from tbf.wickladder.chain import PoolInfo, RetryHttp, SwapEvent
 from tbf.wickladder.config import LadderConfig, PairConfig, load_config
+from tbf.wickladder.metrics import Stats
 from tbf.wickladder.report import (
     append_csv,
     append_placements,
@@ -54,13 +58,17 @@ class _Ladder:
 class PairRunner:
     """組 1 つぶん。スワップは 1 回だけ読み、置き方ごとの仮想売買に配る"""
 
-    def __init__(self, cfg: PairConfig, rpc: Rpc, thin: PoolInfo, ref: PoolInfo, csv_path: str, max_range: int) -> None:
-        self.rpc, self.csv_path, self.max_range = rpc, csv_path, max_range
+    def __init__(
+        self, cfg: PairConfig, rpc: Rpc, thin: PoolInfo, ref: PoolInfo, csv_path: str, max_range: int, stats: Stats | None = None
+    ) -> None:
+        self.rpc, self.csv_path, self.max_range, self.stats = rpc, csv_path, max_range, stats
         self.thin, self.ref = thin, ref
         self.fills: list[Fill] = []
         self.ladders: dict[str, _Ladder] = {}
         self.cursor = 0  # ここまで読んだ
         self.swaps = 0
+        self.errors = 0
+        self.last_ok: float | None = None  # 最後にチェーンを読み終えた時刻
         # 最後に見た値段 (置き方を足したとき、すぐ置けるように渡す)
         self.last_ref: tuple[float, float] | None = None
         self.last_thin: tuple[float, float] | None = None
@@ -141,16 +149,20 @@ class PairRunner:
     def _record_placements(self, lad: _Ladder, ts: float) -> None:
         if lad.sim.placements > lad.placed:
             append_placements(self.csv_path, lad.name, ts, lad.sim.placements - lad.placed)
+            if self.stats is not None:
+                self.stats.add_placements(lad.name, lad.sim.placements - lad.placed)
             lad.placed = lad.sim.placements
 
     def _flush(self) -> None:
         for r in self.fills:
             append_csv(self.csv_path, r)
+            if self.stats is not None:
+                self.stats.add_fill(r)
             _log(format_fill(r, self.thin.quote_symbol))
         self.fills.clear()
 
 
-async def _make_runner(p: PairConfig, rpc: Rpc, csv_path: str, max_range: int) -> PairRunner:
+async def _make_runner(p: PairConfig, rpc: Rpc, csv_path: str, max_range: int, stats: Stats | None = None) -> PairRunner:
     thin = await chain.load_pool(rpc, p.name, p.thin, p.quote)
     ref = await chain.load_pool(rpc, p.name + " (基準)", p.ref, p.ref_quote)
     if thin.alt_symbol != ref.alt_symbol:
@@ -160,14 +172,14 @@ async def _make_runner(p: PairConfig, rpc: Rpc, csv_path: str, max_range: int) -
         f"{p.name}: {thin.alt_symbol}/{thin.quote_symbol} 手数料 {thin.fee / 1e4:.2f}% に置く。"
         f"基準は {ref.alt_symbol}/{ref.quote_symbol} 手数料 {ref.fee / 1e4:.2f}% ({p.chain})。置き方: {variants}"
     )
-    return PairRunner(p, rpc, thin, ref, csv_path, max_range)
+    return PairRunner(p, rpc, thin, ref, csv_path, max_range, stats)
 
 
 class Fleet:
     """動いている組の全体。設定の読み直しで、組を足す・外す・置き方を変える"""
 
-    def __init__(self, csv_path: str) -> None:
-        self.csv_path = csv_path
+    def __init__(self, csv_path: str, stats: Stats | None = None) -> None:
+        self.csv_path, self.stats = csv_path, stats
         self.http = RetryHttp(UrllibHttp(timeout=15))
         self.rpcs: dict[str, Rpc] = {}
         self.urls: dict[str, str] = {}
@@ -194,7 +206,7 @@ class Fleet:
                 for note in self.runners[name].apply(p):
                     _log(f"{name}: {note}")
                 continue
-            r = await _make_runner(p, self._rpc(cfg, p.chain), self.csv_path, cfg.max_block_range)
+            r = await _make_runner(p, self._rpc(cfg, p.chain), self.csv_path, cfg.max_block_range, self.stats)
             if live:
                 r.cursor = await head(r)
                 await r.seed(r.cursor)
@@ -219,13 +231,17 @@ def _gas_from_config(cfg: LadderConfig) -> dict[str, float]:
 
 async def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m tbf.wickladder")
-    ap.add_argument("command", choices=["check", "run", "backfill", "report"])
+    ap.add_argument("command", choices=["check", "run", "backfill", "report", "config"])
     ap.add_argument("--config", default=os.environ.get("WICKLADDER_CONFIG", "wickladder.toml"))
     ap.add_argument("--csv", default=None, help="結果の CSV (既定: run は data/wickladder.csv、backfill は data/wickladder_backfill.csv)")
     ap.add_argument("--hours", type=float, default=24)
     ap.add_argument("--blocks", type=int, default=50_000, help="backfill でさかのぼるブロック数 (組ごと)")
     ap.add_argument("--pair", action="append", default=[], help="この組だけ (名前。何個でも)")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="パラメータの上書き")
+    ap.add_argument(
+        "--metrics-port", type=int, default=int(os.environ.get("WICKLADDER_METRICS_PORT") or 0),
+        help="run のとき、この番号で 127.0.0.1:<port>/metrics を出す (Grafana 用。0 なら出さない)",
+    )
     a = ap.parse_args(argv)
 
     overrides = dict(s.split("=", 1) for s in a.set)
@@ -250,13 +266,17 @@ async def main(argv: list[str]) -> int:
         # 集計は設定が無くても出す (ガス代の見積もりだけ省く)
         print(f"設定が読めないので、ガス代の見積もりを省く: {e}", file=sys.stderr)
         cfg = None
+    if a.command == "config":
+        print(f"{a.config}: OK ({', '.join(p.name for p in cfg.pairs)})")
+        return 0
     if a.command == "report":
         since = time.time() - a.hours * 3600
         gas = _gas_from_config(cfg) if cfg else {}
         print(build_report(read_csv(csv_path, since), read_placements(csv_path, since), gas))
         return 0
 
-    fleet = Fleet(csv_path)
+    # run では、損益などの累計を CSV から読み直して続きから数える (Grafana 用)
+    fleet = Fleet(csv_path, Stats.load(csv_path) if a.command == "run" else None)
     try:
         await fleet.apply(cfg, live=False)
     except Exception as e:  # noqa: BLE001
@@ -290,6 +310,10 @@ async def main(argv: list[str]) -> int:
         r.cursor = await head(r)
         await r.seed(r.cursor)
     mtime = Path(a.config).stat().st_mtime
+    server = None
+    if a.metrics_port:
+        server = await serve(a.metrics_port, lambda: metrics.render(fleet, fleet.stats))
+        _log(f"数字を http://127.0.0.1:{a.metrics_port}/metrics に出す")
     _log(f"paper run started: {', '.join(fleet.runners)} every {cfg.poll_interval_sec}s -> {csv_path} (設定 {a.config} は書き換えると読み直す)")
     while not stop.is_set():
         try:
@@ -303,11 +327,14 @@ async def main(argv: list[str]) -> int:
                 await fleet.apply(load(), live=True)
                 _log(f"設定を読み直した: {', '.join(fleet.runners)}")
             except Exception as e:  # noqa: BLE001
+                fleet.stats.reload_errors += 1
                 _log(f"設定を読み直せなかったので、前の設定のまま続ける: {type(e).__name__}: {e}")
         for name, r in list(fleet.runners.items()):
             try:
                 await r.catch_up(await head(r))
+                r.last_ok = time.time()
             except Exception as e:  # noqa: BLE001
+                r.errors += 1
                 _log(f"{name}: {type(e).__name__}: {e}")
         try:
             await asyncio.wait_for(stop.wait(), timeout=fleet.cfg.poll_interval_sec)
@@ -315,6 +342,8 @@ async def main(argv: list[str]) -> int:
             pass
     # 持っている約定を今の値段で外して記録してから止まる
     fleet.close()
+    if server is not None:
+        server.close()
     _log("stopped")
     return 0
 

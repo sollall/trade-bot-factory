@@ -168,7 +168,7 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
 
 ## 常駐の道具 (`deploy/services/`)
 
-bot (`bots/`) のほかに、ずっと動かしておく道具 (OKX DEX の指値 `okxlimit` など) も、**main に入れるだけでサーバーで起動し、
+bot (`bots/`) のほかに、ずっと動かしておく道具 (OKX DEX の指値 `okxlimit`、DEX の指値のペーパー運用 `wickladder` など) も、**main に入れるだけでサーバーで起動し、
 Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/services/*.service` を全部入れて起動するためです。
 
 - 足す: `deploy/services/<名前>.service` を置く。消す: そのファイルを消す (次の更新で止めて外します)
