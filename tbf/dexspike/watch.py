@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -29,6 +30,10 @@ from tbf.okxlimit.client import iso_timestamp, sign_request
 BASE_URL = "https://web3.okx.com"
 CANDLES_PATH = "/api/v6/dex/market/candles"
 PAXG = "1:0x45804880de22913dafe09f4980848ece6ecbaf78"
+#: Solana の wSOL (包んだ SOL)。Solana のチェーン番号は 501
+WSOL = "501:So11111111111111111111111111111111111111112"
+_BASE58 = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
+_EVM = re.compile(r"0x[0-9a-fA-F]{40}")
 #: 何秒ごとに取りに行くか。無料枠 (月 10 万回) に収めるには 27 秒以上
 POLL_SEC = 30.0
 #: 1 回に取れる本数の上限 (OKX の決まり)
@@ -174,9 +179,18 @@ class OkxError(Exception):
     pass
 
 
+def valid_token(token: str) -> bool:
+    """チェーン番号:コントラクト。0x... (Ethereum など) か、Solana のミントのアドレス (base58)"""
+    chain, _, addr = token.partition(":")
+    return chain.isdigit() and bool(_EVM.fullmatch(addr) or _BASE58.fullmatch(addr))
+
+
 def candles_query(token: str, limit: int) -> str:
     chain, addr = token.split(":", 1)
-    q = {"chainIndex": chain, "tokenContractAddress": addr.lower(), "bar": "1s", "limit": str(limit)}
+    # 0x... は小文字にそろえる。Solana のアドレスは大文字と小文字で別物なので、そのまま送る
+    if addr.startswith("0x"):
+        addr = addr.lower()
+    q = {"chainIndex": chain, "tokenContractAddress": addr, "bar": "1s", "limit": str(limit)}
     return CANDLES_PATH + "?" + urlencode(q)
 
 

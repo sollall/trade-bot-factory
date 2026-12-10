@@ -16,7 +16,10 @@ REST の `GET /api/v6/dex/market/candles?bar=1s` は無料枠 (Basic API で月 
 export OKX_API_KEY=...  OKX_SECRET_KEY=...  OKX_PASSPHRASE=...   # okxlimit と同じキー
 uv run python -m tbf.dexspike                          # Ctrl-C まで
 uv run python -m tbf.dexspike --threshold 0.5 --hours 24
+uv run python -m tbf.dexspike --token 501:So11111111111111111111111111111111111111112 --threshold 1   # Solana の wSOL を 1% で
 ```
+
+`--token` は `チェーン番号:コントラクト`。Ethereum などは `1:0x...`、Solana は `501:ミントのアドレス`。見られるのは 1 度に 1 つです。
 
 1 秒足は全部 `data/dex_spike/<token>_1s.jsonl` に、拾ったものは `<token>_spikes.jsonl` に残ります。
 
@@ -46,6 +49,8 @@ Prometheus は 1 分に 1 回しか数字を集めないので、1 秒足その�
 常駐では 1 秒足を全部は書きません (1 日 8MB ほどになるので)。拾ったものは `/var/lib/trade-bot-dexspike/` に残ります。
 
 ## まだ確かめていないこと
+
+- Solana のトークン (wSOL など) で 1 秒足が返ってくるか。アドレスの形は通るようにしたが、本物のキーでは未確認
 
 - 本物のキーで REST の 1 秒足 (`bar=1s`) が返ってくるか。公式文書 (https://web3.okx.com/onchainos/dev-docs/market/market-candlesticks) には 1s が載っている
 - 返ってくる足の並び順 (文書に書いていない)。取ったあとで古い順に並べ直しているので、どちらでも動く
