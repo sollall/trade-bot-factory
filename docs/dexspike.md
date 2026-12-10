@@ -5,7 +5,7 @@ OKX DEX の REST API で 1 秒足を 30 秒ごとにまとめて取り、1 秒�
 最初は WebSocket で受けていましたが、OKX DEX の WebSocket は Market API の有料プラン (月 99 ドルから) が要り、無料のキーでは `60036 WebSocket access requires an active Market API subscription.` で断られるのでやめました。
 REST の `GET /api/v6/dex/market/candles?bar=1s` は無料枠 (Basic API で月 10 万回) で使えます。1 回で直近 70 本 (70 秒分) を取るので、30 秒ごとでも 1 秒足は取りこぼしません。30 秒ごとで月 9 万回ほどです。
 **`DEXSPIKE_POLL_SEC` を 27 秒より短くすると無料枠を超えます。** 取れないときは間を 10 分まで空けて取り直します (落ちません)。
-既定で見るのは Ethereum の PAXG (ゴールド) です。
+手元で何も指定しないときに見るのは Ethereum の PAXG (ゴールド) です。サーバーで見るものは下の「VPS で常駐」のとおり、リポジトリに書いてあります。
 
 見えたヒゲを実際に拾いに行くのは okxlimit の `[[books]]` です (`docs/okxlimit.md` の「ヒゲを拾い続ける」)。dexspike は拾う側には使われていません
 (指値は置きっぱなしなので、1 秒足が届く速さは拾えるかどうかに関係しません)。
@@ -35,6 +35,11 @@ journalctl -u dexspike -f                  # 「取れた」「動いた …」�
 ```
 
 秘密鍵 (`OKXLIMIT_PRIVATE_KEY`) は写しません。見るだけなので要りません。
+
+**見るトークンと拾う大きさ**は `deploy/services/dexspike.service` の `DEXSPIKE_TOKEN` / `DEXSPIKE_THRESHOLD` に書いてあります (いまは Solana の wSOL を 1%)。
+ここを変えて main に入れれば、サーバーは自動で切り替わります。サーバーで手を動かす必要はありません。
+`/etc/trade-bot/dexspike.env` に同じ名前の行を書くと、そちらが優先されます。**その行が残っていると main を変えても切り替わらない**ので、
+自動に任せるなら行頭に `#` を付けておきます。
 
 Grafana のダッシュボード「trade-bot-factory 検証」の「dexspike」の欄に出ます。
 

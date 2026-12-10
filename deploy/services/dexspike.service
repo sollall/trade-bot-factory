@@ -14,7 +14,12 @@ Wants=network-online.target
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-# OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE / DEXSPIKE_THRESHOLD / DEXSPIKE_TOKEN / DEXSPIKE_POLL_SEC (root だけ読める)
+# 見るトークンと拾う大きさ (%)。ここを変えて main に入れれば、サーバーは自動で切り替わる (更新のたびに入れ直して再起動するので)。
+# いまは Solana の wSOL を 1% で。Ethereum の PAXG に戻すなら 1:0x45804880de22913dafe09f4980848ece6ecbaf78
+Environment=DEXSPIKE_TOKEN=501:So11111111111111111111111111111111111111112
+Environment=DEXSPIKE_THRESHOLD=1
+# OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE (root だけ読める)。
+# ここに DEXSPIKE_TOKEN / DEXSPIKE_THRESHOLD / DEXSPIKE_POLL_SEC を書くと、上の行よりそちらが優先される (このサーバーだけ変えたいとき)
 EnvironmentFile=/etc/trade-bot/dexspike.env
 # 拾った瞬間の記録はコードの外に置く。更新しても消えない。1 秒足を全部は書かない (1 日 8MB ほどになるので)
 Environment=DEXSPIKE_OUT=/var/lib/trade-bot-dexspike
