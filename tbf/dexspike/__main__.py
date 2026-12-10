@@ -2,6 +2,7 @@
 OKX DEX の 1 秒足を REST で数十秒ごとにまとめて取り、1 秒で大きく動いた瞬間を拾う。見るだけで発注はしない
   python -m tbf.dexspike                                  PAXG (Ethereum) を 2% で、Ctrl-C まで
   python -m tbf.dexspike --threshold 0.5 --hours 24
+  python -m tbf.dexspike --token 501:So11111111111111111111111111111111111111112 --threshold 1     Solana の wSOL を 1% で
   python -m tbf.dexspike --poll-sec 30                    30 秒ごとに取りに行く (既定。27 秒より短いと無料枠の月 10 万回を超える)
   python -m tbf.dexspike --metrics-port 8791             Grafana 用の数字を 127.0.0.1:8791/metrics に出す (常駐のとき)
   python -m tbf.dexspike --check                          設定と依存の確認だけ (つながない)
@@ -20,7 +21,7 @@ import time
 from pathlib import Path
 
 from tbf.dexspike import metrics
-from tbf.dexspike.watch import PAXG, POLL_SEC, Recorder, Status, _log, fetch_limit, run
+from tbf.dexspike.watch import PAXG, POLL_SEC, Recorder, Status, _log, fetch_limit, run, valid_token
 from tbf.http import UrllibHttp
 
 KEYS = ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE")
@@ -28,7 +29,7 @@ KEYS = ("OKX_API_KEY", "OKX_SECRET_KEY", "OKX_PASSPHRASE")
 
 def _parse(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m tbf.dexspike", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--token", default=os.environ.get("DEXSPIKE_TOKEN") or PAXG, help="チェーン番号:コントラクト (既定は Ethereum の PAXG)")
+    ap.add_argument("--token", default=os.environ.get("DEXSPIKE_TOKEN") or PAXG, help="チェーン番号:コントラクト (既定は Ethereum の PAXG。Solana は 501:ミントのアドレス)")
     ap.add_argument("--threshold", type=float, default=float(os.environ.get("DEXSPIKE_THRESHOLD") or 2.0), help="拾う動きの大きさ (%%)")
     ap.add_argument("--hours", type=float, default=0, help="この時間で止める (0 は止めるまで)")
     ap.add_argument("--out", default=os.environ.get("DEXSPIKE_OUT") or "data/dex_spike")
@@ -37,9 +38,8 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--poll-sec", type=float, default=float(os.environ.get("DEXSPIKE_POLL_SEC") or POLL_SEC), help="何秒ごとに取りに行くか")
     ap.add_argument("--check", action="store_true", help="設定と依存を確かめるだけ")
     a = ap.parse_args(argv)
-    chain, _, addr = a.token.partition(":")
-    if not (chain.isdigit() and addr.startswith("0x") and len(addr) == 42):
-        ap.error("--token は 1:0x... (チェーン番号:コントラクト) の形で")
+    if not valid_token(a.token):
+        ap.error("--token は 1:0x... か 501:So111... (チェーン番号:コントラクト) の形で")
     if a.threshold <= 0:
         ap.error("--threshold は正の数")
     if not 1 <= a.poll_sec <= 250:

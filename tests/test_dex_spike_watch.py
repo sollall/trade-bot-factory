@@ -140,3 +140,14 @@ def test_dashboard_and_alerts_use_existing_metrics():
     names = {n for e in exprs for n in re.findall(r"dexspike_[a-z0-9_]+", e)}
     src = (ROOT / "tbf/dexspike/metrics.py").read_text()
     assert len(names) > 5 and all(f'"{n}"' in src for n in names), names
+
+
+def test_solana_token_is_accepted_and_sent_as_is():
+    assert w.valid_token(w.PAXG) and w.valid_token(w.WSOL)
+    assert not w.valid_token("So11111111111111111111111111111111111111112")  # チェーン番号が無い
+    assert not w.valid_token("501:0x1234") and not w.valid_token("1:")
+    # Solana のアドレスは大文字と小文字で別物。小文字にしない
+    assert "tokenContractAddress=So11111111111111111111111111111111111111112" in w.candles_query(w.WSOL, 70)
+    assert "chainIndex=501" in w.candles_query(w.WSOL, 70)
+    # 0x... はこれまでどおり小文字にそろえる
+    assert "0xabcdef" in w.candles_query("1:0xABCDEF" + "0" * 34, 70)
