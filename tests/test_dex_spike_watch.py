@@ -134,7 +134,7 @@ def test_metrics_render(tmp_path):
 
 def test_dashboard_and_alerts_use_existing_metrics():
     """ダッシュボードとアラートが、metrics.py の出していない名前を使っていないか"""
-    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/trade-bots.json").read_text())
+    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/trade-bots-research.json").read_text())
     exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
     exprs.append((ROOT / "deploy/monitoring/prometheus/alerts.yml").read_text())
     names = {n for e in exprs for n in re.findall(r"dexspike_[a-z0-9_]+", e)}

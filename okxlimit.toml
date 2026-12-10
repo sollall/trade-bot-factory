@@ -10,8 +10,11 @@ state_path = "data/okxlimit_state.json"
 
 # 例: Ethereum で USDC 100 枚を売って PAXG を買う。1 PAXG = 3500 USDC 以下で買えるときだけ注文する
 # chain: 1 Ethereum / 56 BNB チェーン / 42161 Arbitrum / 8453 Base / 196 X Layer (Intent 注文が使えるのはこの 5 つ)
+# mode: "paper" (既定) は見張ってログと履歴を残すだけ。"live" と書いた指値だけが本当に注文する (秘密鍵が要る)。
+# 本番か paper かはここで決まる。サーバーの環境変数では切り替わらない。live にする PR のマージ = 本番の開始
 [[orders]]
 name = "buy-paxg"
+mode = "paper"
 chain = 1
 sell = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"   # USDC
 buy = "0x45804880de22913dafe09f4980848ece6ecbaf78"    # PAXG
@@ -28,3 +31,26 @@ slippage_percent = "0.5"
 # resting = true
 # 1 回の注文が生きている秒数 (OKX の上限 300)。切れたら見張りに戻り、また届けば出し直す
 expiration_sec = 180
+
+# ---- ヒゲを拾い続ける (docs/okxlimit.md の「ヒゲを拾い続ける」) ----
+# 相場より premium_percent だけ有利な値段の指値を、買いと売りの両側に置きっぱなしにする。値段は出し直すたびに相場に付いていく。
+# 約定しても終わらず、また置く。売るのは、この道具が買った分だけ。
+# 持ち高 (USDC 換算) が max_position を超えたら買いを止め、unwind_interval_sec ごとに unwind_slice ずつ今の値段で売って減らす。
+# unwind_to まで減ったら買いを再開する。指値の名前は paxg-buy / paxg-sell (reset・cancel はこの名前で)。
+# live にすると USDC と PAXG の両方の承認が要る (approve)
+[[books]]
+name = "paxg"
+mode = "paper"               # "live" にすると本当に注文する
+chain = 1
+base = "0x45804880de22913dafe09f4980848ece6ecbaf78"     # PAXG (拾うトークン)
+quote = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"    # USDC (払うトークン)
+base_decimals = 18
+quote_decimals = 6
+quote_amount = "100"         # 1 回に買う額 (USDC)
+premium_percent = "2"        # 相場から上下にこれだけ離して置く (dexspike の「拾う大きさ」と同じ 2%)
+max_position = "300"         # 持ち高がこの額を超えたら、買いを止めて解消を始める
+unwind_to = "150"            # ここまで減らす (書かなければ max_position の半分)
+unwind_slice = "50"          # 解消で 1 回に売る額
+unwind_interval_sec = 600    # 解消の間隔 (秒)
+slippage_percent = "0.5"     # 解消の売りで、見積もりからの余裕 (%)
+expiration_sec = 300         # 1 回の注文が生きている秒数。切れたら相場に合わせて出し直す

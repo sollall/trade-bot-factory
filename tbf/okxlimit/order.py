@@ -16,7 +16,7 @@ import json
 import os
 import tomllib
 from dataclasses import dataclass, field, replace
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, Decimal, localcontext
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -24,6 +24,8 @@ from tbf.okxlimit.client import FILLED, PENDING, RETRYABLE, STATUS_TEXT, OkxDex,
 from tbf.okxlimit.signer import Signer
 
 WATCH, SUBMITTED, UNSURE, FILLED_STATE, STOPPED_STATE = "watch", "submitted", "unsure", "filled", "stopped"
+#: 指値ごとの mode (okxlimit.toml)。本番か paper かは、ここ (コード) で決める
+PAPER, LIVE = "paper", "live"
 #: OKX の上限 (見積もりの expiration は最大 300 秒)
 MAX_EXPIRATION_SEC = 300
 #: 置きっぱなし (resting) の注文を OKX に断られたら、この秒数は置きっぱなしを試さない (その間はふつうに見張る)
@@ -32,6 +34,8 @@ REST_BACKOFF_SEC = 300
 HISTORY_KEY, HISTORY_KEEP = "_history", 50
 #: ドライランで「本番なら注文を出していた」ものの履歴。本物の履歴とは別に残す (本物を押し出さない・回数に数えない)
 DRY_HISTORY_KEY = "_dry_history"
+#: [[books]] の持ち高の帳簿
+BOOKS_KEY = "_books"
 #: 履歴の「結果」。出した直後は pending、通信が切れて出たか分からないものは unsure
 R_PENDING, R_UNSURE, R_FILLED, R_DRY_RUN = "pending", "unsure", "filled", "dry_run"
 # intent/order-status の status (tbf/okxlimit/client.py の STATUS_TEXT と同じ番号)
@@ -67,15 +71,37 @@ class OrderConfig:
     resting: bool = False
     # 売るトークンの桁数 (USDC = 6、WETH = 18)。書かなければ OKX に聞く。書いた値が OKX と違えば止まる
     sell_decimals: Optional[int] = None
+    # "live" なら本当に注文する。"paper" (既定) は見張ってログと履歴を残すだけで、署名も注文もしない。
+    # live にするのは、人間が明示的に指示したときだけ (CLAUDE.md)
+    mode: str = PAPER
+    # --- ここから下は [[books]] (tbf/okxlimit/book.py) が組み立てる指値だけが使う。[[orders]] には書けない ---
+    # 相場に付いていく指値: 見積もりの受取量より、これ (%) だけ多く受け取れるときだけ約定する。resting と組で使う。
+    # 基準は「今の見積もり」と「1 つ前の見積もり」の良い方。見積もりを取った瞬間だけ値段が飛んでいても、悪い指値にならない
+    premium_percent: Optional[Decimal] = None
+    # 今の値段で出す (持ち高の解消)。OKX の見積もりの最低受取量のまま出す。
+    # ただし 1 つ前の見積もりから jump_guard_percent より悪くなっていたら、その回は見送る (一瞬の下げで投げない)
+    at_market: bool = False
+    jump_guard_percent: Decimal = Decimal("1")
+    # 値段の向き。true なら売るトークン 1 枚で受け取る量 (min_price と同じ向き)
+    price_per_sold: bool = False
 
     def validate(self) -> None:
         if not self.name or self.name.startswith("_"):
             raise ValueError(f"orders の name は空や _ 始まりにしない ({self.name!r})")
         if self.sell_amount <= 0:
             raise ValueError(f"{self.name}: sell_amount は正の数")
-        limits = [x for x in (self.min_receive, self.max_price, self.min_price) if x is not None]
-        if len(limits) != 1 or limits[0] <= 0:
+        if self.mode not in (PAPER, LIVE):
+            raise ValueError(f"{self.name}: mode は \"paper\" か \"live\" ({self.mode!r})")
+        limits = [x for x in (self.min_receive, self.max_price, self.min_price, self.premium_percent) if x is not None]
+        if self.at_market:
+            if limits or self.resting:
+                raise ValueError(f"{self.name}: at_market に指値や resting は付けない")
+        elif len(limits) != 1 or limits[0] <= 0:
             raise ValueError(f"{self.name}: min_receive / max_price / min_price のうち 1 つだけを正の数で書く")
+        if self.premium_percent is not None and not self.resting:
+            raise ValueError(f"{self.name}: premium_percent は resting と組で使う")
+        if self.jump_guard_percent < 0:
+            raise ValueError(f"{self.name}: jump_guard_percent は 0 以上")
         if not 1 <= self.expiration_sec <= MAX_EXPIRATION_SEC:
             raise ValueError(f"{self.name}: expiration_sec は 1〜{MAX_EXPIRATION_SEC}")
         if not 0 <= Decimal(self.slippage_percent) <= 100:
@@ -94,9 +120,14 @@ class OrderConfig:
     def price(self, sell: Decimal, buy: Decimal) -> Optional[Decimal]:
         """売る量と受け取る量を「値段」に直す。向きは指値の書き方に合わせる:
         min_price (売りの指値) なら売るトークン 1 枚で受け取る量、ほかは買うトークン 1 枚に払う量"""
-        if self.min_price is not None:
+        if self.min_price is not None or self.price_per_sold:
             return buy / sell if sell else None
         return sell / buy if buy else None
+
+    @property
+    def follows_market(self) -> bool:
+        """指値が見積もりから決まる (premium_percent / at_market)"""
+        return self.at_market or self.premium_percent is not None
 
 
 @dataclass(frozen=True)
@@ -105,6 +136,13 @@ class Config:
     orders: list[OrderConfig]
     poll_interval_sec: float = 10.0
     state_path: str = "data/okxlimit_state.json"
+    # [[books]]: 相場に付いていく指値を両側に置き、持ち高が偏ったら少しずつ解消する (tbf/okxlimit/book.py の BookConfig)
+    books: tuple = ()
+
+    @property
+    def live_names(self) -> list[str]:
+        """mode = "live" の指値と book の名前"""
+        return [x.name for x in (*self.orders, *self.books) if x.mode == LIVE]
 
 
 def load_config(path: str | Path) -> Config:
@@ -126,20 +164,26 @@ def load_config(path: str | Path) -> Config:
             allow_commission=bool(o.get("allow_commission", False)),
             resting=bool(o.get("resting", False)),
             sell_decimals=int(o["sell_decimals"]) if "sell_decimals" in o else None,
+            mode=str(o.get("mode", PAPER)),
             **num,
         )
         oc.validate()
         orders.append(oc)
-    if not orders:
-        raise ValueError("[[orders]] が無い")
-    if len({o.name for o in orders}) != len(orders):
-        raise ValueError("orders の name は重ならないようにする")
+    from tbf.okxlimit.book import parse_books  # ここで読む (book.py がこのファイルを使うので)
+
+    books = parse_books(raw.get("books", []))
+    if not orders and not books:
+        raise ValueError("[[orders]] も [[books]] も無い")
+    names = [o.name for o in orders] + [n for b in books for n in b.leg_names]
+    if len(set(names)) != len(names):
+        raise ValueError("orders と books の name は重ならないようにする (books は <name>-buy / <name>-sell を使う)")
     return Config(
         wallet=wallet,
         orders=orders,
         poll_interval_sec=float(raw.get("poll_interval_sec", 10.0)),
         # VPS では systemd が書き込める場所を環境変数で渡す (deploy/services/okxlimit.service)
         state_path=os.environ.get("OKXLIMIT_STATE_PATH") or raw.get("state_path", "data/okxlimit_state.json"),
+        books=tuple(books),
     )
 
 
@@ -199,14 +243,41 @@ def _num(x: Optional[Decimal]) -> Optional[float]:
     return None if x is None else float(f"{x:.8g}")
 
 
-def read_quote(cfg: OrderConfig, quote: dict, sell_raw: int) -> Look:
+def need_from_market(cfg: OrderConfig, quoted_raw: int, sell_raw: int, prev: Optional["Look"]) -> int:
+    """相場に付いていく指値 (premium_percent / at_market) の、受け取りたい量の下限。
+    prev は 1 つ前の見積もり。売る量が違ってもよいように、売る量あたりの受取量で比べる"""
+    with localcontext() as ctx:
+        ctx.prec = 80
+        fresh = Decimal(quoted_raw)
+        old = Decimal(prev.quoted_raw) * sell_raw / prev.sell_raw if prev is not None and prev.sell_raw else None
+        if cfg.premium_percent is not None:
+            ref = max(fresh, old) if old is not None else fresh
+            need = ref * (1 + cfg.premium_percent / 100)
+        else:
+            slip = 1 - Decimal(cfg.slippage_percent) / 100
+            # OKX が付けた余裕 (slippage) が頼んだ通りか。少しの丸めは許す
+            need = fresh * slip * Decimal("0.999")
+            if old is not None:
+                need = max(need, old * (1 - cfg.jump_guard_percent / 100) * slip)
+        return max(1, int(need.to_integral_value(rounding=ROUND_CEILING)))
+
+
+def read_quote(cfg: OrderConfig, quote: dict, sell_raw: int, prev: Optional["Look"] = None) -> Look:
     ft, tt = quote["fromToken"], quote["toToken"]
     sd, bd = int(ft["decimal"]), int(tt["decimal"])
+    quoted_raw = int(quote["toTokenAmount"])
+    if cfg.follows_market:
+        if quoted_raw <= 0 or sell_raw <= 0:
+            # 見積もりが基準そのものなので、空の見積もりからは指値を作らない
+            raise ValueError(f"{cfg.name}: 見積もりの受取量が 0。基準にできない")
+        need_raw = need_from_market(cfg, quoted_raw, sell_raw, prev)
+    else:
+        need_raw = to_raw(cfg.min_receive_amount(), bd, round_up=True)
     return Look(
         sell_raw=sell_raw,
         signed_min_raw=int(quote["signData"]["message"]["toTokenAmount"]),
-        quoted_raw=int(quote["toTokenAmount"]),
-        need_raw=to_raw(cfg.min_receive_amount(), bd, round_up=True),
+        quoted_raw=quoted_raw,
+        need_raw=need_raw,
         sell_decimals=sd,
         buy_decimals=bd,
         sell_symbol=ft.get("tokenSymbol", "?"),
@@ -269,6 +340,15 @@ class StateStore:
         self.data[name] = fields
         self._save()
 
+    # --- [[books]] の持ち高の帳簿 (tbf/okxlimit/book.py) ---
+
+    def book(self, name: str) -> dict:
+        return dict(self.data.get(BOOKS_KEY, {}).get(name, {}))
+
+    def put_book(self, name: str, **fields) -> None:
+        self.data.setdefault(BOOKS_KEY, {})[name] = fields
+        self._save()
+
     # --- 出した注文の履歴 (指値ごとに新しい方から HISTORY_KEEP 件)。reset しても消さない ---
     # dry=True はドライランの「本番なら出していた」履歴。本物とは別の棚で、通し番号も別
 
@@ -318,6 +398,8 @@ class Engine:
     _sell_decimals: Optional[int] = field(default=None, repr=False)
     # 最後に取れた見積もりと、その時刻 (tbf/okxlimit/metrics.py が Grafana に出す)
     last_look: Optional[Look] = field(default=None, repr=False)
+    # その 1 つ前の見積もり。相場に付いていく指値の基準に使う
+    prev_look: Optional[Look] = field(default=None, repr=False)
     last_quote_at: Optional[float] = field(default=None, repr=False)
     errors: int = field(default=0, repr=False)
     # ドライランで指値に届いている間 True。届いた瞬間だけ履歴に書くため (届いている間ずっと書くと履歴が埋まる)
@@ -348,30 +430,47 @@ class Engine:
         if int(quote["fromToken"]["decimal"]) != self._sell_decimals:
             # 桁を間違えると売る量が桁違いになる。OKX の返事と合わないなら進まない
             raise ValueError(f"{c.name}: 売るトークンの桁数が合わない (設定 {self._sell_decimals} / OKX {quote['fromToken']['decimal']})")
-        look = read_quote(c, quote, sell_raw)
+        self.prev_look = self.last_look
+        look = read_quote(c, quote, sell_raw, self.prev_look)
         self.last_look, self.last_quote_at = look, self.clock()
         return quote, look
 
     async def step(self) -> None:
         """1 回ぶん進める。例外は呼び出し側で記録して、次の回にやり直す"""
-        st = self.state
-        if st["state"] in (FILLED_STATE, STOPPED_STATE):
+        was_submitted = self.state["state"] == SUBMITTED
+        if not await self.settle():
             return
+        # 置きっぱなしは、切れたらすぐ出し直す (次の回まで待つと、その間が空く)
+        if was_submitted and not self.cfg.resting:
+            return
+        await self._watch()
+
+    async def settle(self) -> bool:
+        """出ている注文の結果を見るだけで、新しくは出さない。新しく出してよい状態 (見張り) なら True"""
+        st = self.state
         if st["state"] == UNSURE:
             if self.clock() <= st["valid_to"] + 30:
-                return
+                return False
             self.log(f"{self.cfg.name}: 出せたか分からなかった注文の期限が過ぎた。見張りに戻る")
             self.store.put(self.cfg.name, state=WATCH)
         elif st["state"] == SUBMITTED:
             await self._follow(st)
-            # 置きっぱなしは、切れたらすぐ出し直す (次の回まで待つと、その間が空く)
-            if not (self.cfg.resting and self.state["state"] == WATCH):
-                return
-        await self._watch()
+        return self.state["state"] == WATCH
 
     async def _watch(self) -> None:
         c = self.cfg
         quote, look = await self._quote()
+        if c.follows_market and self.prev_look is None:
+            # 見積もり 1 回だけを基準にしない。取った瞬間だけ値段が飛んでいると、悪い指値を置いてしまう
+            self.log(f"{c.name}: 基準の値段を取った。次の回から出す  {look.text()}")
+            return
+        if c.follows_market:
+            # 1 つ前の見積もりから大きく動いていたら、どちらかがおかしいかもしれない。この回は出さず、次の回に見直す
+            prev = self.prev_look
+            move = abs(Decimal(look.quoted_raw) * prev.sell_raw / (Decimal(prev.quoted_raw) * look.sell_raw) - 1) * 100
+            if move > c.jump_guard_percent:
+                self.log(f"{c.name}: 値段が前の見積もりから {move:.2f}% 動いた。この回は見送る  {look.text()}")
+                return
         resting = False
         if not look.hit:
             self._dry_hit = False
@@ -421,7 +520,8 @@ class Engine:
             self.store.record(c.name, uid="", result=R_UNSURE, **entry)
             raise
         self.store.record(c.name, uid=uid, result=R_PENDING, **entry)
-        self.store.put(c.name, state=SUBMITTED, order_uid=uid, valid_to=valid_to)
+        # sell_raw / min_raw は [[books]] の帳簿が使う (約定したら、売った量と最低でも受け取った量)
+        self.store.put(c.name, state=SUBMITTED, order_uid=uid, valid_to=valid_to, sell_raw=look.sell_raw, min_raw=look.signed_min_raw)
         self.log(f"{c.name}: {'指値で置きっぱなしの注文を出した' if resting else '注文を出した'}  {look.text()}  orderUid {uid}")
 
     async def _follow(self, st: dict) -> None:
@@ -432,7 +532,10 @@ class Engine:
         if status not in PENDING:
             self.store.close(c.name, uid, result=RESULT_OF_STATUS.get(status, f"status_{status}"), closed_at=round(self.clock(), 3))
         if status == FILLED:
-            self.store.put(c.name, state=FILLED_STATE, order_uid=uid, sold=res.get("fromTokenAmount"), bought=res.get("toTokenAmount"))
+            self.store.put(
+                c.name, state=FILLED_STATE, order_uid=uid, sold=res.get("fromTokenAmount"), bought=res.get("toTokenAmount"),
+                sell_raw=st.get("sell_raw"), min_raw=st.get("min_raw"),
+            )
             self.log(f"{c.name}: 約定  売り {res.get('fromTokenAmount')} / 受取 {res.get('toTokenAmount')}  orderUid {uid}")
         elif status in PENDING:
             self.log(f"{c.name}: {text}  orderUid {uid}")

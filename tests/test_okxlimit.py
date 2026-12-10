@@ -565,12 +565,13 @@ def test_real_eip712_signature_recovers_to_signer():
 
 
 def _value(text: str, name: str, **labels) -> float:
-    lab = ",".join(f'{k}="{v}"' for k, v in labels.items())
-    key = f"{name}{{{lab}}}" if lab else name
+    """その名前で、渡したラベルを全部持つ行の値 (mode など、ほかのラベルが付いていてもよい)"""
+    want = [f'{k}="{v}"' for k, v in labels.items()]
     for line in text.splitlines():
-        if line.startswith(key + " "):
+        head = line.split(" ")[0]
+        if (head == name or head.startswith(name + "{")) and all(w in head for w in want):
             return float(line.split()[-1])
-    raise KeyError(key)
+    raise KeyError((name, labels))
 
 
 async def test_metrics_show_state_gap_and_errors(tmp_path):

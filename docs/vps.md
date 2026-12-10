@@ -95,8 +95,16 @@ sudo docker compose -f docker-compose.vps.yml up -d
 ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (admin / 上のパスワード)
 ```
 
-ダッシュボード「trade-bot-factory」が最初から入っています。数字が出るまで 1〜2 分かかります。
-OKX DEX の指値 (okxlimit) と、DEX の 1 秒の動き (dexspike) の欄も同じダッシュボードにあります (`docs/okxlimit.md`・`docs/dexspike.md`)。
+ダッシュボードは 3 ページあり、最初から入っています (フォルダ「trade-bot-factory」。右上の「ページ」から行き来できます)。数字が出るまで 1〜2 分かかります。
+
+| ページ | 出るもの |
+|---|---|
+| trade-bot-factory 本番 (live) | live の bot と、`mode = "live"` の okxlimit の指値。お金が動いているものだけ |
+| trade-bot-factory paper | paper の bot と、`mode = "paper"` の okxlimit の指値。パネルは本番と同じ |
+| trade-bot-factory 検証 (見るだけの道具) | 注文しない道具: wickladder・dexspike |
+
+本番と paper のパネルは同じでなければなりません (テストが見ています)。直すときは `trade-bots.json` と `trade-bots-paper.json` の両方を直します。
+ページを分ける前のブックマーク (`/d/trade-bot-factory`) は、本番のページを開きます。
 Prometheus と Grafana のコンテナそのもの (`docker-compose.vps.yml` の版など) を変えたときだけは、手で `up -d` し直します
 (更新は、動いている Prometheus に読み直しの合図を送るだけで、コンテナを起動・作り直しはしません)。
 Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。出先から見たいときは次の節。

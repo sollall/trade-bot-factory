@@ -119,7 +119,7 @@ DB (sqlite) をバックアップから戻すと、その後の約定記録も�
 Prometheus (収集・保存) + Grafana (ダッシュボード) を bot と同じサーバーに docker compose で置きます。
 手順は [vps.md](vps.md) の「Grafana で見る」。どちらも `127.0.0.1` にだけ公開します。
 
-- Grafana: ダッシュボード「trade-bot-factory」が自動で入る。
+- Grafana: ダッシュボードが 3 ページ (本番 / paper / 検証) 自動で入る (`docs/vps.md`)。
   資産・リターン・ドローダウン・持ち高・連敗数・停止中の bot・エラー・管理外の持ち高・tick の遅れ・動いている build
   - いちばん下の行「外からの通知で動く bot」: 届いた通知 (件数・最後からの経過・一覧)、見張り中の銘柄と見た日足の本数、
     買わなかった理由。出どころは `/metrics` の `tbf_bot_signals_24h`・`tbf_signal_timestamp_seconds`・

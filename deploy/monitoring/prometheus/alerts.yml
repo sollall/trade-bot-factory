@@ -84,6 +84,29 @@ groups:
         annotations:
           summary: "okxlimit の {{ $labels.order }} が約定しました"
 
+      # ---- [[books]] (相場に付いていく指値。docs/okxlimit.md の「ヒゲを拾い続ける」) ----
+      - alert: OkxlimitBookQuoteStale
+        # 注文が出ている間 (最長 300 秒) は見積もりを取らないので、15 分で見る
+        expr: (time() - okxlimit_book_last_quote_timestamp_seconds) > 900
+        for: 5m
+        annotations:
+          summary: "okxlimit の {{ $labels.book }} が 15 分以上見積もりを取れていません"
+
+      - alert: OkxlimitBookErrors
+        expr: increase(okxlimit_book_errors_total[15m]) >= 5
+        annotations:
+          summary: "okxlimit の {{ $labels.book }} で直近 15 分に {{ $value }} 回エラー"
+
+      - alert: OkxlimitBookFilled
+        expr: increase(okxlimit_book_fills_total[10m]) > 0
+        annotations:
+          summary: "okxlimit の {{ $labels.book }} が約定しました ({{ $labels.kind }})"
+
+      - alert: OkxlimitBookUnwinding
+        expr: okxlimit_book_unwinding == 1
+        annotations:
+          summary: "okxlimit の {{ $labels.book }} は持ち高が上限を超え、買いを止めて解消しています"
+
   - name: wickladder
     rules:
       - alert: WickladderStale

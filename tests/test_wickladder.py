@@ -395,7 +395,7 @@ def test_dashboard_uses_only_metrics_that_exist():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots.json").read_text())
+    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots-research.json").read_text())
     row = next(p for p in d["panels"] if p["type"] == "row" and "wickladder" in p["title"])
     below = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
     end = min((p["gridPos"]["y"] for p in below if p["type"] == "row"), default=float("inf"))
