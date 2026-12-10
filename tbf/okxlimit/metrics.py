@@ -6,9 +6,9 @@ okxlimit の数字を Prometheus の形式で出す (Grafana で見る。deploy/
 from __future__ import annotations
 
 import time
-from typing import Callable
+from typing import Callable, Sequence
 
-from tbf.okxlimit.order import FILLED_STATE, STOPPED_STATE, SUBMITTED, UNSURE, WATCH, Engine, from_raw, prices
+from tbf.okxlimit.order import FILLED_STATE, LIVE, PAPER, STOPPED_STATE, SUBMITTED, UNSURE, WATCH, Engine, from_raw, prices
 from tbf.promtext import serve  # noqa: F401  (__main__ とテストがここから使う)
 
 STATES = (WATCH, SUBMITTED, UNSURE, FILLED_STATE, STOPPED_STATE)
@@ -19,7 +19,8 @@ def _esc(v: str) -> str:
 
 
 def render(
-    engines: list[Engine], send: bool, poll_interval_sec: float, now: Callable[[], float] = time.time, configured: bool = True
+    engines: list[Engine], send: bool, poll_interval_sec: float, now: Callable[[], float] = time.time, configured: bool = True,
+    books: Sequence = (),
 ) -> str:
     lines: list[str] = []
 
@@ -32,14 +33,16 @@ def render(
 
     metric("okxlimit_up", "okxlimit が動いている", "gauge", [({}, 1)])
     metric("okxlimit_configured", "1 なら API キーがある。0 は鍵待ち (何もしていない)", "gauge", [({}, 1 if configured else 0)])
-    metric("okxlimit_send_enabled", "1 なら本当に注文する。0 はドライラン", "gauge", [({}, 1 if send else 0)])
+    metric("okxlimit_send_enabled", "1 なら本当に注文する指値 (mode = live) が 1 つ以上ある。0 は全部 paper", "gauge", [({}, 1 if send else 0)])
     metric("okxlimit_poll_interval_seconds", "見積もりを見に行く間隔", "gauge", [({}, poll_interval_sec)])
     metric("okxlimit_scrape_timestamp_seconds", "この数字を作った時刻", "gauge", [({}, round(now(), 3))])
 
     state_rows, info_rows, signed, limit, quoted, gap, last, errs = [], [], [], [], [], [], [], []
     p_limit, p_signed, p_quoted, sub_total, subs = [], [], [], [], []
+    legs = {id(e) for b in books for e in b.engines}
     for e in engines:
-        o = {"order": e.cfg.name}
+        # mode は「今ほんとうに注文するか」。Grafana は本番と paper でページを分ける (deploy/monitoring/grafana/dashboards/)
+        o = {"order": e.cfg.name, "mode": LIVE if e.signer is not None else PAPER}
         cur = e.state["state"]
         state_rows += [({**o, "state": s}, 1 if s == cur else 0) for s in STATES]
         errs.append((o, e.errors))
@@ -67,7 +70,8 @@ def render(
         for rows, v in ((p_limit, pr.limit), (p_signed, pr.signed), (p_quoted, pr.quoted)):
             if v is not None:
                 rows.append((o, float(v)))
-        if e.last_quote_at is not None:
+        # books の指値は、わざと休むことがある (解消中の買い・持ち高が無いときの売り)。見積もりの時刻は book ごとに出す
+        if e.last_quote_at is not None and id(e) not in legs:
             last.append((o, round(e.last_quote_at, 3)))
 
     metric("okxlimit_order_state", "指値の状態 (今の状態だけ 1)", "gauge", state_rows)
@@ -88,4 +92,34 @@ def render(
     )
     metric("okxlimit_order_last_quote_timestamp_seconds", "最後に見積もりが取れた時刻", "gauge", last)
     metric("okxlimit_order_errors_total", "起動してからのエラーの回数", "counter", errs)
+
+    # [[books]] (tbf/okxlimit/book.py): 持ち高と損益。額は quote (払うトークン) の枚数
+    b_base, b_value, b_price, b_pnl, b_spent, b_got, b_unw, b_max, b_fills, b_errs, b_last = [], [], [], [], [], [], [], [], [], [], []
+    for b in books:
+        o, s = {"book": b.cfg.name, "mode": LIVE if b.buy.signer is not None else PAPER}, b.snapshot()
+        b_base.append((o, float(s["base"])))
+        b_spent.append((o, float(s["spent"])))
+        b_got.append((o, float(s["got"])))
+        b_unw.append((o, 1 if s["unwinding"] else 0))
+        b_max.append((o, float(b.cfg.max_position)))
+        b_errs.append((o, b.errors))
+        quoted_at = [e.last_quote_at for e in b.engines if e.last_quote_at is not None]
+        if quoted_at:
+            b_last.append((o, round(max(quoted_at), 3)))
+        b_fills += [({**o, "kind": k}, int(s["fills"].get(k, 0))) for k in ("buy", "spike", "unwind")]
+        for rows, key in ((b_value, "value"), (b_price, "price"), (b_pnl, "pnl")):
+            if s[key] is not None:
+                rows.append((o, float(s[key])))
+    if books:
+        metric("okxlimit_book_position_base", "持ち高 (この道具が買って、まだ売っていない枚数)", "gauge", b_base)
+        metric("okxlimit_book_position_value", "持ち高を今の値段で quote に直したもの", "gauge", b_value)
+        metric("okxlimit_book_max_position", "持ち高の上限 (超えたら買いを止めて解消する)", "gauge", b_max)
+        metric("okxlimit_book_price", "今の値段 (base 1 枚 = quote 何枚)", "gauge", b_price)
+        metric("okxlimit_book_unwinding", "1 なら持ち高を解消している (買いは止めている)", "gauge", b_unw)
+        metric("okxlimit_book_spent_total", "買いに払った quote の合計", "counter", b_spent)
+        metric("okxlimit_book_received_total", "売って受け取った quote の合計 (最低受取量で数える)", "counter", b_got)
+        metric("okxlimit_book_pnl", "損益 = 受け取った - 払った + 残りの持ち高の今の値打ち", "gauge", b_pnl)
+        metric("okxlimit_book_fills_total", "約定した回数。kind: buy = 買い、spike = 上のヒゲで売り、unwind = 解消の売り", "counter", b_fills)
+        metric("okxlimit_book_last_quote_timestamp_seconds", "最後に見積もりが取れた時刻 (2 本の指値の新しい方)", "gauge", b_last)
+        metric("okxlimit_book_errors_total", "起動してからのエラーの回数", "counter", b_errs)
     return "\n".join(lines) + "\n"

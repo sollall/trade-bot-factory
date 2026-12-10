@@ -1,0 +1,57 @@
+"""Grafana のページ分け: 本番 (live) / paper / 検証 (deploy/monitoring/grafana/dashboards/)"""
+
+import json
+import re
+from pathlib import Path
+
+D = Path(__file__).resolve().parent.parent / "deploy/monitoring/grafana/dashboards"
+LIVE, PAPER, RESEARCH = (json.loads((D / f).read_text()) for f in ("trade-bots.json", "trade-bots-paper.json", "trade-bots-research.json"))
+
+
+def _exprs(d: dict) -> list[str]:
+    return [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
+
+
+def _mode(d: dict) -> str:
+    (v,) = [t for t in d["templating"]["list"] if t["name"] == "mode"]
+    assert v["type"] == "constant"
+    return v["query"]
+
+
+def test_three_pages_with_distinct_ids_and_links():
+    assert len({d["uid"] for d in (LIVE, PAPER, RESEARCH)}) == 3 and len({d["title"] for d in (LIVE, PAPER, RESEARCH)}) == 3
+    for d in (LIVE, PAPER, RESEARCH):
+        # ページ同士は、同じタグのダッシュボードへのリンクで行き来する
+        assert "trade-bot-factory" in d["tags"] and d["links"][0]["tags"] == ["trade-bot-factory"]
+        ids = [p["id"] for p in d["panels"]]
+        assert len(ids) == len(set(ids))
+
+
+def test_live_and_paper_differ_only_in_mode():
+    assert (_mode(LIVE), _mode(PAPER)) == ("live", "paper")
+    # 片方だけ直して、もう片方を忘れないように。パネルは同じでなければならない
+    assert LIVE["panels"] == PAPER["panels"]
+
+
+def test_live_and_paper_filter_every_series_by_mode():
+    for e in _exprs(LIVE):
+        if e in ('up{job="okxlimit"}', "okxlimit_configured", "okxlimit_send_enabled"):
+            continue  # 道具そのものの状態。mode は無い
+        assert 'mode=~"$mode"' in e, e
+    # okxlimit の指値ごとの数字は、どれも mode で絞る (join で済ませない)
+    for e in _exprs(LIVE):
+        for name, sel in re.findall(r"\b(okxlimit_(?:order|book|submission)_[a-z0-9_]+)(\{[^}]*\})?", e):
+            assert 'mode=~"$mode"' in sel, (name, e)
+
+
+def test_research_page_has_no_mode_and_no_bot_panels():
+    assert not any(t["name"] == "mode" for t in RESEARCH["templating"]["list"])
+    es = _exprs(RESEARCH)
+    assert es and not any("$mode" in e or "tbf_bot" in e for e in es)
+    assert any("dexspike_" in e for e in es) and any("wickladder_" in e for e in es)
+
+
+def test_okxlimit_metrics_used_by_pages_exist():
+    src = (D.parents[3] / "tbf/okxlimit/metrics.py").read_text()
+    names = {n for d in (LIVE, RESEARCH) for e in _exprs(d) for n in re.findall(r"okxlimit_[a-z0-9_]+", e)}
+    assert len(names) > 10 and all(f'"{n}"' in src for n in names), names

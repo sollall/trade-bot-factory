@@ -1,6 +1,6 @@
 {
   "uid": "trade-bot-factory",
-  "title": "trade-bot-factory",
+  "title": "trade-bot-factory 本番 (live)",
   "schemaVersion": 39,
   "version": 3,
   "editable": true,
@@ -13,28 +13,41 @@
   "tags": [
     "trade-bot-factory"
   ],
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "trade-bot-factory"
+      ],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": true,
+      "title": "ページ",
+      "icon": "external link",
+      "targetBlank": false
+    }
+  ],
   "templating": {
     "list": [
       {
         "name": "mode",
-        "type": "query",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "prometheus"
-        },
-        "query": {
-          "query": "label_values(tbf_bots, mode)",
-          "refId": "mode"
-        },
-        "definition": "label_values(tbf_bots, mode)",
-        "includeAll": true,
-        "multi": true,
+        "type": "constant",
+        "query": "live",
+        "hide": 2,
         "current": {
-          "text": "All",
-          "value": "$__all"
+          "text": "live",
+          "value": "live"
         },
-        "refresh": 2,
-        "allValue": ".*"
+        "options": [
+          {
+            "text": "live",
+            "value": "live",
+            "selected": true
+          }
+        ]
       },
       {
         "name": "bot",
@@ -48,28 +61,6 @@
           "refId": "bot"
         },
         "definition": "label_values(tbf_bot_equity_usd{mode=~\"$mode\"}, bot)",
-        "includeAll": true,
-        "multi": true,
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        },
-        "refresh": 2,
-        "allValue": ".*"
-      },
-      {
-        "name": "wl_pair",
-        "label": "wickladder の組",
-        "type": "query",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "prometheus"
-        },
-        "query": {
-          "query": "label_values(wickladder_pair_info, pair)",
-          "refId": "wl_pair"
-        },
-        "definition": "label_values(wickladder_pair_info, pair)",
         "includeAll": true,
         "multi": true,
         "current": {
@@ -960,11 +951,11 @@
                     "type": "value",
                     "options": {
                       "0": {
-                        "text": "ドライラン",
+                        "text": "全部 paper (注文しない)",
                         "color": "blue"
                       },
                       "1": {
-                        "text": "本番 (注文する)",
+                        "text": "live の指値あり (注文する)",
                         "color": "green"
                       }
                     }
@@ -1022,7 +1013,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_state == 1",
+          "expr": "okxlimit_order_state{mode=~\"$mode\"} == 1",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -1038,7 +1029,8 @@
               "Value": true,
               "__name__": true,
               "instance": true,
-              "job": true
+              "job": true,
+              "mode": true
             },
             "renameByName": {
               "order": "指値",
@@ -1098,7 +1090,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_gap_percent",
+          "expr": "okxlimit_order_gap_percent{mode=~\"$mode\"}",
           "legendFormat": "{{order}}",
           "refId": "A"
         }
@@ -1148,7 +1140,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_signed_min_receive",
+          "expr": "okxlimit_order_signed_min_receive{mode=~\"$mode\"}",
           "legendFormat": "{{order}} 最低受取量",
           "refId": "A"
         },
@@ -1157,7 +1149,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_quoted_receive",
+          "expr": "okxlimit_order_quoted_receive{mode=~\"$mode\"}",
           "legendFormat": "{{order}} 見積もり",
           "refId": "B"
         },
@@ -1166,7 +1158,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_limit_receive",
+          "expr": "okxlimit_order_limit_receive{mode=~\"$mode\"}",
           "legendFormat": "{{order}} 指値",
           "refId": "C"
         }
@@ -1196,7 +1188,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "increase(okxlimit_order_errors_total[15m])",
+          "expr": "increase(okxlimit_order_errors_total{mode=~\"$mode\"}[15m])",
           "legendFormat": "{{order}}",
           "refId": "A"
         }
@@ -1226,7 +1218,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - okxlimit_order_last_quote_timestamp_seconds",
+          "expr": "time() - okxlimit_order_last_quote_timestamp_seconds{mode=~\"$mode\"}",
           "legendFormat": "{{order}}",
           "refId": "A"
         }
@@ -1258,7 +1250,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_limit_price",
+          "expr": "okxlimit_order_limit_price{mode=~\"$mode\"}",
           "legendFormat": "{{order}} 指値",
           "refId": "A"
         },
@@ -1267,7 +1259,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_signed_price",
+          "expr": "okxlimit_order_signed_price{mode=~\"$mode\"}",
           "legendFormat": "{{order}} 注文が出る値段 (最低受取量)",
           "refId": "B"
         },
@@ -1276,7 +1268,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_order_quoted_price",
+          "expr": "okxlimit_order_quoted_price{mode=~\"$mode\"}",
           "legendFormat": "{{order}} 見積もり",
           "refId": "C"
         }
@@ -1306,7 +1298,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "okxlimit_submission_timestamp_seconds * 1000",
+          "expr": "okxlimit_submission_timestamp_seconds{mode=~\"$mode\"} * 1000",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -1322,7 +1314,8 @@
               "__name__": true,
               "instance": true,
               "job": true,
-              "service": true
+              "service": true,
+              "mode": true
             },
             "indexByName": {
               "Value": 0,
@@ -1413,13 +1406,118 @@
       }
     },
     {
+      "id": 51,
+      "type": "timeseries",
+      "title": "ヒゲ拾い (books): 持ち高 と 上限 (払うトークン換算)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_book_position_value{mode=~\"$mode\"}",
+          "legendFormat": "{{book}} 持ち高",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_book_max_position{mode=~\"$mode\"}",
+          "legendFormat": "{{book}} 上限 (超えたら解消)",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 52,
+      "type": "timeseries",
+      "title": "ヒゲ拾い (books): 損益 (受け取った - 払った + 残りの値打ち)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 79,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_book_pnl{mode=~\"$mode\"}",
+          "legendFormat": "{{book}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 53,
+      "type": "timeseries",
+      "title": "ヒゲ拾い (books): 約定の回数 (累計。buy 買い / spike 上で売り / unwind 解消)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 79,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "okxlimit_book_fills_total{mode=~\"$mode\"}",
+          "legendFormat": "{{book}} {{kind}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 25,
       "type": "row",
       "title": "外からの通知で動く bot (alt_pump_follow)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 79,
+        "y": 87,
         "w": 24,
         "h": 1
       },
@@ -1435,7 +1533,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 80,
+        "y": 88,
         "w": 6,
         "h": 4
       },
@@ -1478,7 +1576,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 80,
+        "y": 88,
         "w": 6,
         "h": 4
       },
@@ -1520,7 +1618,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 80,
+        "y": 88,
         "w": 6,
         "h": 4
       },
@@ -1563,7 +1661,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 80,
+        "y": 88,
         "w": 6,
         "h": 4
       },
@@ -1606,7 +1704,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 92,
         "w": 8,
         "h": 9
       },
@@ -1693,7 +1791,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 84,
+        "y": 92,
         "w": 8,
         "h": 9
       },
@@ -1796,7 +1894,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 84,
+        "y": 92,
         "w": 8,
         "h": 9
       },
@@ -1912,1348 +2010,6 @@
         ]
       },
       "description": "見送った通知と、買わずに終わった・その日は買わなかった見張り (直近 20 件)"
-    },
-    {
-      "id": 33,
-      "type": "row",
-      "title": "wickladder (薄い DEX プールに置きっぱなしの指値, paper)",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 93,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 34,
-      "type": "stat",
-      "title": "wickladder",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 94,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "up{job=\"wickladder\"}",
-          "legendFormat": "動作",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "textMode": "value"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "noValue": "未起動",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "止まっている",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "動いている",
-                  "color": "green"
-                }
-              }
-            }
-          ],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "tx は送らない仮想売買。中身は docs/wickladder.md"
-    },
-    {
-      "id": 35,
-      "type": "stat",
-      "title": "チェーンを最後に読んでからの経過",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 6,
-        "y": 94,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(time() - wickladder_pair_last_ok_timestamp_seconds{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 120
-              },
-              {
-                "color": "red",
-                "value": 600
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "組のうち一番遅れているもの。RPC が不調だと伸びる"
-    },
-    {
-      "id": 36,
-      "type": "stat",
-      "title": "回収待ち (触れて外す前)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 94,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(wickladder_ladder_holding{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "0"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 37,
-      "type": "stat",
-      "title": "エラー (直近 1 時間)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 94,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(wickladder_pair_errors_total{pair=~\"$wl_pair\"}[1h])) + sum(increase(wickladder_config_reload_errors_total[1h]))",
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "0",
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              },
-              {
-                "color": "red",
-                "value": 10
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "RPC の不調と、設定の読み直しの失敗 (ログ: journalctl -u wickladder)"
-    },
-    {
-      "id": 38,
-      "type": "timeseries",
-      "title": "損益の累計 (ガス代を引いた後, 組のクオート建て)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 98,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "wickladder_ladder_pnl_quote{pair=~\"$wl_pair\"} - wickladder_ladder_gas_quote_total{pair=~\"$wl_pair\"}",
-          "legendFormat": "{{ladder}} ({{quote}})",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "description": "プールに置く指値 (値段が戻ると約定が消える型)。ガス代は gas_per_tx の見積もり (0 なら引いていない)。クオートが組ごとに違う (USDT と WETH など) ので、凡例の () を見て比べる"
-    },
-    {
-      "id": 39,
-      "type": "timeseries",
-      "title": "残る型なら (上限の目安, ガス代を引いた後)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 98,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "wickladder_ladder_keep_pnl_quote{pair=~\"$wl_pair\"} - wickladder_ladder_gas_quote_total{pair=~\"$wl_pair\"}",
-          "legendFormat": "{{ladder}} ({{quote}})",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "description": "値段が戻っても約定が残る指値だった場合。今すぐ作れる型ではない"
-    },
-    {
-      "id": 40,
-      "type": "timeseries",
-      "title": "注文に触れた回数 (1 時間ごと)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 106,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, outcome) (increase(wickladder_ladder_touches_total{pair=~\"$wl_pair\"}[1h]))",
-          "legendFormat": "{{ladder}} {{outcome}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 60,
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "description": "filled = 回収のとき約定が残っていた、bounced = 外す前に値段が戻っていた"
-    },
-    {
-      "id": 41,
-      "type": "timeseries",
-      "title": "値段と置いている注文 (組を上で選ぶ)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 106,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "wickladder_pair_ref_price{pair=~\"$wl_pair\"}",
-          "legendFormat": "{{pair}} 基準",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "wickladder_pair_thin_price{pair=~\"$wl_pair\"}",
-          "legendFormat": "{{pair}} 薄いプール",
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "wickladder_ladder_order_price{pair=~\"$wl_pair\", edge=\"near\"}",
-          "legendFormat": "{{ladder}} {{side}}",
-          "refId": "C"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    6,
-                    4
-                  ]
-                }
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 1
-              }
-            ]
-          }
-        ]
-      },
-      "description": "点線は注文の基準に近い端。触れて回収待ちの間は消える。値段はアルト 1 枚あたりのクオート"
-    },
-    {
-      "id": 42,
-      "type": "table",
-      "title": "置き方ごとの成績 (累計)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 114,
-        "w": 24,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, pair) (wickladder_ladder_touches_total{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, pair) (wickladder_ladder_touches_total{pair=~\"$wl_pair\", outcome=\"filled\"})",
-          "legendFormat": "",
-          "refId": "B",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, pair, quote) (wickladder_ladder_pnl_quote{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "C",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, pair, quote) (wickladder_ladder_keep_pnl_quote{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "D",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, pair, quote) (wickladder_ladder_gas_quote_total{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "E",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum by (ladder, pair) (wickladder_ladder_placements_total{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "F",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max by (ladder, pair, offset_pct, width_pct, recenter_pct, order_amount) (wickladder_ladder_info{pair=~\"$wl_pair\"})",
-          "legendFormat": "",
-          "refId": "G",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Value #G": true
-            },
-            "indexByName": {
-              "ladder": 0,
-              "quote": 1,
-              "offset_pct": 2,
-              "width_pct": 3,
-              "recenter_pct": 4,
-              "order_amount": 5,
-              "Value #A": 6,
-              "Value #B": 7,
-              "Value #C": 8,
-              "Value #D": 9,
-              "Value #E": 10,
-              "Value #F": 11,
-              "pair": 12
-            },
-            "renameByName": {
-              "ladder": "置き方",
-              "quote": "クオート",
-              "offset_pct": "距離 %",
-              "width_pct": "幅 %",
-              "recenter_pct": "置き直し %",
-              "order_amount": "片側の額",
-              "Value #A": "触れた",
-              "Value #B": "約定が残った",
-              "Value #C": "損益 (ガス代抜き)",
-              "Value #D": "残る型なら",
-              "Value #E": "ガス代の見積もり",
-              "Value #F": "置き直し",
-              "pair": "組"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "fields": {},
-            "sort": [
-              {
-                "field": "損益 (ガス代抜き)",
-                "desc": true
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 3
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "触れた|約定が残った|置き直し"
-            },
-            "properties": [
-              {
-                "id": "decimals",
-                "value": 0
-              }
-            ]
-          }
-        ]
-      },
-      "description": "CSV と同じ累計 (再起動しても続く)。期間を区切った集計は python -m tbf.wickladder report --hours <時間>"
-    },
-    {
-      "id": 43,
-      "type": "row",
-      "title": "dexspike (OKX DEX の 1 秒の動き。見るだけ)",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 122,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
-      "id": 44,
-      "type": "stat",
-      "title": "dexspike",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 123,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "up{job=\"dexspike\"}",
-          "legendFormat": "動作",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_configured",
-          "legendFormat": "鍵",
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_connected",
-          "legendFormat": "取れている",
-          "refId": "C"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "background",
-        "textMode": "value_and_name"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "orange",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "止まっている",
-                        "color": "red"
-                      },
-                      "1": {
-                        "text": "動いている",
-                        "color": "green"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "鍵待ち (何もしていない)",
-                        "color": "orange"
-                      },
-                      "1": {
-                        "text": "鍵あり",
-                        "color": "green"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "つながっていない",
-                        "color": "red"
-                      },
-                      "1": {
-                        "text": "つながっている",
-                        "color": "green"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 45,
-      "type": "stat",
-      "title": "最後の 1 秒足からの経過 (取引の無い秒は来ない)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 6,
-        "y": 123,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "time() - dexspike_last_candle_timestamp_seconds",
-          "legendFormat": "{{token}}",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 46,
-      "type": "stat",
-      "title": "拾った回数 (24 時間)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 123,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "round(increase(dexspike_spikes_total[24h]))",
-          "legendFormat": "{{token}}",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value"
-      },
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      }
-    },
-    {
-      "id": 47,
-      "type": "stat",
-      "title": "1 秒の最大の動き (24 時間, %)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 123,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max_over_time(dexspike_window_move_percent{kind=\"max\"}[24h])",
-          "legendFormat": "{{token}}",
-          "refId": "A"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "unit": "percent"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 48,
-      "type": "timeseries",
-      "title": "値段 (1 分ごとの 1 秒足の高値・安値)、拾う大きさの目安 (±)、okxlimit の指値",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 127,
-        "w": 12,
-        "h": 9
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_price",
-          "legendFormat": "終値 (USD)",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_window_price{side=\"high\"}",
-          "legendFormat": "直近 1 分の高値",
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_window_price{side=\"low\"}",
-          "legendFormat": "直近 1 分の安値",
-          "refId": "C"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "okxlimit_order_limit_price",
-          "legendFormat": "{{order}} 指値",
-          "refId": "D"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_price * (1 + dexspike_threshold_percent / 100)",
-          "legendFormat": "拾う目安 (上)",
-          "refId": "E"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_price * (1 - dexspike_threshold_percent / 100)",
-          "legendFormat": "拾う目安 (下)",
-          "refId": "F"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "D"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    10,
-                    10
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              },
-              {
-                "id": "custom.fillBelowTo",
-                "value": "直近 1 分の安値"
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 20
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "custom.lineWidth",
-                "value": 0
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "E"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "gray"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dot",
-                  "dash": [
-                    2,
-                    6
-                  ]
-                }
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 1
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "F"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "gray"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dot",
-                  "dash": [
-                    2,
-                    6
-                  ]
-                }
-              },
-              {
-                "id": "custom.lineWidth",
-                "value": 1
-              }
-            ]
-          }
-        ]
-      },
-      "description": "灰色の点線は、いまの終値から上下に「拾う大きさ」(既定 2%) だけ離れた値段。1 秒でここを超えて動くと拾う目安 (実際の判定は 1 秒前の終値から測る)"
-    },
-    {
-      "id": 49,
-      "type": "timeseries",
-      "title": "1 秒の間の動き (直近 1 分の最大, %。点線が拾う大きさ)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 127,
-        "w": 12,
-        "h": 9
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_window_move_percent{kind=\"up\"}",
-          "legendFormat": "上",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_window_move_percent{kind=\"down\"}",
-          "legendFormat": "下",
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_threshold_percent",
-          "legendFormat": "拾う大きさ",
-          "refId": "C"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "-dexspike_threshold_percent",
-          "legendFormat": "拾う大きさ (下)",
-          "refId": "D"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 2,
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 60
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "A"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "B"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "C"
-            },
-            "properties": [
-              {
-                "id": "custom.drawStyle",
-                "value": "line"
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    10,
-                    10
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byFrameRefID",
-              "options": "D"
-            },
-            "properties": [
-              {
-                "id": "custom.drawStyle",
-                "value": "line"
-              },
-              {
-                "id": "custom.fillOpacity",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    10,
-                    10
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 50,
-      "type": "table",
-      "title": "拾った瞬間 (新しい順)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 136,
-        "w": 24,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "dexspike_spike_timestamp_seconds * 1000",
-          "legendFormat": "",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true,
-              "service": true,
-              "token": true
-            },
-            "indexByName": {
-              "Value": 0,
-              "seq": 1,
-              "up": 2,
-              "down": 3,
-              "range": 4,
-              "o": 5,
-              "h": 6,
-              "l": 7,
-              "c": 8,
-              "vol_usd": 9
-            },
-            "renameByName": {
-              "Value": "時刻",
-              "seq": "回",
-              "up": "上 (%)",
-              "down": "下 (%)",
-              "range": "足の幅 (%)",
-              "o": "始値",
-              "h": "高値",
-              "l": "安値",
-              "c": "終値",
-              "vol_usd": "出来高 (USD)"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "fields": {},
-            "sort": [
-              {
-                "field": "時刻",
-                "desc": true
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "時刻"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "dateTimeAsIso"
-              }
-            ]
-          }
-        ]
-      }
     }
-  ],
-  "annotations": {
-    "list": []
-  }
+  ]
 }

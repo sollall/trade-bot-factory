@@ -7,6 +7,9 @@ REST の `GET /api/v6/dex/market/candles?bar=1s` は無料枠 (Basic API で月 
 **`DEXSPIKE_POLL_SEC` を 27 秒より短くすると無料枠を超えます。** 取れないときは間を 10 分まで空けて取り直します (落ちません)。
 既定で見るのは Ethereum の PAXG (ゴールド) です。
 
+見えたヒゲを実際に拾いに行くのは okxlimit の `[[books]]` です (`docs/okxlimit.md` の「ヒゲを拾い続ける」)。dexspike は拾う側には使われていません
+(指値は置きっぱなしなので、1 秒足が届く速さは拾えるかどうかに関係しません)。
+
 ## 手元で
 
 ```bash
@@ -30,7 +33,7 @@ journalctl -u dexspike -f                  # 「取れた」「動いた …」�
 
 秘密鍵 (`OKXLIMIT_PRIVATE_KEY`) は写しません。見るだけなので要りません。
 
-Grafana のダッシュボード「trade-bot-factory」の「dexspike」の欄に出ます。
+Grafana のダッシュボード「trade-bot-factory 検証」の「dexspike」の欄に出ます。
 
 - **値段と指値**: 終値の線に、直近 1 分の 1 秒足の高値・安値の帯と、okxlimit の指値 (赤い点線) を重ねます
   灰色の点線は、終値から上下に「拾う大きさ」(既定 2%) だけ離れた値段です。1 秒でここを超えると拾う目安です
