@@ -87,7 +87,7 @@ def render(
     metric("okxlimit_order_submissions_total", "注文を出した回数 (出し直しを含む。再起動しても続く)", "counter", sub_total)
     metric(
         "okxlimit_submission_timestamp_seconds",
-        "出した注文 1 件ごと (新しい方から 50 件)。値は出した時刻、ラベルに指値と出したときの値段、結果 (pending / filled / expired / no_fill / insufficient / cancelled / unsure / dry_run = ドライランで本番なら出していた)",
+        "出した注文 1 件ごと (新しい方から 50 件)。値は出した時刻、ラベルに指値と出したときの値段、結果 (pending / filled / expired / no_fill / insufficient / cancelled / unsure / dry_run = ドライランで本番なら出していた / failed = Solana の取引がチェーンに載って失敗した)",
         "gauge", subs,
     )
     metric("okxlimit_order_last_quote_timestamp_seconds", "最後に見積もりが取れた時刻", "gauge", last)

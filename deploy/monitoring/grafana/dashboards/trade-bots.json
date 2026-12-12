@@ -1381,6 +1381,10 @@
                   "text": "出たか不明",
                   "color": "orange"
                 },
+                "failed": {
+                  "text": "失敗 (Solana。手数料はかかった)",
+                  "color": "red"
+                },
                 "dry_run": {
                   "text": "ドライラン (本番なら出していた)",
                   "color": "blue"

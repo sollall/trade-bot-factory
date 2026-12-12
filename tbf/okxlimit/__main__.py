@@ -1,5 +1,5 @@
 """
-OKX DEX (Intent 注文) で指値を出す。見積もりを見張り、指値に届いたら署名して注文する。ガス代は要らない (約定はソルバーが行う)
+OKX DEX で指値を出す。見積もりを見張り、指値に届いたら署名して注文する。EVM は Intent 注文でガス代は要らない (約定はソルバーが行う)
   python -m tbf.okxlimit check                 設定と API キーの確認、いまの見積もりを 1 回表示
   python -m tbf.okxlimit approve               売るトークンの承認 (approve) に要る tx の中身を表示 (送るのは自分のウォレットで)
   python -m tbf.okxlimit run                   見張る。mode = "live" の指値だけ本当に注文する (秘密鍵が要る)。ほかは paper (注文しない)
@@ -9,9 +9,13 @@ OKX DEX (Intent 注文) で指値を出す。見積もりを見張り、指値�
   python -m tbf.okxlimit reset --order <名前>   約定済み・停止中の指値を、もう一度見張れるように戻す
   python -m tbf.okxlimit config                設定ファイルが読めるかだけ確かめる (鍵も通信も要らない。サーバーの更新前のチェック用)
 [[books]] (相場に付いていく指値を両側に置き、偏ったら少しずつ解消する) の指値の名前は <name>-buy / <name>-sell
+Solana (chain = 501) の [[orders]] は Intent 注文ではなく、見積もりが指値に届いたら自分で取引に署名して Solana の RPC に送る
+(手数料は自分のウォレットの SOL。approve と cancel は無い。resting と [[books]] は使えない)。docs/okxlimit.md の「Solana」
 共通オプション: --config okxlimit.toml
 環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE (OKX の開発者ポータルで作る)、
           OKXLIMIT_PRIVATE_KEY (mode = "live" の指値があるときと cancel のときだけ。ファイルやログには書かない)
+          OKXLIMIT_SOLANA_PRIVATE_KEY / OKXLIMIT_SOLANA_WALLET (mode = "live" の Solana の指値があるときだけ)、
+          ARB_RPC_SOLANA (Solana の RPC の URL。無ければ公開の RPC)
 本番か paper かは okxlimit.toml の mode で決める (指値ごと。既定は paper)。サーバーの環境変数では切り替わらない
 """
 
@@ -28,8 +32,11 @@ from tbf.http import UrllibHttp, request_retrying
 from tbf.okxlimit import metrics
 from tbf.okxlimit.client import STATUS_TEXT, Credentials, OkxDex
 from tbf.okxlimit.book import Book
-from tbf.okxlimit.order import FILLED_STATE as FILLED, LIVE, SUBMITTED, WATCH, Config, Engine, StateStore, from_raw, load_config, to_raw
+from tbf.okxlimit.order import (
+    FILLED_STATE as FILLED, LIVE, SOLANA_CHAIN, SUBMITTED, UNSURE, WATCH, Config, Engine, StateStore, from_raw, load_config, to_raw,
+)
 from tbf.okxlimit.signer import EthAccountSigner
+from tbf.okxlimit.solana import DEFAULT_RPC, RPC_ENV, SolanaEngine, SolanaRpc, SolanaSigner
 
 
 def _log(msg: str) -> None:
@@ -73,9 +80,36 @@ def _signer(cfg: Config) -> EthAccountSigner:
     return signer
 
 
-def _engines(cfg: Config, api: OkxDex, store: StateStore, signer) -> list[Engine]:
-    """signer を渡しても、署名できるのは mode = "live" の指値だけ。paper には渡さない"""
-    return [Engine(o, cfg.wallet, api, store, signer if o.mode == LIVE else None, _log, time.time) for o in cfg.orders]
+def _solana_signer(cfg: Config) -> SolanaSigner:
+    key = os.environ.get("OKXLIMIT_SOLANA_PRIVATE_KEY")
+    if not key:
+        raise SystemExit("環境変数 OKXLIMIT_SOLANA_PRIVATE_KEY が無い")
+    if not cfg.solana_wallet:
+        raise SystemExit("Solana のウォレットのアドレスが無い (環境変数 OKXLIMIT_SOLANA_WALLET か okxlimit.toml の solana_wallet)")
+    try:
+        signer = SolanaSigner(key)
+    except ValueError as e:
+        raise SystemExit(f"OKXLIMIT_SOLANA_PRIVATE_KEY: {e}") from None
+    if signer.address != cfg.solana_wallet:
+        raise SystemExit(f"Solana の秘密鍵のアドレス ({signer.address}) が設定の solana_wallet ({cfg.solana_wallet}) と違う")
+    return signer
+
+
+def _solana_rpc(cfg: Config) -> SolanaRpc:
+    # URL には RPC の鍵が入ることがある。ログに出さない
+    return SolanaRpc(UrllibHttp(timeout=20), os.environ.get(RPC_ENV) or cfg.solana_rpc or DEFAULT_RPC)
+
+
+def _engines(cfg: Config, api: OkxDex, store: StateStore, signer, solana_signer=None, rpc=None) -> list[Engine]:
+    """signer を渡しても、署名できるのは mode = "live" の指値だけ。paper には渡さない。
+    Solana (chain = 501) の指値は別の作り (自分で取引を送る) で、鍵もウォレットも EVM と別"""
+    out = []
+    for o in cfg.orders:
+        if o.chain == SOLANA_CHAIN:
+            out.append(SolanaEngine(o, cfg.solana_wallet, api, store, solana_signer if o.mode == LIVE else None, _log, time.time, rpc=rpc))
+        else:
+            out.append(Engine(o, cfg.wallet, api, store, signer if o.mode == LIVE else None, _log, time.time))
+    return out
 
 
 def _books(cfg: Config, api: OkxDex, store: StateStore, signer) -> list[Book]:
@@ -111,10 +145,18 @@ async def main(argv: list[str]) -> int:
         _log(f"設定は読めた: {', '.join([o.name for o in cfg.orders] + [b.name for b in cfg.books])}")
         return 0
     live = [] if a.paper else cfg.live_names
+    live_evm = [] if a.paper else cfg.live_evm_names
+    live_solana = [] if a.paper else cfg.live_solana_names
     missing = _missing_keys()
-    if live and not os.environ.get("OKXLIMIT_PRIVATE_KEY"):
+    if live_evm and not os.environ.get("OKXLIMIT_PRIVATE_KEY"):
         # live の指値があるのに秘密鍵が無い。黙って paper に落とさない (本番のつもりで動いていない、が一番困る)
         missing.append("OKXLIMIT_PRIVATE_KEY")
+    if live_solana:
+        # Solana の鍵とウォレットは EVM と別。こちらも、無ければ paper に落とさずに待つ
+        if not os.environ.get("OKXLIMIT_SOLANA_PRIVATE_KEY"):
+            missing.append("OKXLIMIT_SOLANA_PRIVATE_KEY")
+        if not cfg.solana_wallet:
+            missing.append("OKXLIMIT_SOLANA_WALLET")
     if a.command == "run" and a.metrics_port and missing:
         # サーバーの常駐 (deploy/services/okxlimit.service): 鍵がまだ無くても落ちずに待ち、「鍵が無い」を Grafana に出す。
         # 落ちて起こし直されるのを繰り返すより、何が足りないかが見える
@@ -123,9 +165,18 @@ async def main(argv: list[str]) -> int:
     by_name = {o.name: o for o in cfg.orders} | {n: b for b in cfg.books for n in b.leg_names}
     if a.command in ("cancel", "reset") and a.order not in by_name:
         ap.error(f"--order に指値の名前を付ける ({', '.join(by_name)})")
+    solana_names = {o.name for o in cfg.orders if o.chain == SOLANA_CHAIN}
+    if a.command == "cancel" and a.order in solana_names:
+        raise SystemExit(
+            f"{a.order}: Solana の指値に cancel は無い。取り消せる注文を置いているのではなく、指値に届いたときに取引を送るだけ。"
+            "送った取引は、確定するか、1〜3 分で期限が切れて消える (status で確かめる)。止めたいなら okxlimit.toml で paper に戻すか指値を消す"
+        )
 
     if a.command == "reset":
         st = store.get(a.order)
+        if a.order in solana_names and st["state"] == UNSURE:
+            # 送った取引がまだ生きているかもしれない。ここで戻すと二重に買う恐れがある
+            raise SystemExit("送った取引の結果がまだ分からない。run を動かせば 1〜3 分で決まる (確定か期限切れ)")
         if st["state"] == SUBMITTED:
             raise SystemExit("注文が出たまま。先に cancel するか、結果が出るのを待つ")
         if st["state"] == FILLED and a.order in {n for b in cfg.books for n in b.leg_names}:
@@ -149,6 +200,9 @@ async def main(argv: list[str]) -> int:
 
     if a.command == "approve":
         for e in _engines(cfg, api, store, None):
+            if e.cfg.chain == SOLANA_CHAIN:
+                _log(f"{e.cfg.name}: Solana には承認 (approve) が無い。売るトークンと、手数料ぶんの SOL がウォレットにあればよい")
+                continue
             _, look = await e._quote()
             tx = await api.approve_tx(e.cfg.chain, e.cfg.sell, to_raw(e.cfg.sell_amount, look.sell_decimals))
             _log(f"{e.cfg.name}: {look.sell_symbol} を {e.cfg.sell_amount} 枚ぶん承認する tx (自分のウォレットから送る)")
@@ -178,7 +232,18 @@ async def main(argv: list[str]) -> int:
         for name in by_name:
             st = store.get(name)
             line = f"{name}: {st['state']}"
-            if st.get("order_uid"):
+            if name in solana_names:
+                # Solana の order_uid は取引の署名 (取引の ID)。OKX ではなく Solana の RPC に聞く
+                if st.get("order_uid"):
+                    line += f" / 署名 {st['order_uid']}"
+                if st["state"] in (SUBMITTED, UNSURE):
+                    res = await _solana_rpc(cfg).signature_status(st["order_uid"])
+                    line += " / まだ載っていない" if res is None else f" / {res.get('confirmationStatus')}{' (失敗)' if res.get('err') is not None else ''}"
+                elif st["state"] == FILLED:
+                    line += f" / 売り {st.get('sold')} 受取 {st.get('bought')} (最小単位) 手数料 {st.get('fee_lamports')} lamports"
+                if st.get("reason"):
+                    line += f" / {st['reason']}"
+            elif st.get("order_uid"):
                 res = await api.order_status(st["order_uid"])
                 line += f" / 注文 {STATUS_TEXT.get(int(res.get('status', 99)), res.get('status'))}  orderUid {st['order_uid']}"
             _log(line)
@@ -198,8 +263,10 @@ async def main(argv: list[str]) -> int:
         return 0
 
     # run
-    signer = _signer(cfg) if live else None
-    orders = _engines(cfg, api, store, signer)
+    signer = _signer(cfg) if live_evm else None
+    solana_signer = _solana_signer(cfg) if live_solana else None
+    rpc = _solana_rpc(cfg) if solana_names else None
+    orders = _engines(cfg, api, store, signer, solana_signer, rpc)
     books = _books(cfg, api, store, signer)
     # Grafana には、books の 2 本の指値もふつうの指値と同じ形で出す
     engines = orders + [e for b in books for e in b.engines]

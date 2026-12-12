@@ -134,6 +134,31 @@ class OkxDex:
         }
         return self._one(await self._call("GET", "/quote", params))
 
+    async def quote(self, chain: int, sell: str, buy: str, sell_raw: int) -> dict:
+        """ふつうのスワップの見積もり (mode を付けない)。見るだけで、署名も注文もしない (tbf/wickprobe が使う)"""
+        params = {
+            "chainIndex": str(chain),
+            "amount": str(sell_raw),
+            "swapMode": "exactIn",
+            "fromTokenAddress": sell,
+            "toTokenAddress": buy,
+        }
+        return self._one(await self._call("GET", "/quote", params))
+
+    async def swap(self, chain: int, sell: str, buy: str, sell_raw: int, wallet: str, slippage_percent: str) -> dict:
+        """スワップの取引を作ってもらう (tbf/okxlimit/solana.py)。返り値の tx.data が、自分で署名して送る取引。
+        手数料の行 (feePercent など) は付けない。作るだけで、送られはしない"""
+        params = {
+            "chainIndex": str(chain),
+            "amount": str(sell_raw),
+            "swapMode": "exactIn",
+            "fromTokenAddress": sell,
+            "toTokenAddress": buy,
+            "slippagePercent": slippage_percent,
+            "userWalletAddress": wallet,
+        }
+        return self._one(await self._call("GET", "/swap", params))
+
     async def create_order(self, chain: int, quote: dict, signature: str) -> str:
         """署名した注文を出す。値は見積もりの signData.message のまま渡す (変えると署名と合わなくなる)"""
         m = quote["signData"]["message"]
