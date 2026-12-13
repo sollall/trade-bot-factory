@@ -258,13 +258,13 @@ HIT = int((NEED + 1000) / 0.995) + 10  # 余裕 0.5% を引いても指値に届
 # --- 設定 ---
 
 
-def test_example_config_has_a_paper_solana_order():
+def test_config_has_one_live_solana_order():
     cfg = load_config("okxlimit.toml")
     (o,) = [o for o in cfg.orders if o.chain == 501]
     # Solana のアドレスは大文字小文字を区別する。小文字にそろえていないこと
-    assert (o.sell, o.buy, o.mode) == (USDC, WSOL, "paper")
+    assert (o.sell, o.buy, o.mode) == (USDC, WSOL, "live")
     assert (o.sell_decimals, o.buy_decimals) == (6, 9)
-    assert cfg.live_names == [] and cfg.live_solana_names == []
+    assert cfg.live_solana_names == ["buy-wsol"]
     # EVM の例はそのまま (小文字)
     assert cfg.orders[0].name == "buy-paxg" and cfg.orders[0].sell == cfg.orders[0].sell.lower()
 
