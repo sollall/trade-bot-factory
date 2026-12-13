@@ -20,6 +20,9 @@ EnvironmentFile=/etc/trade-bot/okxlimit.env
 Environment=OKXLIMIT_STATE_PATH=/var/lib/trade-bot-okxlimit/state.json
 # Grafana 用の数字を 127.0.0.1:8789/metrics に出す (上の tbf-metrics-port と同じ番号にする)
 Environment=OKXLIMIT_METRICS_PORT=8789
+# venue = "agentic" の指値が呼ぶ OKX の CLI。ログイン情報は状態と同じ場所に置く (/home は見えないので)
+Environment=OKXLIMIT_ONCHAINOS_BIN=/usr/local/bin/onchainos
+Environment=ONCHAINOS_HOME=/var/lib/trade-bot-okxlimit/onchainos
 ExecStart=/bin/sh /opt/trade-bot-factory/deploy/run-okxlimit.sh
 # 全部の指値が終わっても、鍵が無くても、止まらずに状態を出し続ける。落ちたときだけ起こし直す
 Restart=on-failure

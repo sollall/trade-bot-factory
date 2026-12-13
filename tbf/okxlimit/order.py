@@ -35,6 +35,10 @@ NATIVE_SOL = "11111111111111111111111111111111"
 _SOLANA_ADDRESS = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
 #: Solana の指値だけに書ける設定
 _SOLANA_ONLY_KEYS = ("max_price_impact_percent", "max_fee_lamports", "max_account_cost_lamports", "buy_decimals")
+#: 注文の出し先。intent = Intent 注文 (自分の鍵で署名)、agentic = OKX Agentic Wallet の指値 (tbf/okxlimit/agentic.py)
+INTENT, AGENTIC = "intent", "agentic"
+#: Agentic Wallet の指値 (onchainos strategy) が使えるチェーン
+AGENTIC_CHAINS = (1, 56, 196, 501, 8453, 42161)
 #: OKX の上限 (見積もりの expiration は最大 300 秒)
 MAX_EXPIRATION_SEC = 300
 #: 置きっぱなし (resting) の注文を OKX に断られたら、この秒数は置きっぱなしを試さない (その間はふつうに見張る)
@@ -83,6 +87,9 @@ class OrderConfig:
     # "live" なら本当に注文する。"paper" (既定) は見張ってログと履歴を残すだけで、署名も注文もしない。
     # live にするのは、人間が明示的に指示したときだけ (CLAUDE.md)
     mode: str = PAPER
+    # "agentic" なら、OKX Agentic Wallet に置きっぱなしの指値を預ける (tbf/okxlimit/agentic.py)。値段が届いたら OKX が成り行きで実行する。
+    # ウォレットは onchainos にログインして作る専用のもの。max_price か min_price (米ドルの値段) で書き、resting は付けない
+    venue: str = INTENT
     # --- Solana (chain = 501) の指値だけが使う (tbf/okxlimit/solana.py) ---
     # OKX が返す値段への影響 (priceImpactPercent) の大きさがこれ (%) を超える取引は送らない
     max_price_impact_percent: str = "3"
@@ -127,6 +134,19 @@ class OrderConfig:
             raise ValueError(f"{self.name}: slippage_percent は 0〜100")
         if self.sell == self.buy:
             raise ValueError(f"{self.name}: sell と buy が同じ")
+        if self.venue not in (INTENT, AGENTIC):
+            raise ValueError(f"{self.name}: venue は \"intent\" か \"agentic\" ({self.venue!r})")
+        if self.venue == AGENTIC:
+            if self.chain not in AGENTIC_CHAINS:
+                raise ValueError(f"{self.name}: venue = \"agentic\" が使えるチェーンは {AGENTIC_CHAINS}")
+            if self.resting or self.follows_market or (self.max_price is None and self.min_price is None):
+                raise ValueError(
+                    f"{self.name}: venue = \"agentic\" は max_price か min_price (米ドルの値段) で書く。"
+                    "resting は付けない (注文は初めから OKX 側に置かれる)"
+                )
+            if self.sell_decimals is None:
+                raise ValueError(f"{self.name}: venue = \"agentic\" の指値には sell_decimals を書く (USDT (BNB チェーン) = 18、USDC = 6)")
+            return
         if self.chain == SOLANA_CHAIN:
             if self.resting or self.follows_market:
                 raise ValueError(
@@ -195,13 +215,18 @@ class Config:
     @property
     def live_solana_names(self) -> list[str]:
         """mode = "live" のうち、Solana の指値 (Solana 用の鍵で署名する)"""
-        return [o.name for o in self.orders if o.mode == LIVE and o.chain == SOLANA_CHAIN]
+        return [o.name for o in self.orders if o.mode == LIVE and o.chain == SOLANA_CHAIN and o.venue != AGENTIC]
+
+    @property
+    def live_agentic_names(self) -> list[str]:
+        """mode = "live" のうち、Agentic Wallet の指値 (鍵は要らない。onchainos のログインが要る)"""
+        return [o.name for o in self.orders if o.mode == LIVE and o.venue == AGENTIC]
 
     @property
     def live_evm_names(self) -> list[str]:
-        """mode = "live" のうち、Solana 以外 (EVM の鍵で署名する)"""
-        sol = set(self.live_solana_names)
-        return [n for n in self.live_names if n not in sol]
+        """mode = "live" のうち、EVM の鍵で署名するもの (Solana と Agentic Wallet の指値を除く)"""
+        skip = set(self.live_solana_names) | set(self.live_agentic_names)
+        return [n for n in self.live_names if n not in skip]
 
 
 def load_config(path: str | Path) -> Config:
@@ -214,8 +239,10 @@ def load_config(path: str | Path) -> Config:
     for o in raw.get("orders", []):
         num = {k: Decimal(str(o[k])) for k in ("sell_amount", "min_receive", "max_price", "min_price") if k in o}
         chain = int(o["chain"])
-        solana = chain == SOLANA_CHAIN
-        extra = {}
+        venue = str(o.get("venue", INTENT))
+        # Agentic Wallet の Solana の指値は、Solana 用の設定 (自分で取引を送るときの歯止め) を使わない
+        solana = chain == SOLANA_CHAIN and venue != AGENTIC
+        extra = {"venue": venue}
         if solana:
             # Solana のアドレスは大文字小文字を区別する。小文字にそろえない
             addr = str
@@ -225,7 +252,7 @@ def load_config(path: str | Path) -> Config:
                 if key in o:
                     extra[key] = int(o[key])
         else:
-            addr = str.lower
+            addr = str if chain == SOLANA_CHAIN else str.lower
             written = [k for k in _SOLANA_ONLY_KEYS if k in o]
             if written:
                 raise ValueError(f"{o['name']}: {' / '.join(written)} は Solana (chain = 501) の指値だけに書ける")
@@ -258,7 +285,7 @@ def load_config(path: str | Path) -> Config:
     if not orders and not books:
         raise ValueError("[[orders]] も [[books]] も無い")
     # EVM のウォレットは、EVM の指値か book があるときだけ要る (Solana の指値だけなら要らない)
-    if (books or any(o.chain != SOLANA_CHAIN for o in orders)) and not (wallet.startswith("0x") and len(wallet) == 42):
+    if (books or any(o.chain != SOLANA_CHAIN and o.venue != AGENTIC for o in orders)) and not (wallet.startswith("0x") and len(wallet) == 42):
         raise ValueError("wallet (自分のウォレットのアドレス) を設定する")
     names = [o.name for o in orders] + [n for b in books for n in b.leg_names]
     if len(set(names)) != len(names):

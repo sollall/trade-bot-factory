@@ -47,11 +47,64 @@ Grafana は 3 ページに分かれています (`docs/vps.md`): 「本番 (live
 - 書き換えるのは最低受取量だけで、必ず指値ちょうどにします。署名の前の確認も同じなので、**指値より悪くは約定しません**
 - 見積もりがすでに指値に届いているときは、今まで通り OKX の見積もりのまま出します
 - **OKX がこの注文を受け付けるかは、本物では確かめていません。** 見積もりと違う受取量は断られるかもしれません。
+  **2026-12-13 に本物で試したところ、毎回 `50026 Invalid signature` で断られました (署名そのものは正しい)。置きっぱなしにするなら下の「Agentic Wallet に置く」を使います。**
   断られたら 300 秒はふつうの見張りに戻り、ログに「置きっぱなしの注文を断られた」と出ます。毎回これが出るなら、この機能は使えません
 - 受け付けられても、**ソルバーが一瞬の動きで本当に約定させるか**は別の話です。少額で動かして、Grafana の履歴で確かめてください
 - 急に大きく下げたとき、相場が指値よりずっと良くても、指値ちょうどで約定することがありえます (良くなった分が自分に返るかは未確認)
 - 出し直しが続くので、「出した注文の履歴」は期限切れの行で埋まります (`expiration_sec = 300` にすると半分近くに減ります)
 - 売るトークンと承認は、注文が出ている間ずっと要ります。足りないと指値は停止します
+
+## Agentic Wallet に置く (`venue = "agentic"`)
+
+Intent 注文では、相場より離れた値段の注文を先に置けません (最低受取量を書き換えると OKX が `50026 Invalid signature` で断る。2026-12-13 に本物で確認)。
+本当に置きっぱなしにしたい指値は、`venue = "agentic"` と書いて **OKX Agentic Wallet** に預けます。bot は OKX の CLI (`onchainos`) の
+`strategy create-limit` を呼ぶだけで、注文は OKX 側で待ちます。
+
+```toml
+[[orders]]
+name = "buy-wbnb"
+mode = "live"
+venue = "agentic"
+chain = 56
+sell = "0x55d3…7955"      # USDT
+buy = "0xbb4c…095c"       # WBNB
+sell_amount = "16"
+sell_decimals = 18
+max_price = "448.2352"    # WBNB がこの値段 (米ドル) まで下がったら買う。売りは min_price
+slippage_percent = "0.5"
+```
+
+- **ウォレットは別です。** `onchainos` にログインすると作られる専用のウォレットで、`wallet` や `OKXLIMIT_PRIVATE_KEY` は使いません。
+  売るトークンとガス代はそちらに入れます (アドレスは `onchainos wallet status` / `onchainos wallet addresses`)
+- **届いたら成り行きで買う注文です。** 約定の値段は `slippage_percent` ぶんまで悪くなりえます。指値ちょうどの保証はありません
+- 値段は米ドルです。相手のトークンは米ドルのステーブルコインにします。使えるチェーンは Ethereum / BSC / X Layer / Solana / Base / Arbitrum
+- 期限は 7 日で固定です。切れたら bot が置き直します。**人が取り消した注文・失敗した注文は置き直さず、指値を止めます** (`reset` で戻す)
+- 最低額は 1 ドルです
+- bot が止まっても注文は OKX 側に残ります。取り消しは `python -m tbf.okxlimit cancel --order <名前>` か `onchainos strategy cancel`
+- **ログインが切れると、新しく置けません** (置いてある注文はそのまま)。ログに「onchainos にログインしていない」と出て、300 秒ごとに見直します
+- 置けたか分からないとき (返事が読めない・時間切れ) は、終わっていない注文が増えたかを見て決めます。それも見られなければ指値を止めます
+  (二重に置かないため)。`onchainos strategy list` で確かめてから `reset` します
+- **未確認:** ここまでは OKX の説明書と CLI のソースを読んで作っただけで、本物の `onchainos` ではまだ動かしていません。ログインが何日もつか、
+  短いヒゲで約定するか、systemd の中から CLI が動くかは、動かして確かめます
+
+### サーバーでの準備 (人がやる)
+
+```bash
+# 1. CLI を入れて、サービスから見える場所に置く (入る場所は which onchainos で確かめる)
+npx -y @okxweb3/onchainos-installer install
+sudo install -m 755 "$(which onchainos)" /usr/local/bin/onchainos
+
+# 2. サービスと同じユーザー・同じ置き場所でログインする。出てきた URL を手元のブラウザで開く
+sudo install -d -o tradebot -g tradebot -m 700 /var/lib/trade-bot-okxlimit/onchainos
+OC="sudo -u tradebot env ONCHAINOS_HOME=/var/lib/trade-bot-okxlimit/onchainos /usr/local/bin/onchainos"
+$OC wallet login --phase init
+$OC wallet login --phase poll
+$OC wallet status          # loggedIn: true と、ウォレットのアドレス
+
+# 3. そのアドレス (BNB チェーン) に、売るトークンとガス代を送る。OKX の Web の Policy Setting で 1 件・1 日の上限を決める
+# 4. サービスの設定を入れ直す (環境変数 OKXLIMIT_ONCHAINOS_BIN / ONCHAINOS_HOME が足されている)
+sudo bash deploy/setup-bot-server.sh
+```
 
 ## ヒゲを拾い続ける (`[[books]]`)
 

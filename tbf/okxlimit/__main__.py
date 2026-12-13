@@ -11,11 +11,13 @@ OKX DEX で指値を出す。見積もりを見張り、指値に届いたら署
 [[books]] (相場に付いていく指値を両側に置き、偏ったら少しずつ解消する) の指値の名前は <name>-buy / <name>-sell
 Solana (chain = 501) の [[orders]] は Intent 注文ではなく、見積もりが指値に届いたら自分で取引に署名して Solana の RPC に送る
 (手数料は自分のウォレットの SOL。approve と cancel は無い。resting と [[books]] は使えない)。docs/okxlimit.md の「Solana」
+venue = "agentic" の [[orders]] は、OKX Agentic Wallet に置きっぱなしの指値を預ける (OKX の CLI の onchainos を呼ぶ)。docs/okxlimit.md の「Agentic Wallet」
 共通オプション: --config okxlimit.toml
 環境変数: OKX_API_KEY / OKX_SECRET_KEY / OKX_PASSPHRASE (OKX の開発者ポータルで作る)、
           OKXLIMIT_PRIVATE_KEY (mode = "live" の指値があるときと cancel のときだけ。ファイルやログには書かない)
           OKXLIMIT_SOLANA_PRIVATE_KEY / OKXLIMIT_SOLANA_WALLET (mode = "live" の Solana の指値があるときだけ)、
           ARB_RPC_SOLANA (Solana の RPC の URL。無ければ公開の RPC)
+          OKXLIMIT_ONCHAINOS_BIN / ONCHAINOS_HOME (venue = "agentic" の指値。OKX の CLI の場所と、ログイン情報の置き場所)
 本番か paper かは okxlimit.toml の mode で決める (指値ごと。既定は paper)。サーバーの環境変数では切り替わらない
 """
 
@@ -33,9 +35,11 @@ from pathlib import Path
 from tbf.http import UrllibHttp, request_retrying
 from tbf.okxlimit import metrics
 from tbf.okxlimit.client import STATUS_TEXT, Credentials, OkxDex
+from tbf.okxlimit.agentic import STATUS_TEXT as AGENTIC_STATUS_TEXT
+from tbf.okxlimit.agentic import AgenticEngine, Onchainos, OnchainosError, OnchainosUnclear
 from tbf.okxlimit.book import Book
 from tbf.okxlimit.order import (
-    FILLED_STATE as FILLED, LIVE, SOLANA_CHAIN, SUBMITTED, UNSURE, WATCH, Config, Engine, StateStore, from_raw, load_config, to_raw,
+    AGENTIC, FILLED_STATE as FILLED, LIVE, SOLANA_CHAIN, SUBMITTED, UNSURE, WATCH, Config, Engine, StateStore, from_raw, load_config, to_raw,
 )
 from tbf.okxlimit.signer import EthAccountSigner
 from tbf.okxlimit.solana import DEFAULT_RPC, RPC_ENV, SolanaEngine, SolanaRpc, SolanaSigner
@@ -116,12 +120,16 @@ def _lock_state(state_path: str):
     return f
 
 
-def _engines(cfg: Config, api: OkxDex, store: StateStore, signer, solana_signer=None, rpc=None) -> list[Engine]:
+def _engines(cfg: Config, api: OkxDex, store: StateStore, signer, solana_signer=None, rpc=None, agentic: bool = False) -> list[Engine]:
     """signer を渡しても、署名できるのは mode = "live" の指値だけ。paper には渡さない。
     Solana (chain = 501) の指値は別の作り (自分で取引を送る) で、鍵もウォレットも EVM と別"""
     out = []
     for o in cfg.orders:
-        if o.chain == SOLANA_CHAIN:
+        if o.venue == AGENTIC:
+            # 署名の枠に onchainos の呼び出し口を入れる (agentic=True は run だけ。mode = "live" のときだけ置く)。秘密鍵は使わない
+            cli = Onchainos() if agentic and o.mode == LIVE else None
+            out.append(AgenticEngine(o, cfg.wallet, api, store, cli, _log, time.time))
+        elif o.chain == SOLANA_CHAIN:
             out.append(SolanaEngine(o, cfg.solana_wallet, api, store, solana_signer if o.mode == LIVE else None, _log, time.time, rpc=rpc))
         else:
             out.append(Engine(o, cfg.wallet, api, store, signer if o.mode == LIVE else None, _log, time.time))
@@ -181,7 +189,8 @@ async def main(argv: list[str]) -> int:
     by_name = {o.name: o for o in cfg.orders} | {n: b for b in cfg.books for n in b.leg_names}
     if a.command in ("cancel", "reset") and a.order not in by_name:
         ap.error(f"--order に指値の名前を付ける ({', '.join(by_name)})")
-    solana_names = {o.name for o in cfg.orders if o.chain == SOLANA_CHAIN}
+    solana_names = {o.name for o in cfg.orders if o.chain == SOLANA_CHAIN and o.venue != AGENTIC}
+    agentic_names = {o.name for o in cfg.orders if o.venue == AGENTIC}
     if a.command == "cancel" and a.order in solana_names:
         raise SystemExit(
             f"{a.order}: Solana の指値に cancel は無い。取り消せる注文を置いているのではなく、指値に届いたときに取引を送るだけ。"
@@ -216,6 +225,9 @@ async def main(argv: list[str]) -> int:
 
     if a.command == "approve":
         for e in _engines(cfg, api, store, None):
+            if e.cfg.venue == AGENTIC:
+                _log(f"{e.cfg.name}: Agentic Wallet の指値に、ここで出す承認は無い (onchainos が自分で行う)。売るトークンを Agentic Wallet に入れておく")
+                continue
             if e.cfg.chain == SOLANA_CHAIN:
                 _log(f"{e.cfg.name}: Solana には承認 (approve) が無い。売るトークンと、手数料ぶんの SOL がウォレットにあればよい")
                 continue
@@ -259,6 +271,16 @@ async def main(argv: list[str]) -> int:
                     line += f" / 売り {st.get('sold')} 受取 {st.get('bought')} (最小単位) 手数料 {st.get('fee_lamports')} lamports"
                 if st.get("reason"):
                     line += f" / {st['reason']}"
+            elif name in agentic_names:
+                if st.get("order_uid"):
+                    try:
+                        code = int((await Onchainos().order(st["order_uid"])).get("status", 99))
+                        line += f" / 注文 {AGENTIC_STATUS_TEXT.get(code, code)}"
+                    except (OnchainosError, OnchainosUnclear) as ex:
+                        line += f" / 注文の状態を見られない ({ex})"
+                    line += f"  orderId {st['order_uid']}"
+                if st.get("reason"):
+                    line += f" / {st['reason']}"
             elif st.get("order_uid"):
                 res = await api.order_status(st["order_uid"])
                 line += f" / 注文 {STATUS_TEXT.get(int(res.get('status', 99)), res.get('status'))}  orderUid {st['order_uid']}"
@@ -269,6 +291,11 @@ async def main(argv: list[str]) -> int:
         st = store.get(a.order)
         if st["state"] != SUBMITTED:
             raise SystemExit(f"{a.order}: 出ている注文が無い (状態: {st['state']})")
+        if a.order in agentic_names:
+            # 取り消しを頼むだけ。結果は run が見て、取り消し済みなら指値を止める (もう一度置くなら reset)
+            res = await Onchainos().cancel(st["order_uid"])
+            _log(f"{a.order}: 取り消しを頼んだ (受け付け {res.get('updateNum')} 件)。status で結果を確かめる")
+            return 0
         signer = _signer(cfg)
         sign_data = await api.cancel_signdata(cfg.wallet, st["order_uid"])
         msg = sign_data.get("message") or {}
@@ -285,9 +312,10 @@ async def main(argv: list[str]) -> int:
             # 初めての起動なら当たり前。そうでなければ、状態のファイルを取り違えている (約定済みの指値をもう一度出す恐れ)
             _log(f"{name}: 状態の記録が無い (初めての起動か、状態のファイルが別のもの: {cfg.state_path})。初めてでなければ止めて確かめる")
     signer = _signer(cfg) if live_evm else None
+
     solana_signer = _solana_signer(cfg) if live_solana else None
     rpc = _solana_rpc(cfg) if solana_names else None
-    orders = _engines(cfg, api, store, signer, solana_signer, rpc)
+    orders = _engines(cfg, api, store, signer, solana_signer, rpc, agentic=bool(live))
     books = _books(cfg, api, store, signer)
     # Grafana には、books の 2 本の指値もふつうの指値と同じ形で出す
     engines = orders + [e for b in books for e in b.engines]

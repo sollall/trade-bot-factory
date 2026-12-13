@@ -32,18 +32,20 @@ slippage_percent = "0.5"
 # 1 回の注文が生きている秒数 (OKX の上限 300)。切れたら見張りに戻り、また届けば出し直す
 expiration_sec = 180
 
-# BNB チェーンで 16 USDT の WBNB 買い指値を先に置く。約定したら終了。
+# BNB チェーンで 16 USDT の WBNB 買い指値を、OKX Agentic Wallet に置く (docs/okxlimit.md の「Agentic Wallet」)。
+# WBNB が 448.2352 ドルまで下がったら OKX が成り行きで買う (値段は slippage_percent ぶんまで悪くなりうる)。約定したら終了。
+# ウォレットは onchainos にログインして作る専用のもの。16 USDT とガス代の BNB をそちらに入れておく
 [[orders]]
 name = "buy-wbnb"
 mode = "live"
+venue = "agentic"
 chain = 56
 sell = "0x55d398326f99059ff775485246999027b3197955"   # USDT
 buy = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"    # WBNB
 sell_amount = "16"
 sell_decimals = 18
 max_price = "448.2352"
-resting = true
-expiration_sec = 300
+slippage_percent = "0.5"
 
 # ---- Solana (chain = 501)。docs/okxlimit.md の「Solana」 ----
 # 例: Solana で USDC 10 枚を売って wSOL を買う。見積もりを paper で確認する。
