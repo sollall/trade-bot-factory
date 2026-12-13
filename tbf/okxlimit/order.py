@@ -29,10 +29,12 @@ WATCH, SUBMITTED, UNSURE, FILLED_STATE, STOPPED_STATE = "watch", "submitted", "u
 PAPER, LIVE = "paper", "live"
 #: Solana のチェーン番号 (OKX の chainIndex)。Intent 注文が無いので、見積もりが届いたら自分で取引を送る (tbf/okxlimit/solana.py)
 SOLANA_CHAIN = 501
+#: ネイティブの SOL を指す OKX のアドレス (システムプログラム)。wSOL (So111…112) とは別
+NATIVE_SOL = "11111111111111111111111111111111"
 #: Solana のアドレス (base58 の 32 バイト)。大文字小文字を区別するので、小文字にそろえない
 _SOLANA_ADDRESS = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
 #: Solana の指値だけに書ける設定
-_SOLANA_ONLY_KEYS = ("max_price_impact_percent", "max_fee_lamports")
+_SOLANA_ONLY_KEYS = ("max_price_impact_percent", "max_fee_lamports", "max_account_cost_lamports", "buy_decimals")
 #: OKX の上限 (見積もりの expiration は最大 300 秒)
 MAX_EXPIRATION_SEC = 300
 #: 置きっぱなし (resting) の注文を OKX に断られたら、この秒数は置きっぱなしを試さない (その間はふつうに見張る)
@@ -86,6 +88,11 @@ class OrderConfig:
     max_price_impact_percent: str = "3"
     # ネットワーク手数料 (優先手数料を含む。lamports。1 SOL = 10 億 lamports) がこれを超える取引は送らない。既定は 0.005 SOL
     max_fee_lamports: int = 5_000_000
+    # 手数料のほかに、1 回の取引でウォレットの SOL が減ってよい上限 (lamports)。買うトークンの口座を初めて作る費用 (約 0.002 SOL) のぶん。
+    # 試し実行で「SOL の減り > max_fee_lamports + これ」なら送らない。既定は 0.003 SOL
+    max_account_cost_lamports: int = 3_000_000
+    # 買うトークンの桁数 (wSOL = 9)。Solana では sell_decimals と両方を必ず書く。OKX の返事やチェーンのミントと違えば送らない
+    buy_decimals: Optional[int] = None
     # --- ここから下は [[books]] (tbf/okxlimit/book.py) が組み立てる指値だけが使う。[[orders]] には書けない ---
     # 相場に付いていく指値: 見積もりの受取量より、これ (%) だけ多く受け取れるときだけ約定する。resting と組で使う。
     # 基準は「今の見積もり」と「1 つ前の見積もり」の良い方。見積もりを取った瞬間だけ値段が飛んでいても、悪い指値にならない
@@ -131,8 +138,20 @@ class OrderConfig:
                     raise ValueError(f"{self.name}: {key} が Solana のアドレス (base58) ではない ({getattr(self, key)!r})")
             if not 0 < Decimal(self.max_price_impact_percent) <= 100:
                 raise ValueError(f"{self.name}: max_price_impact_percent は 0 より大きく 100 以下")
-            if self.max_fee_lamports <= 0:
-                raise ValueError(f"{self.name}: max_fee_lamports は正の数")
+            if self.max_fee_lamports <= 0 or self.max_account_cost_lamports < 0:
+                raise ValueError(f"{self.name}: max_fee_lamports は正の数、max_account_cost_lamports は 0 以上")
+            for key in ("sell_decimals", "buy_decimals"):
+                v = getattr(self, key)
+                if v is None or not 0 <= v <= 18:
+                    raise ValueError(
+                        f"{self.name}: Solana の指値には sell_decimals と buy_decimals の両方を書く (USDC = 6、wSOL = 9)。"
+                        "桁数を OKX の返事だけで決めると、返事が違っていたときに指値が桁違いになる"
+                    )
+            if self.mode == LIVE and NATIVE_SOL in (self.sell, self.buy):
+                raise ValueError(
+                    f"{self.name}: ネイティブの SOL (1111…) を売り買いする指値は、live では出せない (paper だけ)。"
+                    "送る前の照合がトークンの口座でしかできないため。wSOL (So11111111111111111111111111111111111111112) を使う"
+                )
 
     def min_receive_amount(self) -> Decimal:
         """指値を「最低受取量」(買うトークンの量) に直す"""
@@ -202,8 +221,9 @@ def load_config(path: str | Path) -> Config:
             addr = str
             if "max_price_impact_percent" in o:
                 extra["max_price_impact_percent"] = str(o["max_price_impact_percent"])
-            if "max_fee_lamports" in o:
-                extra["max_fee_lamports"] = int(o["max_fee_lamports"])
+            for key in ("max_fee_lamports", "max_account_cost_lamports", "buy_decimals"):
+                if key in o:
+                    extra[key] = int(o[key])
         else:
             addr = str.lower
             written = [k for k in _SOLANA_ONLY_KEYS if k in o]
@@ -447,10 +467,25 @@ class StateStore:
                 return
 
     def _save(self) -> None:
+        """一時ファイルに書いて入れ替える。電源が落ちても「送った」の記録が消えないように、ディスクまで書かせる (fsync)"""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(self.data, indent=1, ensure_ascii=False))
+            f.flush()
+            os.fsync(f.fileno())
         tmp.replace(self.path)
+        try:
+            # 入れ替え (名前の付け替え) そのものも、ディレクトリを fsync して残す
+            fd = os.open(self.path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass  # ディレクトリの fsync ができないファイルシステムもある。中身はもう書けている
+        finally:
+            os.close(fd)
 
 
 @dataclass

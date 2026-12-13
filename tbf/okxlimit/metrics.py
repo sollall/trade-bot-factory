@@ -38,7 +38,7 @@ def render(
     metric("okxlimit_scrape_timestamp_seconds", "この数字を作った時刻", "gauge", [({}, round(now(), 3))])
 
     state_rows, info_rows, signed, limit, quoted, gap, last, errs = [], [], [], [], [], [], [], []
-    p_limit, p_signed, p_quoted, sub_total, subs = [], [], [], [], []
+    p_limit, p_signed, p_quoted, sub_total, subs, below = [], [], [], [], [], []
     legs = {id(e) for b in books for e in b.engines}
     for e in engines:
         # mode は「今ほんとうに注文するか」。Grafana は本番と paper でページを分ける (deploy/monitoring/grafana/dashboards/)
@@ -46,6 +46,8 @@ def render(
         cur = e.state["state"]
         state_rows += [({**o, "state": s}, 1 if s == cur else 0) for s in STATES]
         errs.append((o, e.errors))
+        # Solana の指値だけが立てる (tbf/okxlimit/solana.py)。EVM はいつも 0
+        below.append((o, 1 if getattr(e, "below_limit", False) else 0))
         sub_total.append((o, e.store.submissions_total(e.cfg.name)))
         # ドライランの履歴は seq の頭に d を付ける (本物と番号がぶつからないように)。結果は dry_run
         hist = [(h, str(h["seq"])) for h in e.store.history(e.cfg.name)]
@@ -87,11 +89,15 @@ def render(
     metric("okxlimit_order_submissions_total", "注文を出した回数 (出し直しを含む。再起動しても続く)", "counter", sub_total)
     metric(
         "okxlimit_submission_timestamp_seconds",
-        "出した注文 1 件ごと (新しい方から 50 件)。値は出した時刻、ラベルに指値と出したときの値段、結果 (pending / filled / expired / no_fill / insufficient / cancelled / unsure / dry_run = ドライランで本番なら出していた / failed = Solana の取引がチェーンに載って失敗した)",
+        "出した注文 1 件ごと (新しい方から 50 件)。値は出した時刻、ラベルに指値と出したときの値段、結果 (pending / filled / expired / no_fill / insufficient / cancelled / unsure / dry_run = ドライランで本番なら出していた / failed = Solana の取引がチェーンに載って失敗した / below_limit = Solana で約定したが指値より悪かった)",
         "gauge", subs,
     )
     metric("okxlimit_order_last_quote_timestamp_seconds", "最後に見積もりが取れた時刻", "gauge", last)
     metric("okxlimit_order_errors_total", "起動してからのエラーの回数", "counter", errs)
+    metric(
+        "okxlimit_order_below_limit",
+        "1 なら、約定したが受取量が指値か最低受取量を下回った (Solana。あってはならない。その指値は止まっている)", "gauge", below,
+    )
 
     # [[books]] (tbf/okxlimit/book.py): 持ち高と損益。額は quote (払うトークン) の枚数
     b_base, b_value, b_price, b_pnl, b_spent, b_got, b_unw, b_max, b_fills, b_errs, b_last = [], [], [], [], [], [], [], [], [], [], []

@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import os
 import signal
 import sys
 import time
+from pathlib import Path
 
 from tbf.http import UrllibHttp, request_retrying
 from tbf.okxlimit import metrics
@@ -98,6 +100,20 @@ def _solana_signer(cfg: Config) -> SolanaSigner:
 def _solana_rpc(cfg: Config) -> SolanaRpc:
     # URL には RPC の鍵が入ることがある。ログに出さない
     return SolanaRpc(UrllibHttp(timeout=20), os.environ.get(RPC_ENV) or cfg.solana_rpc or DEFAULT_RPC)
+
+
+def _lock_state(state_path: str):
+    """run は、状態のファイル 1 つにつき 1 つだけ。隣の .lock を掴めなければ始めない (二重に動くと、同じ指値を二重に出す)。
+    返したファイルを持っている間だけ掴んでいる (プロセスが終われば、落ちたときも含めて外れる)"""
+    path = Path(str(state_path) + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise SystemExit(f"もう 1 つの okxlimit が同じ状態のファイルで動いている ({path})。二重に注文しないよう、始めない") from None
+    return f
 
 
 def _engines(cfg: Config, api: OkxDex, store: StateStore, signer, solana_signer=None, rpc=None) -> list[Engine]:
@@ -176,7 +192,7 @@ async def main(argv: list[str]) -> int:
         st = store.get(a.order)
         if a.order in solana_names and st["state"] == UNSURE:
             # 送った取引がまだ生きているかもしれない。ここで戻すと二重に買う恐れがある
-            raise SystemExit("送った取引の結果がまだ分からない。run を動かせば 1〜3 分で決まる (確定か期限切れ)")
+            raise SystemExit("送った取引の結果がまだ分からない。run を動かせば 2〜4 分で決まる (確定か期限切れ)")
         if st["state"] == SUBMITTED:
             raise SystemExit("注文が出たまま。先に cancel するか、結果が出るのを待つ")
         if st["state"] == FILLED and a.order in {n for b in cfg.books for n in b.leg_names}:
@@ -263,6 +279,11 @@ async def main(argv: list[str]) -> int:
         return 0
 
     # run
+    lock = _lock_state(cfg.state_path)  # noqa: F841  (終わるまで持っておく)
+    for name in live_solana:
+        if name not in store.data:
+            # 初めての起動なら当たり前。そうでなければ、状態のファイルを取り違えている (約定済みの指値をもう一度出す恐れ)
+            _log(f"{name}: 状態の記録が無い (初めての起動か、状態のファイルが別のもの: {cfg.state_path})。初めてでなければ止めて確かめる")
     signer = _signer(cfg) if live_evm else None
     solana_signer = _solana_signer(cfg) if live_solana else None
     rpc = _solana_rpc(cfg) if solana_names else None

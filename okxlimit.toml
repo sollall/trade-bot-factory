@@ -37,7 +37,7 @@ expiration_sec = 180
 # Solana には Intent 注文が無い。見積もりが指値に届いたら、OKX に取引を作ってもらい、自分で署名して Solana の RPC に送る。
 # - 置きっぱなしではない (resting と [[books]] は使えない)。見に行く間隔より短い動きは拾えない
 # - 手数料は自分のウォレットの SOL で払う。取引が失敗しても手数料はかかる
-# - アドレスは大文字小文字を区別する (書いた通りに使う)。ネイティブの SOL は 11111111111111111111111111111111
+# - アドレスは大文字小文字を区別する (書いた通りに使う)。ネイティブの SOL (1111…) の指値は paper だけ。live は wSOL を使う
 # - live にするときは、EVM とは別の鍵とウォレットが要る (OKXLIMIT_SOLANA_PRIVATE_KEY / OKXLIMIT_SOLANA_WALLET か、下の solana_wallet)
 # solana_wallet は、この表 ([[orders]]) の中ではなく、ファイルの上の方 (wallet の近く) に書く:
 #   solana_wallet = "..."                 # Solana のウォレットのアドレス (公開してよい方)
@@ -49,12 +49,15 @@ chain = 501
 sell = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"   # USDC
 buy = "So11111111111111111111111111111111111111112"     # wSOL (包んだ SOL)
 sell_amount = "10"
-sell_decimals = 6
+# Solana では、売る・買うトークンの桁数を両方必ず書く。OKX の返事やチェーンと違えば送らない
+sell_decimals = 6            # USDC
+buy_decimals = 9             # wSOL
 max_price = "20"
 # swap に頼む余裕 (%)。取引に入る最低受取量が指値以上のときだけ送るので、指値より悪くは約定しない
 slippage_percent = "0.5"
 # max_price_impact_percent = "3"   # OKX が返す「値段への影響」がこれを超えたら送らない (既定 3)
 # max_fee_lamports = 5000000       # ネットワーク手数料がこれを超えたら送らない (既定 0.005 SOL)
+# max_account_cost_lamports = 3000000   # 手数料のほかに SOL が減ってよい上限。買うトークンの口座を初めて作る費用のぶん (既定 0.003 SOL)
 
 # ---- ヒゲを拾い続ける (docs/okxlimit.md の「ヒゲを拾い続ける」) ----
 # 相場より premium_percent だけ有利な値段の指値を、買いと売りの両側に置きっぱなしにする。値段は出し直すたびに相場に付いていく。

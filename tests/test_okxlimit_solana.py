@@ -11,6 +11,7 @@ import pytest
 from solders.hash import Hash
 from solders.keypair import Keypair
 from solders.message import Message, MessageV0
+from solders.pubkey import Pubkey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import Transaction, VersionedTransaction
 
@@ -18,36 +19,68 @@ from tbf.okxlimit import metrics
 from tbf.okxlimit.client import Credentials, OkxDex
 from tbf.okxlimit.order import FILLED_STATE, STOPPED_STATE, SUBMITTED, UNSURE, WATCH, OrderConfig, StateStore, load_config
 from tbf.okxlimit.solana import (
+    ATA_PROGRAM,
     DEAD_MARGIN_BLOCKS,
+    EXPIRE_CONFIRMATIONS,
     MAX_CHAIN_FAILS,
     NATIVE_SOL,
+    SYSTEM_PROGRAM,
+    TOKEN_2022_PROGRAM,
+    TOKEN_PROGRAM,
     WSOL,
     RpcError,
     SolanaEngine,
     SolanaRpc,
     SolanaSigner,
+    ata_address,
     b58decode,
+    b58encode,
     check_swap,
     check_tx,
     decode_tx,
+    mint_info,
     read_fill,
+    simulation_passed,
+    token_account,
 )
 
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 # USDC 10 枚で wSOL を買う。1 wSOL = 20 USDC 以下 -> 最低 0.5 wSOL (500_000_000)
-CFG = OrderConfig(name="sol", chain=501, sell=USDC, buy=WSOL, sell_amount=Decimal("10"), max_price=Decimal("20"), sell_decimals=6)
+CFG = OrderConfig(
+    name="sol", chain=501, sell=USDC, buy=WSOL, sell_amount=Decimal("10"), max_price=Decimal("20"), sell_decimals=6, buy_decimals=9, mode="live",
+)
 NEED = 500_000_000
 NOW = 1_800_000_000.0
 LAST_VALID = 1000
-_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+RENT = 2_039_280  # トークン口座を 1 つ作るときに預ける SOL (本物の値)
 
 
-def b58encode(raw: bytes) -> str:
-    n, out = int.from_bytes(raw, "big"), ""
-    while n:
-        n, r = divmod(n, 58)
-        out = _B58[r] + out
-    return "1" * (len(raw) - len(raw.lstrip(b"\x00"))) + out
+def _key(addr: str) -> bytes:
+    return bytes(Pubkey.from_string(addr))
+
+
+def _acc(owner: str, raw: bytes, lamports: int = RENT) -> dict:
+    """RPC が返す口座の形 (公開の RPC の getMultipleAccounts / simulateTransaction の accounts で確かめた形)"""
+    return {"data": [base64.b64encode(raw).decode(), "base64"], "executable": False, "lamports": lamports, "owner": owner, "rentEpoch": 2**64 - 1, "space": len(raw)}
+
+
+def mint_acc(decimals: int, program: str = TOKEN_PROGRAM) -> dict:
+    return _acc(program, bytes(44) + bytes([decimals, 1]) + bytes(36))
+
+
+def token_acc(mint, owner, amount, delegate=None, close=None, state=1, program=TOKEN_PROGRAM) -> dict:
+    """SPL Token のトークン口座 (165 バイト)"""
+
+    def opt(k):
+        return (1).to_bytes(4, "little") + _key(k) if k else bytes(36)
+
+    raw = _key(mint) + _key(owner) + amount.to_bytes(8, "little") + opt(delegate) + bytes([state]) + bytes(12) + bytes(8) + opt(close)
+    assert len(raw) == 165
+    return _acc(program, raw)
+
+
+def wallet_acc(lamports: int, owner: str = SYSTEM_PROGRAM) -> dict:
+    return _acc(owner, b"", lamports)
 
 
 def make_tx(payer: Keypair, kind: str = "v0", extra_signer: Keypair | None = None) -> VersionedTransaction:
@@ -100,13 +133,34 @@ class FakeApi:
 
 
 class FakeRpc:
-    """Solana の RPC の偽物。送った取引は sent に残る。statuses は getSignatureStatuses の返事を順に"""
+    """Solana の RPC の偽物。送った取引は sent に残る。statuses は getSignatureStatuses の返事を順に。
+    口座は chain (アドレス -> 口座) に持つ。試し実行は取引を本当には動かせないので、「スワップが通ったらこうなる」結果
+    (gain / spent / sol_cost) を返す。post を書き換える関数 (tamper) で、おかしな取引の結果も作れる"""
 
-    def __init__(self, statuses=(), height=LAST_VALID - 100, sim=None, fee=5000, send_error=None, tx_info=None):
-        self.statuses, self.height, self.sim, self.fee = list(statuses), height, sim or {"err": None, "logs": []}, fee
+    def __init__(self, statuses=(), height=LAST_VALID - 100, sim=..., fee=5000, send_error=None, tx_info=None,
+                 gain=NEED + 2000, spent=10_000_000, sol_cost=None, tamper=None, usdc=25_000_000, wsol=None, sell_decimals=6, buy_decimals=9):
+        self.statuses, self.height, self.sim, self.fee = list(statuses), height, sim, fee
         self.send_error, self.tx_info = send_error, tx_info
+        self.gain, self.spent, self.sol_cost, self.tamper = gain, spent, sol_cost, tamper
+        self.usdc, self.wsol = usdc, wsol
+        self.chain = {USDC: mint_acc(sell_decimals), WSOL: mint_acc(buy_decimals)}
         self.blockhash = Hash.new_unique()
         self.sent, self.simulated, self.calls = [], [], []
+        self.wallet = self.buy_ata = self.sell_ata = None
+
+    def fund(self, wallet: str) -> None:
+        """ウォレットに USDC と SOL を入れる。wSOL の口座は、wsol を渡さなければまだ無い (最初の取引で作られる)"""
+        self.wallet = wallet
+        self.buy_ata, self.sell_ata = ata_address(wallet, WSOL, TOKEN_PROGRAM), ata_address(wallet, USDC, TOKEN_PROGRAM)
+        self.chain[wallet] = wallet_acc(50_000_000)
+        if self.usdc is not None:
+            self.chain[self.sell_ata] = token_acc(USDC, wallet, self.usdc)
+        if self.wsol is not None:
+            self.chain[self.buy_ata] = token_acc(WSOL, wallet, self.wsol)
+
+    async def accounts(self, addresses):
+        self.calls.append("accounts")
+        return [self.chain.get(a) for a in addresses]
 
     async def latest_blockhash(self):
         self.calls.append("blockhash")
@@ -118,10 +172,24 @@ class FakeRpc:
         base64.b64decode(message_b64, validate=True)
         return self.fee
 
-    async def simulate(self, tx_b64):
+    async def simulate(self, tx_b64, addresses):
         self.calls.append("simulate")
         self.simulated.append(tx_b64)
-        return self.sim
+        if self.sim is not ...:
+            return self.sim
+        # 見る口座は、買う側・売る側のトークン口座とウォレット本体 (この順)
+        assert addresses == [self.buy_ata, self.sell_ata, self.wallet]
+        new_account = self.buy_ata not in self.chain
+        cost = self.sol_cost if self.sol_cost is not None else (self.fee or 0) + (RENT if new_account else 0)
+        post = {
+            "buy": dict(mint=WSOL, owner=self.wallet, amount=(self.wsol or 0) + self.gain),
+            "sell": dict(mint=USDC, owner=self.wallet, amount=self.usdc - self.spent),
+            "wallet": dict(lamports=self.chain[self.wallet]["lamports"] - cost),
+        }
+        if self.tamper:
+            self.tamper(post)
+        accounts = [None if post[k] is None else (wallet_acc(**post[k]) if k == "wallet" else token_acc(**post[k])) for k in ("buy", "sell", "wallet")]
+        return {"err": None, "logs": [], "accounts": accounts, "unitsConsumed": 1}
 
     async def send(self, tx_b64):
         self.calls.append("send")
@@ -176,8 +244,10 @@ def setup(tmp_path, quotes, rpc=None, live=True, cfg=CFG, swap=None, kind="v0", 
     elif callable(swap):
         swap = swap(kp, wallet)
     api, rpc = FakeApi([quote(q) for q in quotes], [swap]), rpc or FakeRpc()
+    rpc.fund(wallet)
     logs, clock = [], {"t": NOW}
     signer = SolanaSigner(str(kp)) if live else None
+    cfg = cfg if live else replace(cfg, mode="paper")
     e = SolanaEngine(cfg, wallet, api, StateStore(tmp_path / "state.json"), signer, logs.append, lambda: clock["t"], rpc=rpc)
     return e, api, rpc, logs, kp
 
@@ -193,6 +263,7 @@ def test_example_config_has_a_paper_solana_order():
     (o,) = [o for o in cfg.orders if o.chain == 501]
     # Solana のアドレスは大文字小文字を区別する。小文字にそろえていないこと
     assert (o.sell, o.buy, o.mode) == (USDC, WSOL, "paper")
+    assert (o.sell_decimals, o.buy_decimals) == (6, 9)
     assert cfg.live_names == [] and cfg.live_solana_names == []
     # EVM の例はそのまま (小文字)
     assert cfg.orders[0].name == "buy-paxg" and cfg.orders[0].sell == cfg.orders[0].sell.lower()
@@ -204,7 +275,10 @@ def _toml(tmp_path, body: str, head: str = ""):
     return p
 
 
-SOL_ORDER = f'[[orders]]\nname = "s"\nchain = 501\nsell = "{USDC}"\nbuy = "{WSOL}"\nsell_amount = "10"\nmax_price = "20"\n'
+SOL_ORDER = (
+    f'[[orders]]\nname = "s"\nchain = 501\nsell = "{USDC}"\nbuy = "{WSOL}"\nsell_amount = "10"\nmax_price = "20"\n'
+    "sell_decimals = 6\nbuy_decimals = 9\n"
+)
 
 
 def test_solana_only_config_needs_no_evm_wallet(tmp_path, monkeypatch):
@@ -246,6 +320,17 @@ def test_bad_solana_settings_are_rejected(tmp_path, monkeypatch):
         load_config(_toml(tmp_path, SOL_ORDER.replace(USDC, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")))
     with pytest.raises(ValueError):
         load_config(_toml(tmp_path, SOL_ORDER + 'max_price_impact_percent = "0"\n'))
+    # A1: 桁数は両方必須 (OKX の返事だけで決めない)
+    for missing in ("sell_decimals = 6\n", "buy_decimals = 9\n"):
+        with pytest.raises(ValueError, match="sell_decimals と buy_decimals の両方"):
+            load_config(_toml(tmp_path, SOL_ORDER.replace(missing, "")))
+    # ネイティブの SOL の指値は、送る前の照合ができないので live では断る (paper は見るだけなのでよい)
+    native = SOL_ORDER.replace(WSOL, NATIVE_SOL)
+    assert load_config(_toml(tmp_path, native)).orders[0].buy == NATIVE_SOL
+    with pytest.raises(ValueError, match="live では出せない"):
+        load_config(_toml(tmp_path, native + 'mode = "live"\n'))
+    with pytest.raises(ValueError, match="live では出せない"):
+        load_config(_toml(tmp_path, SOL_ORDER.replace(USDC, NATIVE_SOL) + 'mode = "live"\n'))
     # Solana だけの設定を EVM の指値に書いたら、効いていると思い込まないように断る
     evm = '[[orders]]\nname = "e"\nchain = 1\nsell = "0xa0b8"\nbuy = "0x4580"\nsell_amount = "1"\nmax_price = "1"\nmax_fee_lamports = 1\n'
     with pytest.raises(ValueError, match="Solana"):
@@ -448,8 +533,8 @@ async def test_live_hit_sends_once_and_fill_ends_it(tmp_path, kind, encode):
     wallet = str(kp.pubkey())
     rpc.statuses, rpc.tx_info = [None, {**OK, "confirmationStatus": "confirmed"}, OK], receipt(wallet)
     await e.step()
-    # 見積もり -> swap -> blockhash -> 手数料 -> 試し実行 -> 送信 の順
-    assert rpc.calls == ["blockhash", "fee", "simulate", "send"] and api.swap_calls == [(501, USDC, WSOL, 10_000_000, wallet, "0.5")]
+    # swap -> ミントを読む -> 送る前の残高 -> blockhash -> 手数料 -> 試し実行 -> 送信 の順
+    assert rpc.calls == ["accounts", "accounts", "blockhash", "fee", "simulate", "send"] and api.swap_calls == [(501, USDC, WSOL, 10_000_000, wallet, "0.5")]
     assert rpc.simulated == rpc.sent and len(rpc.sent) == 1
     sent = VersionedTransaction.from_bytes(base64.b64decode(rpc.sent[0]))
     # 送ったのは、自分 1 人が署名した取引。blockhash は RPC から取った新しいもの
@@ -458,6 +543,8 @@ async def test_live_hit_sends_once_and_fill_ends_it(tmp_path, kind, encode):
     sig = str(sent.signatures[0])
     st = e.state
     assert (st["state"], st["order_uid"], st["last_valid"], st["min_raw"]) == (SUBMITTED, sig, LAST_VALID, NEED + 1000)
+    # 送る前の売るトークンの残高と、指値の必要量も残す (出し直す前・約定のあとの照合に使う)
+    assert (st["sell_before"], st["need_raw"]) == (25_000_000, NEED)
     assert e.store.history("sol")[0]["result"] == "pending" and e.store.history("sol")[0]["uid"] == sig
 
     await e.step()  # まだ載っていない
@@ -493,15 +580,11 @@ async def test_fill_falls_back_to_min_receive_when_chain_cannot_be_read(tmp_path
         assert st["sold"] == "10000000"
 
 
-def test_fill_reads_native_sol_and_ignores_other_owners():
+def test_fill_reads_only_our_own_token_accounts():
     w = "Me"
-    # USDC を売ってネイティブの SOL を受け取る: lamports の差に手数料を足し戻す
-    info = receipt(w, fee=7000)
-    info["meta"]["postBalances"][0] = 50_000_000 + 400_000_000 - 7000
-    f = read_fill(info, w, USDC, NATIVE_SOL)
-    assert (f.bought_raw, f.sold_raw, f.fee_lamports) == (400_000_000, 10_000_000, 7000)
-    # トークン: 自分の口座の差だけ (プールの wSOL は数えない)
-    assert read_fill(receipt(w), w, USDC, WSOL).bought_raw == 501_234_567
+    # 自分の口座の差だけ (プールの wSOL は数えない)
+    f = read_fill(receipt(w), w, USDC, WSOL)
+    assert (f.bought_raw, f.sold_raw, f.fee_lamports) == (501_234_567, 10_000_000, 7000)
     # 増えていない・meta が無い -> 読めない扱い (呼び出し側が最低受取量を使う)
     assert read_fill(receipt(w, wsol=(5, 5)), w, USDC, WSOL).bought_raw is None
     assert read_fill(None, w, USDC, WSOL) == read_fill({}, w, USDC, WSOL)
@@ -527,14 +610,47 @@ def _two_signers(kp, wallet):
         (None, {"sim": {"err": {"InstructionError": [2, {"Custom": 6001}]}, "logs": ["Program log: slippage"]}}, "試し実行で失敗"),
         (None, {"fee": 9_000_000}, "手数料"),
         (None, {"fee": None}, "手数料"),
+        # A5: 試し実行の返事が空・形が違う -> 「通った」にしない
+        (None, {"sim": {}}, "返事が読めない"),
+        (None, {"sim": None}, "返事が読めない"),
+        (None, {"sim": {"logs": [], "accounts": []}}, "返事が読めない"),
+        (None, {"sim": {"err": None, "logs": []}}, "口座が返ってこない"),
+        # A2: 返事の数字ではなく、試し実行のあとの残高で確かめる
+        (None, {"gain": NEED - 1}, "受け取る量が指値に届かない"),
+        (None, {"gain": 0}, "受け取る量が指値に届かない"),
+        (None, {"spent": 10_000_001}, "売る量が多すぎる"),
+        (None, {"spent": 25_000_000}, "売る量が多すぎる"),
+        (None, {"sol_cost": 5_000_000 + 3_000_000 + 1}, "SOL が減りすぎる"),
+        (None, {"tamper": lambda post: post["buy"].update(delegate=str(Keypair().pubkey()))}, "委任"),
+        (None, {"tamper": lambda post: post["sell"].update(delegate=str(Keypair().pubkey()))}, "委任"),
+        (None, {"tamper": lambda post: post["sell"].update(owner=str(Keypair().pubkey()))}, "持ち主が違う"),
+        (None, {"tamper": lambda post: post["buy"].update(owner=str(Keypair().pubkey()))}, "持ち主が違う"),
+        (None, {"tamper": lambda post: post["buy"].update(close=str(Keypair().pubkey()))}, "閉じる権限"),
+        (None, {"tamper": lambda post: post["buy"].update(state=2)}, "使える状態ではない"),
+        (None, {"tamper": lambda post: post["buy"].update(mint=USDC)}, "トークンか持ち主が違う"),
+        (None, {"tamper": lambda post: post["buy"].update(program=TOKEN_2022_PROGRAM)}, "読めない"),
+        (None, {"tamper": lambda post: post["wallet"].update(owner=TOKEN_PROGRAM)}, "ウォレット本体"),
+        (None, {"tamper": lambda post: post.update(sell=None)}, "読めない"),
+        (None, {"tamper": lambda post: post.update(buy=None)}, "読めない"),
+        # 売るトークンの口座が無い・委任がもう付いている
+        (None, {"usdc": None}, "送る前の口座が読めない"),
+        # A1: チェーンのミントの桁数が設定と違う
+        (None, {"buy_decimals": 6}, "ミントの桁数"),
+        (None, {"sell_decimals": 9}, "ミントの桁数"),
+        # A6: 相場は指値の 2 倍良いのに、最低受取量だけ指値ぎりぎり (挟まれて損をする取引)
+        ("far_below_quote", {}, "見積もりから大きく下がっている"),
     ],
 )
 async def test_live_does_not_send_when_any_check_fails(tmp_path, swap, rpc_kw, word):
-    e, api, rpc, logs, _ = setup(tmp_path, [HIT], rpc=FakeRpc(**rpc_kw), swap=swap)
+    quotes = [HIT]
+    if swap == "far_below_quote":
+        quotes, swap = [HIT * 2], None
+    e, api, rpc, logs, _ = setup(tmp_path, quotes, rpc=FakeRpc(**rpc_kw), swap=swap)
     await e.step()
     await e.step()
     assert rpc.sent == [] and e.state["state"] == WATCH and e.store.history("sol") == []
     assert any(word in line for line in logs), logs
+    assert len(api.swap_calls) == 2  # 条件はそろっていた (届いていて、swap までは進んだ) うえで、送らなかった
     # 中身がおかしい取引は、試し実行にも回さない (署名したものを外に出さない)
     if not rpc_kw:
         assert rpc.simulated == []
@@ -544,7 +660,7 @@ async def test_insufficient_balance_in_simulation_stops(tmp_path):
     for sim in (
         {"err": {"InstructionError": [2, {"Custom": 1}]}, "logs": ["Program log: Error: insufficient funds"]},
         {"err": "AccountNotFound", "logs": None},
-        {"err": "InvalidAccountForFee", "logs": []},  # 空のウォレットで本物の RPC が返したもの
+        {"err": "InvalidAccountForFee", "logs": [], "accounts": None},  # 空のウォレットで本物の RPC が返したもの
         {"err": {"InsufficientFundsForRent": {"account_index": 0}}, "logs": []},
     ):
         e, api, rpc, logs, _ = setup(tmp_path / str(len(str(sim))), [HIT], rpc=FakeRpc(sim=sim))
@@ -570,6 +686,10 @@ async def test_unknown_send_result_blocks_until_the_transaction_is_dead(tmp_path
     # 高さを先に聞いてから、状態を聞く (逆だと、その間に載った取引を見落とす)
     assert rpc.calls[-2:] == ["height", "status"]
     rpc.height = LAST_VALID + DEAD_MARGIN_BLOCKS + 1
+    # 期限を過ぎても、「見つからない」1 回では期限切れにしない。続けて何回か確かめる
+    for n in range(1, EXPIRE_CONFIRMATIONS):
+        await e.step()
+        assert e.state["state"] == UNSURE and e.state["missing"] == n and len(rpc.sent) == 1
     await e.step()
     # 確実に死んだ。見張りに戻り、同じ回でまた届いていれば出し直す
     assert e.store.history("sol")[0]["result"] == "expired"
@@ -593,8 +713,10 @@ async def test_expired_transaction_goes_back_to_watching(tmp_path):
     await e.step()
     assert e.state["state"] == SUBMITTED
     rpc.height = LAST_VALID + DEAD_MARGIN_BLOCKS + 1
-    await e.step()
-    assert e.state["state"] == WATCH and e.store.history("sol")[0]["result"] == "expired"
+    for _ in range(EXPIRE_CONFIRMATIONS):
+        await e.step()
+    # 見張りに戻っても、送る前の残高は持ち越す (出し直す前に比べる)
+    assert e.state == {"state": WATCH, "fails": 0, "sell_before": 25_000_000} and e.store.history("sol")[0]["result"] == "expired"
     await e.step()  # もう届いていない -> 待つだけ
     assert len(rpc.sent) == 1 and "待ち" in logs[-1]
 
@@ -607,9 +729,9 @@ async def test_failed_transaction_retries_then_stops_after_repeated_failures(tmp
         assert e.state["state"] == SUBMITTED and len(rpc.sent) == n
         await e.step()  # 失敗が確定
         if n < MAX_CHAIN_FAILS:
-            assert e.state == {"state": WATCH, "fails": n}
-    # 失敗でも手数料はかかる。続いたら止める
-    assert e.state["state"] == STOPPED_STATE and "失敗" in e.state["reason"]
+            assert e.state == {"state": WATCH, "fails": n, "sell_before": 25_000_000}
+    # 失敗でも手数料はかかる。合わせて MAX_CHAIN_FAILS 回で止める (文言も「合わせて」)
+    assert e.state["state"] == STOPPED_STATE and f"合わせて {MAX_CHAIN_FAILS} 回" in e.state["reason"]
     hist = e.store.history("sol")
     assert [h["result"] for h in hist] == ["failed"] * MAX_CHAIN_FAILS and all(h["fee_lamports"] == 7000 for h in hist)
     await e.step()
@@ -712,3 +834,228 @@ async def test_cancel_explains_and_reset_refuses_while_result_is_unknown(tmp_pat
     store.put("s", state=STOPPED_STATE, reason="x")
     assert await m.main(["reset", "--config", str(p), "--order", "s"]) == 0
     assert StateStore(tmp_path / "s.json").get("s")["state"] == WATCH
+
+
+# --- 点検で足したもの: 桁数 / 試し実行のあとの残高 / 約定後の照合 / 二重起動 / 残高の見張り ---
+
+
+async def test_quote_with_other_decimals_than_configured_does_nothing(tmp_path):
+    # A1: OKX が買うトークンを 6 桁だと言ってきた。設定 (9 桁) と違うので、指値の判定に進まない
+    e, api, rpc, logs, _ = setup(tmp_path, [HIT])
+    api.quotes = [{**quote(HIT), "toToken": {"decimal": "6", "tokenSymbol": "wSOL", "tokenContractAddress": WSOL}}]
+    with pytest.raises(ValueError, match="桁数が合わない"):
+        await e.step()
+    assert api.swap_calls == [] and rpc.calls == [] and e.state["state"] == WATCH
+    # paper でも同じ (届いたと記録しない)
+    e, api, rpc, logs, _ = setup(tmp_path / "p", [HIT], live=False)
+    api.quotes = [{**quote(HIT), "fromToken": {"decimal": "9", "tokenSymbol": "USDC", "tokenContractAddress": USDC}}]
+    with pytest.raises(ValueError, match="桁数が合わない"):
+        await e.step()
+    assert e.store.history("sol", dry=True) == []
+
+
+async def test_transaction_that_just_sends_sol_to_a_stranger_is_not_sent(tmp_path):
+    """OKX の返事の数字は全部正しいが、取引の中身は「見知らぬ宛先への SOL の送金」。
+    試し実行は通る (err は null) が、買うトークンは増えない。返事の数字ではなく結果で断る"""
+    e, api, rpc, logs, _ = setup(tmp_path, [HIT], rpc=FakeRpc(gain=0, spent=0, sol_cost=5 + 5000, wsol=0))
+    await e.step()
+    assert rpc.calls[-1] == "simulate" and rpc.sent == [] and e.state["state"] == WATCH
+    assert "受け取る量が指値に届かない" in logs[-1]
+
+
+async def test_existing_buy_account_counts_only_the_increase(tmp_path):
+    # 買うトークンをもう持っている。見るのは増えた量 (残高そのものではない)
+    e, api, rpc, logs, _ = setup(tmp_path, [HIT], rpc=FakeRpc(wsol=10 * NEED, gain=NEED - 1))
+    await e.step()
+    assert rpc.sent == [] and "受け取る量が指値に届かない" in logs[-1]
+    e, api, rpc, logs, _ = setup(tmp_path / "ok", [HIT], rpc=FakeRpc(wsol=10 * NEED, gain=NEED))
+    await e.step()
+    assert len(rpc.sent) == 1
+
+
+def test_token_account_and_mint_are_parsed_strictly():
+    me, other = str(Keypair().pubkey()), str(Keypair().pubkey())
+    t = token_account(token_acc(USDC, me, 123, delegate=other, close=other, state=2), TOKEN_PROGRAM)
+    assert (t.mint, t.owner, t.amount, t.delegate, t.close_authority, t.state) == (USDC, me, 123, other, other, 2)
+    assert token_account(token_acc(USDC, me, 2**64 - 1), TOKEN_PROGRAM).delegate is None
+    assert mint_info(mint_acc(9)) == (TOKEN_PROGRAM, 9) and mint_info(mint_acc(6, TOKEN_2022_PROGRAM)) == (TOKEN_2022_PROGRAM, 6)
+    good = token_acc(USDC, me, 1)
+    for bad in (
+        None,
+        {**good, "owner": SYSTEM_PROGRAM},  # トークンのプログラムの持ち物ではない
+        {**good, "data": [good["data"][0][:-8], "base64"]},  # 短い
+        {**good, "data": [good["data"][0], "base58"]},
+        {**good, "data": good["data"][0]},
+    ):
+        with pytest.raises((ValueError, KeyError, TypeError)):
+            token_account(bad, TOKEN_PROGRAM)
+    for bad in (None, wallet_acc(5), token_acc(USDC, me, 1)):
+        with pytest.raises(ValueError):
+            mint_info(bad)
+    # ATA の計算は、決まった式 (ウォレット・トークンのプログラム・ミント -> ATA のプログラムの下のアドレス)
+    want = Pubkey.find_program_address([_key(me), _key(TOKEN_PROGRAM), _key(USDC)], Pubkey.from_string(ATA_PROGRAM))[0]
+    assert ata_address(me, USDC, TOKEN_PROGRAM) == str(want) != ata_address(me, USDC, TOKEN_2022_PROGRAM)
+    assert b58decode(b58encode(b"\x00\x00\x07")) == b"\x00\x00\x07"
+
+
+def test_simulation_counts_as_passed_only_with_an_explicit_null_err():
+    assert simulation_passed({"err": None, "accounts": []})
+    for bad in (None, {}, [], {"logs": []}, {"err": "AccountNotFound"}, {"err": {"InstructionError": [0, "Custom"]}}, {"err": 0}, {"err": False}):
+        assert not simulation_passed(bad), bad
+
+
+async def test_fill_below_the_limit_raises_a_flag_and_stops(tmp_path):
+    # A3: 約定した。だがチェーンから読んだ受取量が、指値の必要量を下回っている (取引の中身が返事と違った)
+    for wsol_after, sold_after in ((NEED - 5, 15_000_000), (NEED + 500, 15_000_000), (NEED + 5000, 14_000_000)):
+        e, api, rpc, logs, kp = setup(tmp_path / f"{wsol_after}-{sold_after}", [HIT])
+        rpc.statuses, rpc.tx_info = [OK], receipt(str(kp.pubkey()), wsol=(0, wsol_after), usdc=(25_000_000, sold_after))
+        await e.step()
+        await e.step()
+        st = e.state
+        # 止める (買い直さない)。旗・理由・実際の量を残す
+        assert st["state"] == STOPPED_STATE and st["below_limit"] is True and "指値より悪い" in st["reason"]
+        assert st["bought"] == str(wsol_after) and e.done and e.below_limit
+        assert e.store.history("sol")[0]["result"] == "below_limit"
+        assert any("!!!" in line for line in logs)
+        assert 'okxlimit_order_below_limit{order="sol",mode="live"} 1' in metrics.render([e], True, 10)
+        await e.step()
+        assert len(rpc.sent) == 1
+    # ふつうの約定では立たない
+    e, api, rpc, logs, kp = setup(tmp_path / "ok", [HIT])
+    rpc.statuses, rpc.tx_info = [OK], receipt(str(kp.pubkey()))
+    await e.step()
+    await e.step()
+    assert e.state["state"] == FILLED_STATE and not e.below_limit
+    assert 'okxlimit_order_below_limit{order="sol",mode="live"} 0' in metrics.render([e], True, 10)
+    alerts = open("deploy/monitoring/prometheus/alerts.yml").read()
+    assert "okxlimit_order_below_limit == 1" in alerts
+
+
+async def test_one_not_found_after_the_deadline_is_not_enough_to_expire(tmp_path):
+    # B1: 期限のあと、遅れた RPC が 1 回だけ「見つからない」と答えた。次に聞いたら確定していた -> 約定 (買い直さない)
+    e, api, rpc, logs, kp = setup(tmp_path, [HIT])
+    await e.step()
+    rpc.height = LAST_VALID + DEAD_MARGIN_BLOCKS + 1000
+    rpc.statuses, rpc.tx_info = [None, OK], receipt(str(kp.pubkey()))
+    await e.step()
+    assert e.state["state"] == SUBMITTED and e.state["missing"] == 1 and len(rpc.sent) == 1
+    await e.step()
+    assert e.state["state"] == FILLED_STATE and len(rpc.sent) == 1 and e.store.history("sol")[0]["result"] == "filled"
+
+
+async def test_resend_is_refused_when_sell_balance_dropped_since_last_send(tmp_path):
+    """A4 / B1: 前の取引は「期限切れ」と判定された。だが売るトークンの残高が、送る前に書いた残高より減っている
+    (実は通っていた疑い)。出し直さずに止める"""
+    e, api, rpc, logs, kp = setup(tmp_path, [HIT])
+    await e.step()
+    rpc.height = LAST_VALID + DEAD_MARGIN_BLOCKS + 1
+    for _ in range(EXPIRE_CONFIRMATIONS - 1):
+        await e.step()
+    # RPC は最後まで「見つからない」と言うが、ウォレットの USDC は 10 減っている
+    rpc.usdc = 15_000_000
+    rpc.chain[rpc.sell_ata] = token_acc(USDC, str(kp.pubkey()), 15_000_000)
+    await e.step()  # 期限切れと判定して見張りに戻る
+    assert e.state["state"] == WATCH and e.state["sell_before"] == 25_000_000
+    await e.step()  # 出し直そうとする -> 残高が減っているので、署名もせずに止まる
+    assert "simulate" not in rpc.calls[rpc.calls.index("send") :]
+    st = e.state
+    assert len(rpc.sent) == 1 and st["state"] == STOPPED_STATE and "減っている" in st["reason"] and st["sell_before"] == 25_000_000
+    await e.step()
+    assert len(rpc.sent) == 1
+    # 再起動しても同じ (状態のファイルに残っている)
+    e2 = SolanaEngine(CFG, e.wallet, api, StateStore(tmp_path / "state.json"), e.signer, logs.append, lambda: NOW, rpc=rpc)
+    await e2.step()
+    assert len(rpc.sent) == 1 and e2.done
+
+
+async def test_resend_goes_ahead_when_balance_is_unchanged_or_higher(tmp_path):
+    e, api, rpc, logs, kp = setup(tmp_path, [HIT])
+    await e.step()
+    rpc.height = LAST_VALID + DEAD_MARGIN_BLOCKS + 1
+    rpc.usdc = 30_000_000  # 入金で増えるのはかまわない
+    rpc.chain[rpc.sell_ata] = token_acc(USDC, str(kp.pubkey()), 30_000_000)
+    for _ in range(EXPIRE_CONFIRMATIONS + 1):
+        await e.step()
+    assert len(rpc.sent) == 2 and e.state["state"] == SUBMITTED and e.state["sell_before"] == 30_000_000
+
+
+def test_second_run_on_the_same_state_file_is_refused(tmp_path):
+    import tbf.okxlimit.__main__ as m
+
+    state = tmp_path / "d" / "state.json"
+    held = m._lock_state(str(state))
+    with pytest.raises(SystemExit, match="もう 1 つの okxlimit"):
+        m._lock_state(str(state))
+    # 別の状態のファイルなら別の鍵
+    other = m._lock_state(str(tmp_path / "other.json"))
+    other.close()
+    # 先のプロセスが終われば (ファイルを閉じれば) 掴める
+    held.close()
+    m._lock_state(str(state)).close()
+    assert not state.exists()  # 鍵は隣のファイル。状態のファイルそのものには触らない
+
+
+async def test_run_takes_the_lock_before_touching_orders(tmp_path, monkeypatch):
+    import tbf.okxlimit.__main__ as m
+
+    p = _cli_config(tmp_path, monkeypatch, mode="paper")
+    held = m._lock_state(str(tmp_path / "s.json"))
+    try:
+        with pytest.raises(SystemExit, match="もう 1 つの okxlimit"):
+            await m.main(["run", "--config", str(p)])
+    finally:
+        held.close()
+
+
+def test_state_is_fsynced_file_and_directory(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    kinds = []
+    real = os.fsync
+
+    def spy(fd):
+        kinds.append("dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        return real(fd)
+
+    monkeypatch.setattr(os, "fsync", spy)
+    store = StateStore(tmp_path / "sub" / "state.json")
+    store.put("x", state=WATCH)
+    # 一時ファイルを fsync -> 入れ替え -> ディレクトリを fsync
+    assert kinds == ["file", "dir"]
+    assert StateStore(tmp_path / "sub" / "state.json").get("x") == {"state": WATCH}
+    assert not (tmp_path / "sub" / "state.tmp").exists()
+
+
+async def test_broken_rpc_url_never_shows_up_in_errors():
+    from tbf.http import UrllibHttp
+
+    # URL の形が壊れている (https の綴り違い・空白入り)。urllib の例外には URL がそのまま入る
+    for url in ("htps://rpc.example/?api-key=SECRETKEY", "rpc.example/SECRETKEY", "https://rpc.example:notaport/?api-key=SECRETKEY"):
+        with pytest.raises(RpcError) as ei:
+            await SolanaRpc(UrllibHttp(timeout=2), url).block_height()
+        e = ei.value
+        assert "SECRETKEY" not in str(e) and "rpc.example" not in str(e) and e.__cause__ is None and e.__suppress_context__
+        with pytest.raises(RpcError) as ei:
+            await SolanaRpc(UrllibHttp(timeout=2), url).send("AAAA")
+        assert "SECRETKEY" not in str(ei.value)
+
+
+async def test_rpc_asks_simulation_for_the_accounts_after_the_run():
+    http = FakeHttp([
+        (200, {"jsonrpc": "2.0", "id": 1, "result": {"context": {}, "value": {"err": None, "logs": [], "accounts": [None, wallet_acc(5)]}}}),
+        (200, {"jsonrpc": "2.0", "id": 1, "result": {"context": {}, "value": [None, wallet_acc(7)]}}),
+        (200, {"jsonrpc": "2.0", "id": 1, "result": {"context": {}, "value": [None]}}),
+        (200, {"jsonrpc": "2.0", "id": 1, "result": {"context": {}}}),
+    ])
+    rpc = SolanaRpc(http, "https://x")
+    sim = await rpc.simulate("AAAA", ["A", "B"])
+    assert sim["accounts"][1]["lamports"] == 5
+    assert (await rpc.accounts(["A", "B"]))[1]["lamports"] == 7
+    with pytest.raises(RpcError):  # 頼んだ数と違う返事は信じない
+        await rpc.accounts(["A", "B"])
+    assert await rpc.simulate("AAAA", ["A"]) is None  # value が無い -> None (呼び出し側が「通っていない」と扱う)
+    b = [json.loads(c[3]) for c in http.calls]
+    assert b[0]["method"] == "simulateTransaction" and b[0]["params"][1]["accounts"] == {"encoding": "base64", "addresses": ["A", "B"]}
+    assert b[0]["params"][1]["sigVerify"] is True
+    assert b[1]["method"] == "getMultipleAccounts" and b[1]["params"] == [["A", "B"], {"encoding": "base64", "commitment": "confirmed"}]
