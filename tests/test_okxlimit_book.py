@@ -367,10 +367,12 @@ async def test_metrics_show_position_and_pnl(tmp_path):
 # --- 本番か paper か (okxlimit.toml の mode) ---
 
 
-def test_mode_defaults_to_paper_and_only_wsol_is_live():
+def test_mode_defaults_to_paper_and_only_wbnb_is_live():
     cfg = load_config("okxlimit.toml")
     # リポジトリの設定を live にするのは、人間が明示的に指示したときだけ
-    assert cfg.live_names == ["buy-wsol"]
+    assert cfg.live_names == ["buy-wbnb"]
+    (order,) = [order for order in cfg.orders if order.name == "buy-wbnb"]
+    assert (order.chain, order.resting, order.expiration_sec) == (56, True, 300)
     assert all(b.mode == "paper" for b in cfg.books)
     assert CFG.mode == "paper" and CFG.buy_leg().mode == "paper"
     with pytest.raises(ValueError):
