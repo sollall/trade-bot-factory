@@ -32,14 +32,14 @@ slippage_percent = "0.5"
 # 1 回の注文が生きている秒数 (OKX の上限 300)。切れたら見張りに戻り、また届けば出し直す
 expiration_sec = 180
 
-# BNB チェーンで 10 USDT の WBNB 買い指値を先に置く。約定したら終了。
+# BNB チェーンで 16 USDT の WBNB 買い指値を先に置く。約定したら終了。
 [[orders]]
 name = "buy-wbnb"
 mode = "live"
 chain = 56
 sell = "0x55d398326f99059ff775485246999027b3197955"   # USDT
 buy = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"    # WBNB
-sell_amount = "10"
+sell_amount = "16"
 sell_decimals = 18
 max_price = "448.2352"
 resting = true
