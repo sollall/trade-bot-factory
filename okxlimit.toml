@@ -44,7 +44,7 @@ expiration_sec = 180
 #   solana_rpc = "https://..."            # Solana の RPC (鍵の入らない URL だけ。鍵が入るなら環境変数 ARB_RPC_SOLANA)
 [[orders]]
 name = "buy-wsol"
-mode = "paper"               # "live" にするのは、人間が明示的に決めたときだけ
+mode = "live"
 chain = 501
 sell = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"   # USDC
 buy = "So11111111111111111111111111111111111111112"     # wSOL (包んだ SOL)
@@ -52,7 +52,7 @@ sell_amount = "10"
 # Solana では、売る・買うトークンの桁数を両方必ず書く。OKX の返事やチェーンと違えば送らない
 sell_decimals = 6            # USDC
 buy_decimals = 9             # wSOL
-max_price = "20"
+max_price = "56.94337"
 # swap に頼む余裕 (%)。取引に入る最低受取量が指値以上のときだけ送るので、指値より悪くは約定しない
 slippage_percent = "0.5"
 # max_price_impact_percent = "3"   # OKX が返す「値段への影響」がこれを超えたら送らない (既定 3)
