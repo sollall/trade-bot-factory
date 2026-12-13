@@ -78,6 +78,12 @@ groups:
         annotations:
           summary: "okxlimit の {{ $labels.order }} が止まりました (残高・承認の不足か取り消し。直したら reset)"
 
+      - alert: OkxlimitFillBelowLimit
+        # Solana の指値: 約定したが、受け取った量が指値か最低受取量を下回った。あってはならない (docs/okxlimit.md の「Solana」)
+        expr: okxlimit_order_below_limit == 1
+        annotations:
+          summary: "okxlimit の {{ $labels.order }} が指値より悪く約定しました (ウォレットの履歴を確かめる。reset すると買い直す)"
+
       - alert: OkxlimitOrderFilled
         expr: okxlimit_order_state{state="filled"} == 1
         for: 1m

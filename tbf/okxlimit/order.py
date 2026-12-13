@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_CEILING, Decimal, localcontext
@@ -26,6 +27,14 @@ from tbf.okxlimit.signer import Signer
 WATCH, SUBMITTED, UNSURE, FILLED_STATE, STOPPED_STATE = "watch", "submitted", "unsure", "filled", "stopped"
 #: 指値ごとの mode (okxlimit.toml)。本番か paper かは、ここ (コード) で決める
 PAPER, LIVE = "paper", "live"
+#: Solana のチェーン番号 (OKX の chainIndex)。Intent 注文が無いので、見積もりが届いたら自分で取引を送る (tbf/okxlimit/solana.py)
+SOLANA_CHAIN = 501
+#: ネイティブの SOL を指す OKX のアドレス (システムプログラム)。wSOL (So111…112) とは別
+NATIVE_SOL = "11111111111111111111111111111111"
+#: Solana のアドレス (base58 の 32 バイト)。大文字小文字を区別するので、小文字にそろえない
+_SOLANA_ADDRESS = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
+#: Solana の指値だけに書ける設定
+_SOLANA_ONLY_KEYS = ("max_price_impact_percent", "max_fee_lamports", "max_account_cost_lamports", "buy_decimals")
 #: OKX の上限 (見積もりの expiration は最大 300 秒)
 MAX_EXPIRATION_SEC = 300
 #: 置きっぱなし (resting) の注文を OKX に断られたら、この秒数は置きっぱなしを試さない (その間はふつうに見張る)
@@ -74,6 +83,16 @@ class OrderConfig:
     # "live" なら本当に注文する。"paper" (既定) は見張ってログと履歴を残すだけで、署名も注文もしない。
     # live にするのは、人間が明示的に指示したときだけ (CLAUDE.md)
     mode: str = PAPER
+    # --- Solana (chain = 501) の指値だけが使う (tbf/okxlimit/solana.py) ---
+    # OKX が返す値段への影響 (priceImpactPercent) の大きさがこれ (%) を超える取引は送らない
+    max_price_impact_percent: str = "3"
+    # ネットワーク手数料 (優先手数料を含む。lamports。1 SOL = 10 億 lamports) がこれを超える取引は送らない。既定は 0.005 SOL
+    max_fee_lamports: int = 5_000_000
+    # 手数料のほかに、1 回の取引でウォレットの SOL が減ってよい上限 (lamports)。買うトークンの口座を初めて作る費用 (約 0.002 SOL) のぶん。
+    # 試し実行で「SOL の減り > max_fee_lamports + これ」なら送らない。既定は 0.003 SOL
+    max_account_cost_lamports: int = 3_000_000
+    # 買うトークンの桁数 (wSOL = 9)。Solana では sell_decimals と両方を必ず書く。OKX の返事やチェーンのミントと違えば送らない
+    buy_decimals: Optional[int] = None
     # --- ここから下は [[books]] (tbf/okxlimit/book.py) が組み立てる指値だけが使う。[[orders]] には書けない ---
     # 相場に付いていく指値: 見積もりの受取量より、これ (%) だけ多く受け取れるときだけ約定する。resting と組で使う。
     # 基準は「今の見積もり」と「1 つ前の見積もり」の良い方。見積もりを取った瞬間だけ値段が飛んでいても、悪い指値にならない
@@ -108,6 +127,31 @@ class OrderConfig:
             raise ValueError(f"{self.name}: slippage_percent は 0〜100")
         if self.sell == self.buy:
             raise ValueError(f"{self.name}: sell と buy が同じ")
+        if self.chain == SOLANA_CHAIN:
+            if self.resting or self.follows_market:
+                raise ValueError(
+                    f"{self.name}: Solana (chain = 501) では resting (置きっぱなし) は使えない。"
+                    "Solana には置いておける Intent 注文が無く、見積もりが指値に届いたときに自分で取引を送る方式だけ"
+                )
+            for key in ("sell", "buy"):
+                if not _SOLANA_ADDRESS.fullmatch(getattr(self, key)):
+                    raise ValueError(f"{self.name}: {key} が Solana のアドレス (base58) ではない ({getattr(self, key)!r})")
+            if not 0 < Decimal(self.max_price_impact_percent) <= 100:
+                raise ValueError(f"{self.name}: max_price_impact_percent は 0 より大きく 100 以下")
+            if self.max_fee_lamports <= 0 or self.max_account_cost_lamports < 0:
+                raise ValueError(f"{self.name}: max_fee_lamports は正の数、max_account_cost_lamports は 0 以上")
+            for key in ("sell_decimals", "buy_decimals"):
+                v = getattr(self, key)
+                if v is None or not 0 <= v <= 18:
+                    raise ValueError(
+                        f"{self.name}: Solana の指値には sell_decimals と buy_decimals の両方を書く (USDC = 6、wSOL = 9)。"
+                        "桁数を OKX の返事だけで決めると、返事が違っていたときに指値が桁違いになる"
+                    )
+            if self.mode == LIVE and NATIVE_SOL in (self.sell, self.buy):
+                raise ValueError(
+                    f"{self.name}: ネイティブの SOL (1111…) を売り買いする指値は、live では出せない (paper だけ)。"
+                    "送る前の照合がトークンの口座でしかできないため。wSOL (So11111111111111111111111111111111111111112) を使う"
+                )
 
     def min_receive_amount(self) -> Decimal:
         """指値を「最低受取量」(買うトークンの量) に直す"""
@@ -138,42 +182,84 @@ class Config:
     state_path: str = "data/okxlimit_state.json"
     # [[books]]: 相場に付いていく指値を両側に置き、持ち高が偏ったら少しずつ解消する (tbf/okxlimit/book.py の BookConfig)
     books: tuple = ()
+    # Solana の指値 (chain = 501) のウォレット。EVM の wallet とは別。mode = "live" の Solana の指値があるときだけ要る
+    solana_wallet: str = ""
+    # Solana の RPC。空なら公開の RPC。環境変数 ARB_RPC_SOLANA が優先 (tbf/okxlimit/__main__.py)
+    solana_rpc: str = ""
 
     @property
     def live_names(self) -> list[str]:
         """mode = "live" の指値と book の名前"""
         return [x.name for x in (*self.orders, *self.books) if x.mode == LIVE]
 
+    @property
+    def live_solana_names(self) -> list[str]:
+        """mode = "live" のうち、Solana の指値 (Solana 用の鍵で署名する)"""
+        return [o.name for o in self.orders if o.mode == LIVE and o.chain == SOLANA_CHAIN]
+
+    @property
+    def live_evm_names(self) -> list[str]:
+        """mode = "live" のうち、Solana 以外 (EVM の鍵で署名する)"""
+        sol = set(self.live_solana_names)
+        return [n for n in self.live_names if n not in sol]
+
 
 def load_config(path: str | Path) -> Config:
     raw = tomllib.loads(Path(path).read_text())
     wallet = os.environ.get("OKXLIMIT_WALLET", raw.get("wallet", "")).lower()
-    if not (wallet.startswith("0x") and len(wallet) == 42):
-        raise ValueError("wallet (自分のウォレットのアドレス) を設定する")
+    solana_wallet = os.environ.get("OKXLIMIT_SOLANA_WALLET") or raw.get("solana_wallet", "")
+    if solana_wallet and not _SOLANA_ADDRESS.fullmatch(solana_wallet):
+        raise ValueError("solana_wallet (OKXLIMIT_SOLANA_WALLET) が Solana のアドレス (base58) ではない")
     orders = []
     for o in raw.get("orders", []):
         num = {k: Decimal(str(o[k])) for k in ("sell_amount", "min_receive", "max_price", "min_price") if k in o}
+        chain = int(o["chain"])
+        solana = chain == SOLANA_CHAIN
+        extra = {}
+        if solana:
+            # Solana のアドレスは大文字小文字を区別する。小文字にそろえない
+            addr = str
+            if "max_price_impact_percent" in o:
+                extra["max_price_impact_percent"] = str(o["max_price_impact_percent"])
+            for key in ("max_fee_lamports", "max_account_cost_lamports", "buy_decimals"):
+                if key in o:
+                    extra[key] = int(o[key])
+        else:
+            addr = str.lower
+            written = [k for k in _SOLANA_ONLY_KEYS if k in o]
+            if written:
+                raise ValueError(f"{o['name']}: {' / '.join(written)} は Solana (chain = 501) の指値だけに書ける")
         oc = OrderConfig(
             name=o["name"],
-            chain=int(o["chain"]),
-            sell=o["sell"].lower(),
-            buy=o["buy"].lower(),
+            chain=chain,
+            sell=addr(o["sell"]),
+            buy=addr(o["buy"]),
             slippage_percent=str(o.get("slippage_percent", "0.5")),
             expiration_sec=int(o.get("expiration_sec", 180)),
-            settlement_contract=o.get("settlement_contract", "").lower(),
+            settlement_contract=addr(o.get("settlement_contract", "")),
             allow_commission=bool(o.get("allow_commission", False)),
             resting=bool(o.get("resting", False)),
             sell_decimals=int(o["sell_decimals"]) if "sell_decimals" in o else None,
             mode=str(o.get("mode", PAPER)),
             **num,
+            **extra,
         )
         oc.validate()
         orders.append(oc)
+    for b in raw.get("books", []):
+        if int(b.get("chain", 0)) == SOLANA_CHAIN:
+            raise ValueError(
+                f"{b.get('name')}: [[books]] は Solana (chain = 501) では使えない。"
+                "books は置きっぱなしの注文 (Intent 注文) で動くが、Solana にはそれが無い"
+            )
     from tbf.okxlimit.book import parse_books  # ここで読む (book.py がこのファイルを使うので)
 
     books = parse_books(raw.get("books", []))
     if not orders and not books:
         raise ValueError("[[orders]] も [[books]] も無い")
+    # EVM のウォレットは、EVM の指値か book があるときだけ要る (Solana の指値だけなら要らない)
+    if (books or any(o.chain != SOLANA_CHAIN for o in orders)) and not (wallet.startswith("0x") and len(wallet) == 42):
+        raise ValueError("wallet (自分のウォレットのアドレス) を設定する")
     names = [o.name for o in orders] + [n for b in books for n in b.leg_names]
     if len(set(names)) != len(names):
         raise ValueError("orders と books の name は重ならないようにする (books は <name>-buy / <name>-sell を使う)")
@@ -184,6 +270,8 @@ def load_config(path: str | Path) -> Config:
         # VPS では systemd が書き込める場所を環境変数で渡す (deploy/services/okxlimit.service)
         state_path=os.environ.get("OKXLIMIT_STATE_PATH") or raw.get("state_path", "data/okxlimit_state.json"),
         books=tuple(books),
+        solana_wallet=solana_wallet,
+        solana_rpc=str(raw.get("solana_rpc", "")),
     )
 
 
@@ -379,10 +467,25 @@ class StateStore:
                 return
 
     def _save(self) -> None:
+        """一時ファイルに書いて入れ替える。電源が落ちても「送った」の記録が消えないように、ディスクまで書かせる (fsync)"""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(self.data, indent=1, ensure_ascii=False))
+            f.flush()
+            os.fsync(f.fileno())
         tmp.replace(self.path)
+        try:
+            # 入れ替え (名前の付け替え) そのものも、ディレクトリを fsync して残す
+            fd = os.open(self.path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass  # ディレクトリの fsync ができないファイルシステムもある。中身はもう書けている
+        finally:
+            os.close(fd)
 
 
 @dataclass
