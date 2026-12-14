@@ -90,6 +90,15 @@ class OrderConfig:
     # "agentic" なら、OKX Agentic Wallet に置きっぱなしの指値を預ける (tbf/okxlimit/agentic.py)。値段が届いたら OKX が成り行きで実行する。
     # ウォレットは onchainos にログインして作る専用のもの。max_price か min_price (米ドルの値段) で書き、resting は付けない
     venue: str = INTENT
+    # venue = "agentic" だけ。値段を固定で書く代わりに、置く直前の相場から offset_percent (%) 離した所に置く。
+    # side = "buy" なら買うトークンの値段の下、"sell" なら売るトークンの値段の上。max_price / min_price とは同時に書かない。
+    # 置いたあとは動かさない (期限の 7 日で切れたら、そのときの相場で置き直す)
+    side: str = ""
+    offset_percent: Optional[Decimal] = None
+    # offset_percent の指値を、この秒数ごとに見直す (0 なら見直さない)。置いた値段が、いまの相場から決まる値段と
+    # replace_drift_percent (%) 以上ずれていたら、取り消して置き直す (0 なら毎回置き直す)
+    replace_sec: int = 0
+    replace_drift_percent: Decimal = Decimal("0.3")
     # --- Solana (chain = 501) の指値だけが使う (tbf/okxlimit/solana.py) ---
     # OKX が返す値段への影響 (priceImpactPercent) の大きさがこれ (%) を超える取引は送らない
     max_price_impact_percent: str = "3"
@@ -118,7 +127,7 @@ class OrderConfig:
             raise ValueError(f"{self.name}: sell_amount は正の数")
         if self.mode not in (PAPER, LIVE):
             raise ValueError(f"{self.name}: mode は \"paper\" か \"live\" ({self.mode!r})")
-        limits = [x for x in (self.min_receive, self.max_price, self.min_price, self.premium_percent) if x is not None]
+        limits = [x for x in (self.min_receive, self.max_price, self.min_price, self.premium_percent, self.offset_percent) if x is not None]
         if self.at_market:
             if limits or self.resting:
                 raise ValueError(f"{self.name}: at_market に指値や resting は付けない")
@@ -136,12 +145,25 @@ class OrderConfig:
             raise ValueError(f"{self.name}: sell と buy が同じ")
         if self.venue not in (INTENT, AGENTIC):
             raise ValueError(f"{self.name}: venue は \"intent\" か \"agentic\" ({self.venue!r})")
+        if (self.offset_percent is not None or self.side) and self.venue != AGENTIC:
+            raise ValueError(f"{self.name}: side / offset_percent は venue = \"agentic\" の指値だけに書ける")
         if self.venue == AGENTIC:
+            if self.offset_percent is not None:
+                if self.side not in ("buy", "sell"):
+                    raise ValueError(f"{self.name}: offset_percent には side = \"buy\" か \"sell\" を付ける")
+                if not 0 < self.offset_percent < 50:
+                    raise ValueError(f"{self.name}: offset_percent は 0 より大きく 50 未満")
+            if self.replace_sec and (self.offset_percent is None or self.replace_sec < 60):
+                raise ValueError(f"{self.name}: replace_sec は offset_percent と組で、60 以上 (0 なら見直さない)")
+            if self.replace_drift_percent < 0:
+                raise ValueError(f"{self.name}: replace_drift_percent は 0 以上")
+            if self.offset_percent is None and self.side:
+                raise ValueError(f"{self.name}: side は offset_percent と組で書く (固定の値段なら max_price = 買い / min_price = 売り)")
             if self.chain not in AGENTIC_CHAINS:
                 raise ValueError(f"{self.name}: venue = \"agentic\" が使えるチェーンは {AGENTIC_CHAINS}")
-            if self.resting or self.follows_market or (self.max_price is None and self.min_price is None):
+            if self.resting or self.follows_market or (self.max_price is None and self.min_price is None and self.offset_percent is None):
                 raise ValueError(
-                    f"{self.name}: venue = \"agentic\" は max_price か min_price (米ドルの値段) で書く。"
+                    f"{self.name}: venue = \"agentic\" は max_price か min_price (米ドルの値段)、または side + offset_percent で書く。"
                     "resting は付けない (注文は初めから OKX 側に置かれる)"
                 )
             if self.sell_decimals is None:
@@ -184,7 +206,7 @@ class OrderConfig:
     def price(self, sell: Decimal, buy: Decimal) -> Optional[Decimal]:
         """売る量と受け取る量を「値段」に直す。向きは指値の書き方に合わせる:
         min_price (売りの指値) なら売るトークン 1 枚で受け取る量、ほかは買うトークン 1 枚に払う量"""
-        if self.min_price is not None or self.price_per_sold:
+        if self.min_price is not None or self.price_per_sold or self.side == "sell":
             return buy / sell if sell else None
         return sell / buy if buy else None
 
@@ -237,12 +259,12 @@ def load_config(path: str | Path) -> Config:
         raise ValueError("solana_wallet (OKXLIMIT_SOLANA_WALLET) が Solana のアドレス (base58) ではない")
     orders = []
     for o in raw.get("orders", []):
-        num = {k: Decimal(str(o[k])) for k in ("sell_amount", "min_receive", "max_price", "min_price") if k in o}
+        num = {k: Decimal(str(o[k])) for k in ("sell_amount", "min_receive", "max_price", "min_price", "offset_percent", "replace_drift_percent") if k in o}
         chain = int(o["chain"])
         venue = str(o.get("venue", INTENT))
         # Agentic Wallet の Solana の指値は、Solana 用の設定 (自分で取引を送るときの歯止め) を使わない
         solana = chain == SOLANA_CHAIN and venue != AGENTIC
-        extra = {"venue": venue}
+        extra = {"venue": venue, "side": str(o.get("side", "")), "replace_sec": int(o.get("replace_sec", 0))}
         if solana:
             # Solana のアドレスは大文字小文字を区別する。小文字にそろえない
             addr = str
