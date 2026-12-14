@@ -667,3 +667,181 @@ async def test_config_command_needs_no_keys(monkeypatch, capsys):
         monkeypatch.delenv(k, raising=False)
     assert await cli.main(["config", "--config", "okxlimit.toml"]) == 0
     assert "buy-paxg" in capsys.readouterr().out
+
+
+# ---- Agentic Wallet の指値 (venue = "agentic")。onchainos は偽物に差し替える ----
+
+from tbf.okxlimit import agentic  # noqa: E402
+from tbf.okxlimit.agentic import AgenticEngine, OnchainosError, OnchainosUnclear, create_limit_args  # noqa: E402
+
+USDT_BSC, WBNB = "0x55d398326f99059ff775485246999027b3197955", "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"
+ACFG = OrderConfig(
+    name="buy-wbnb", chain=56, sell=USDT_BSC, buy=WBNB, sell_amount=Decimal("16"), max_price=Decimal("448.2352"),
+    sell_decimals=18, venue="agentic", mode="live",
+)
+
+
+class FakeCli:
+    def __init__(self, create=None, logged_in=True):
+        self.create, self.is_in = create if create is not None else {"orderId": "o1", "status": 2}, logged_in
+        self.open, self.orders, self.created = set(), {}, []
+
+    async def logged_in(self):
+        return self.is_in
+
+    async def open_ids(self):
+        if isinstance(self.open, Exception):
+            raise self.open
+        return set(self.open)
+
+    async def create_limit(self, cfg):
+        self.created.append(create_limit_args(cfg))
+        if isinstance(self.create, Exception):
+            raise self.create
+        return self.create
+
+    async def order(self, uid):
+        return self.orders[uid]
+
+
+class PlainApi:
+    """ふつうの見積もり (署名データなし) だけ返す。Intent の API を呼んだら落ちる"""
+
+    async def quote(self, chain, sell, buy, sell_raw):
+        return {
+            "fromToken": {"decimal": "18", "tokenSymbol": "USDT"}, "toToken": {"decimal": "18", "tokenSymbol": "WBNB"},
+            "toTokenAmount": str(to_raw(Decimal("0.0353"), 18)),
+        }
+
+
+def agentic_engine(tmp_path, cli, cfg=ACFG):
+    logs, t = [], [NOW]
+    e = AgenticEngine(cfg, "", PlainApi(), StateStore(tmp_path / "s.json"), cli, logs.append, lambda: t[0])
+    return e, logs, t
+
+
+def test_agentic_args_pass_price_and_slippage():
+    args = create_limit_args(ACFG)
+    assert args[:2] == ["strategy", "create-limit"]
+    pairs = dict(zip(args[2::2], args[3::2]))
+    assert pairs == {
+        "--chain-id": "56", "--from-token": USDT_BSC, "--to-token": WBNB, "--amount": "16",
+        "--direction": "buy", "--trigger-price": "448.2352", "--slippage": "0.5",
+    }
+    sell = OrderConfig(name="s", chain=56, sell=WBNB, buy=USDT_BSC, sell_amount=Decimal("0.5"), min_price=Decimal("500"), sell_decimals=18, venue="agentic")
+    assert dict(zip(create_limit_args(sell)[2::2], create_limit_args(sell)[3::2]))["--direction"] == "sell"
+
+
+def test_agentic_config_rules():
+    import dataclasses
+
+    for bad in (dict(resting=True), dict(max_price=None, min_receive=Decimal("1")), dict(chain=137), dict(sell_decimals=None), dict(venue="x")):
+        with pytest.raises(ValueError):
+            dataclasses.replace(ACFG, **bad).validate()
+    ACFG.validate()
+
+
+async def test_agentic_places_once_then_follows(tmp_path):
+    cli = FakeCli()
+    e, logs, t = agentic_engine(tmp_path, cli)
+    await e.step()
+    assert e.state["state"] == SUBMITTED and e.state["order_uid"] == "o1" and len(cli.created) == 1
+    assert e.last_look is not None  # 値段は Grafana 用に取れている
+    cli.orders["o1"] = {"orderId": "o1", "status": 3}
+    t[0] += agentic.FOLLOW_SEC + 1
+    await e.step()
+    assert e.state["state"] == SUBMITTED and len(cli.created) == 1  # 待機中は置き直さない
+    cli.orders["o1"] = {"orderId": "o1", "status": 1, "fromToken": {"tokenAmount": "16"}, "toToken": {"tokenAmount": "0.0357"}}
+    t[0] += agentic.FOLLOW_SEC + 1
+    await e.step()
+    assert e.state["state"] == FILLED_STATE and e.state["bought"] == "0.0357" and e.done
+    assert e.store.history("buy-wbnb")[-1]["result"] == "filled"
+    await e.step()
+    assert len(cli.created) == 1
+
+
+async def test_agentic_expired_is_replaced_but_cancelled_stops(tmp_path):
+    cli = FakeCli()
+    e, logs, t = agentic_engine(tmp_path, cli)
+    await e.step()
+    cli.orders["o1"] = {"orderId": "o1", "status": -7}
+    cli.create = {"orderId": "o2", "status": 2}
+    t[0] += agentic.FOLLOW_SEC + 1
+    await e.step()
+    assert e.state["state"] == WATCH
+    await e.step()
+    assert e.state["order_uid"] == "o2"
+    cli.orders["o2"] = {"orderId": "o2", "status": -2}
+    t[0] += agentic.FOLLOW_SEC + 1
+    await e.step()
+    assert e.state["state"] == STOPPED_STATE and len(cli.created) == 2
+
+
+async def test_agentic_not_logged_in_waits(tmp_path):
+    cli = FakeCli(logged_in=False)
+    e, logs, t = agentic_engine(tmp_path, cli)
+    await e.step()
+    await e.step()
+    assert cli.created == [] and e.state["state"] == WATCH and sum("ログインしていない" in x for x in logs) == 1
+    cli.is_in = True
+    t[0] += agentic.RETRY_SEC + 1
+    await e.step()
+    assert e.state["state"] == SUBMITTED
+
+
+async def test_agentic_refused_retries_later(tmp_path):
+    cli = FakeCli(create=OnchainosError("no"))
+    e, logs, t = agentic_engine(tmp_path, cli)
+    await e.step()
+    await e.step()
+    assert e.state["state"] == WATCH and len(cli.created) == 1  # 待つ間は叩かない
+
+
+async def test_agentic_unclear_adopts_new_order_or_stops(tmp_path):
+    # 返事は読めなかったが、注文は 1 件増えていた -> それを自分の注文として追う (二重に置かない)
+    cli = FakeCli(create=OnchainosUnclear("timeout"))
+    e, logs, t = agentic_engine(tmp_path, cli)
+    orig = cli.create_limit
+
+    async def create_then_appear(cfg):
+        cli.open = {"o9"}
+        return await orig(cfg)
+
+    cli.create_limit = create_then_appear
+    await e.step()
+    assert e.state["state"] == SUBMITTED and e.state["order_uid"] == "o9"
+
+    # 確認もできない -> 止める (人が確かめてから reset)
+    cli2 = FakeCli(create=OnchainosUnclear("timeout"))
+    e2, logs2, _ = agentic_engine(tmp_path / "b", cli2)
+    orig2 = cli2.create_limit
+
+    async def create_then_break(cfg):
+        cli2.open = OnchainosUnclear("down")
+        return await orig2(cfg)
+
+    cli2.create_limit = create_then_break
+    await e2.step()
+    await e2.step()
+    assert e2.state["state"] == STOPPED_STATE and len(cli2.created) == 1 and e2.done
+
+
+async def test_agentic_paper_never_calls_cli(tmp_path):
+    e, logs, t = agentic_engine(tmp_path, None)
+    await e.step()
+    assert e.state["state"] == WATCH and any("ドライラン" in x for x in logs)
+
+
+async def test_onchainos_reads_json_envelope(monkeypatch):
+    cli = agentic.Onchainos("onchainos")
+    outs = iter(['noise\n{"ok":true,"data":{"loggedIn":true}}\n', '{"ok":false,"error":"not logged in"}', "garbage"])
+
+    async def fake(args):
+        return 0, next(outs)
+
+    monkeypatch.setattr(cli, "_exec", fake)
+    assert await cli.logged_in() is True
+    with pytest.raises(OnchainosError):
+        await cli.run("strategy", "list")
+    with pytest.raises(OnchainosUnclear):
+        await cli.run("strategy", "list")

@@ -372,7 +372,9 @@ def test_mode_defaults_to_paper_and_only_wbnb_is_live():
     # リポジトリの設定を live にするのは、人間が明示的に指示したときだけ
     assert cfg.live_names == ["buy-wbnb"]
     (order,) = [order for order in cfg.orders if order.name == "buy-wbnb"]
-    assert (order.chain, order.resting, order.expiration_sec) == (56, True, 300)
+    # 置きっぱなしは Agentic Wallet に預ける (Intent の resting は OKX に断られる)。EVM の秘密鍵は要らない
+    assert (order.chain, order.venue, order.resting) == (56, "agentic", False)
+    assert cfg.live_agentic_names == ["buy-wbnb"] and cfg.live_evm_names == []
     assert all(b.mode == "paper" for b in cfg.books)
     assert CFG.mode == "paper" and CFG.buy_leg().mode == "paper"
     with pytest.raises(ValueError):
