@@ -183,7 +183,9 @@ bot = Bot(
     leverage=1.0,
     rebalance_band=3.0,
     # 1 回の損切りは 資産の size × stop_k × ATR ≒ 0.1〜0.2%。日次 2% は約 10〜15 連敗ぶん
-    risk=Risk(max_drawdown=0.1, max_daily_loss=0.02),
+    # 止まるのは 1 日 2% 減のときだけで、24 時間後に自動で再開する。
+    # ドローダウンでは止めない (2026-12-15 オーナーの指示で 10% の上限を外した)
+    risk=Risk(max_drawdown=None, max_daily_loss=0.02, daily_loss_resume_hours=24.0),
     params={
         "entry_n": 60,  # 高値・安値を見る 1 分足の本数 (1 時間)
         "atr_n": 60,  # ATR の本数

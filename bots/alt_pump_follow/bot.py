@@ -203,7 +203,9 @@ bot = Bot(
     rebalance_band=1e9,
     rebalance_threshold=0.03,
     deploy=["paper"],
-    risk=Risk(max_drawdown=0.25, max_daily_loss=0.08),
+    # 止まるのは 1 日 8% 減のときだけで、24 時間後に自動で再開する。
+    # ドローダウンでは止めない (2026-12-15 オーナーの指示で 25% の上限を外した)
+    risk=Risk(max_drawdown=None, max_daily_loss=0.08, daily_loss_resume_hours=24.0),
     params={
         "watch_days": 5,  # 点灯してから見張る日数
         "confirm_rise": 0.05,  # 日足 1 本でこれだけ上げたら、翌日の始まりに買う

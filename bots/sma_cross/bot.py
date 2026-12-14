@@ -24,7 +24,9 @@ bot = Bot(
     lookback=60,
     capital=1000,
     deploy=["paper"],
-    risk=Risk(max_drawdown=0.2, max_daily_loss=0.05),
+    # 止まるのは 1 日 5% 減のときだけで、24 時間後に自動で再開する。
+    # ドローダウンでは止めない (2026-12-15 オーナーの指示で 20% の上限を外した)
+    risk=Risk(max_drawdown=None, max_daily_loss=0.05, daily_loss_resume_hours=24.0),
     params={"fast": 10, "slow": 50},
     strategy=strategy,
 )

@@ -56,7 +56,7 @@ def test_bot_is_a_paper_only_fast_bot_on_hyperliquid_btc():
     assert inst.fees.taker_rate == 0.00045 and inst.fees.slippage_bps == 2.0
     assert BOT.lookback > max(P["entry_n"], P["atr_n"]) + 1
     assert 0 < P["size"] <= 1 and BOT.leverage == 1.0
-    assert BOT.risk.max_drawdown is not None and BOT.risk.max_daily_loss is not None
+    assert BOT.risk.max_drawdown is None and BOT.risk.max_daily_loss is not None
     assert P["trail_step_k"] > 0  # 0 だと持っている間、毎回 state を書くことになる
 
 
