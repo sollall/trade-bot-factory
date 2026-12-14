@@ -112,9 +112,10 @@ bot = Bot(
     leverage=2,  # 比率は max_weight=1 まで。証拠金は想定元本の半分
     deploy=["paper"],
     # paper では止めずに回し続ける (live だけ止める)。1 日 10% 減の停止は 24 時間で自動再開、ただし 3 回まで。
-    # 4 回目の 10% 減の停止と、25% 減の停止は人間が再開する
+    # 4 回目の 10% 減の停止は人間が再開する。
+    # ドローダウンでは止めない (2026-12-15 オーナーの指示で 25% の上限を外した)
     risk=Risk(
-        max_drawdown=0.25, max_daily_loss=0.1, halt_in_paper=False, daily_loss_resume_hours=24, daily_loss_max_resumes=3
+        max_drawdown=None, max_daily_loss=0.1, halt_in_paper=False, daily_loss_resume_hours=24, daily_loss_max_resumes=3
     ),
     params={
         "entry_n": 120,  # 20 日 (4h x 120)

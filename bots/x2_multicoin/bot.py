@@ -147,8 +147,8 @@ bot = Bot(
     risk=Risk(
         # UTC の 1 日で資金の 4% (= 40 USD) を失ったら停止して成行で手仕舞う
         max_daily_loss=0.04,
-        # ピークから 15% (= 150 USD) 下げたら停止。下調べ (約 1 年) の最大の下げは、この大きさに直すと約 129 USD
-        max_drawdown=0.15,
+        # ドローダウンでは止めない (2026-12-15 オーナーの指示で 15% の上限を外した)。残る歯止めは上の 1 日 4% 減の停止
+        max_drawdown=None,
         flatten_on_halt=True,
     ),
     params={

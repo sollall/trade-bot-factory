@@ -242,7 +242,7 @@ def test_size_and_stops_are_small():
     # 4 銘柄が同じ向きに上限まで積んでも資金に収まる (レバレッジ 1 倍未満) で、合計 1000 USD 以下
     assert bot.capital <= 1000 and p["max_inv_usd"] * len(COINS) <= bot.capital
     assert p["max_inv_usd"] / p["max_inv"] >= 10  # Hyperliquid の最小注文 (10 USD) より大きい
-    assert 0.03 <= bot.risk.max_daily_loss <= 0.05 and bot.risk.max_drawdown is not None and bot.risk.flatten_on_halt
+    assert 0.03 <= bot.risk.max_daily_loss <= 0.05 and bot.risk.max_drawdown is None and bot.risk.flatten_on_halt
     # 元の実装 (eth_x2) と同じ戦略パラメータ
     assert (p["k"], p["sigma_bars"], p["btc_lag_bars"], p["btc_beta"], p["btc_skip_bps"], p["through_bps"], p["max_inv"]) == (
         4.0, 60, 3, 0.5, 15.0, 0.2, 5,
