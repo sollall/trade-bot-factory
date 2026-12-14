@@ -57,6 +57,8 @@ bot = Bot(
     capital=10_000,
     leverage=3,
     deploy=["paper"],
-    risk=Risk(max_drawdown=0.1),
+    # ドローダウンでは止めない (2026-12-15 オーナーの指示で 10% の上限を外した)。
+    # 日次損失の上限も無いので、損失で bot が止まることは無い (残るのは上のファンディング遮断器だけ)
+    risk=Risk(max_drawdown=None),
     strategy=strategy,
 )
