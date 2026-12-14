@@ -33,7 +33,9 @@ slippage_percent = "0.5"
 expiration_sec = 180
 
 # BNB チェーンで 16 USDT の WBNB 買い指値を、OKX Agentic Wallet に置く (docs/okxlimit.md の「Agentic Wallet」)。
-# 置く直前の WBNB の値段を取り、その 1% 下に置く。届いたら OKX が成り行きで買う (値段は slippage_percent ぶんまで悪くなりうる)。約定したら終了。
+# 置く直前の WBNB の値段を取り、その 0.4% 下に置く。届いたら OKX が成行で買う (値段は slippage_percent ぶんまで悪くなりうる)。約定したら終了。
+# WBNB はほとんど動かないので、幅を詰めて置き直しを遅く (30 分) し、少し長い下げを拾う (公開データで確認)。
+# 幅 (offset) は slippage より大きくする。小さいと現在価格より高く買う恐れがある。
 # ウォレットは onchainos にログインして作る専用のもの。16 USDT とガス代の BNB をそちらに入れておく
 [[orders]]
 name = "buy-wbnb"
@@ -45,10 +47,10 @@ buy = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"    # WBNB
 sell_amount = "16"
 sell_decimals = 18
 side = "buy"
-offset_percent = "1"
-replace_sec = 300               # 5 分ごとに見直す
-replace_drift_percent = "0.3"   # 置いた値段が、いまの相場の 1% 下から 0.3% 以上ずれていたら置き直す
-slippage_percent = "0.5"
+offset_percent = "0.4"
+replace_sec = 1800              # 30 分ごとに見直す (短いと置いた注文がすぐリセットされ、下げを待てない)
+replace_drift_percent = "0.5"   # 置いた値段が、いまの相場の 0.4% 下から 0.5% 以上ずれていたら置き直す
+slippage_percent = "0.1"        # 幅を詰めたぶん、成行の許容も詰める
 
 # 売りの側: 置く直前の WBNB の値段の 1% 上で、0.0357 WBNB を売る。paper (置かない)。
 # live にするには、Agentic Wallet に WBNB を入れてから mode を変える (人が決める)
@@ -62,10 +64,10 @@ buy = "0x55d398326f99059ff775485246999027b3197955"    # USDT
 sell_amount = "0.0357"
 sell_decimals = 18
 side = "sell"
-offset_percent = "1"
-replace_sec = 300
-replace_drift_percent = "0.3"
-slippage_percent = "0.5"
+offset_percent = "0.4"
+replace_sec = 1800
+replace_drift_percent = "0.5"
+slippage_percent = "0.1"
 
 # ---- Solana (chain = 501)。docs/okxlimit.md の「Solana」 ----
 # 例: Solana で USDC 10 枚を売って wSOL を買う。見積もりを paper で確認する。
