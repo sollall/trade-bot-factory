@@ -27,7 +27,7 @@ from tbf.okxlimit.order import (
 #: onchainos の置き場所。環境変数 OKXLIMIT_ONCHAINOS_BIN で変えられる
 BIN_ENV, DEFAULT_BIN = "OKXLIMIT_ONCHAINOS_BIN", "onchainos"
 #: strategy の status (onchainos の strategy-cli-reference.md)
-ST_EXPIRED, ST_CANCELLED, ST_FAILED, ST_COMPLETED, ST_SUSPENDED = -7, -2, -1, 1, 4
+ST_EXPIRED, ST_CANCELLED, ST_FAILED, ST_COMPLETED, ST_ACTIVE, ST_SUSPENDED = -7, -2, -1, 1, 3, 4
 STATUS_TEXT = {
     -7: "期限切れ", -3: "取り消し中", -2: "取り消し済み", -1: "失敗", 0: "約定の処理中", 1: "約定", 2: "作成中", 3: "待機中", 4: "一時停止",
 }
@@ -36,6 +36,8 @@ STATUS_TEXT = {
 PRICE_CHECK_PERCENT = Decimal("0.5")
 #: 置けなかったあと、次に試すまでの秒数 (ログイン切れなどで毎回叩かない)
 RETRY_SEC = 300
+#: 取り消しを頼んでから、この秒数たっても待機中のままなら、頼めていなかったとみなす
+CANCEL_WAIT_SEC = 120
 #: 置いた注文の状態を見に行く間隔 (秒)
 FOLLOW_SEC = 60
 
@@ -164,6 +166,7 @@ class AgenticEngine(Engine):
     """signer の枠には Onchainos を入れる (None ならドライラン)。wallet は使わない (Agentic Wallet は onchainos が持つ)"""
 
     _follow_at: float = field(default=0.0, repr=False)
+    _replace_at: float = field(default=0.0, repr=False)
 
     async def _quote(self) -> tuple[dict, Look]:
         """ふつうのスワップの見積もり (署名データなし・ウォレット不要)。値段を見るだけで、注文には使わない"""
@@ -195,24 +198,76 @@ class AgenticEngine(Engine):
         return quote, look
 
     async def step(self) -> None:
+        c, live = self.cfg, self.signer is not None
         st = self.state
-        if st["state"] == SUBMITTED:
-            if self.signer is not None and self.clock() >= self._follow_at:
-                self._follow_at = self.clock() + FOLLOW_SEC
-                await self._follow_agentic(st)
         look = None
-        if st["state"] == WATCH and self.cfg.offset_percent is not None:
-            # offset_percent は、置く前に自分でも値段を取って、基準の値段と突き合わせる
-            _, look = await self._quote()
+        if st["state"] == SUBMITTED and live:
+            due = bool(c.replace_sec) and not st.get("cancelling") and self.clock() >= self._replace_at
+            if due or st.get("cancelling") or self.clock() >= self._follow_at:
+                self._follow_at = self.clock() + FOLLOW_SEC
+                status = await self._follow_agentic(st)
+                if due:
+                    self._replace_at = self.clock() + c.replace_sec
+                    if status == ST_ACTIVE:
+                        _, look = await self._quote()
+                        await self._maybe_replace(self.state, look)
+                elif status == ST_ACTIVE and st.get("cancelling") and self.clock() >= st.get("cancel_at", 0) + CANCEL_WAIT_SEC:
+                    # 取り消しを頼んだのに、待機中のまま。頼めていなかったとみなして、次の見直しでやり直す
+                    self.store.put(c.name, **{k: v for k, v in st.items() if k not in ("cancelling", "cancel_at")})
+                    self.log(f"{c.name}: 取り消しが通っていない。次の見直しでやり直す  orderId {st['order_uid']}")
+            st = self.state
         if st["state"] == WATCH:
+            if c.offset_percent is not None and look is None:
+                # offset_percent は、置く前に自分でも値段を取って、基準の値段と突き合わせる
+                _, look = await self._quote()
             await self._place(st, look)
         if self.done:
             return
         # 見積もりは Grafana とログに値段を出すためだけ (固定の値段の注文には使わない)。取れなくても置いた注文には関係ない
         if look is None:
             _, look = await self._quote()
-        if self.state["state"] == WATCH and self.signer is None:
-            self.log(f"{self.cfg.name}: 待ち (本番なら Agentic Wallet に指値を置く。ドライランなので置かない)  {look.text()}")
+        if self.state["state"] == WATCH and not live:
+            self.log(f"{c.name}: 待ち (本番なら Agentic Wallet に指値を置く。ドライランなので置かない)  {look.text()}")
+
+    async def _market(self, look: Look) -> Optional[Decimal]:
+        """offset_percent の基準の値段。自分の見積もりの値段と離れすぎていたら None (その回は何もしない)"""
+        c = self.cfg
+        market = await self.signer.price(c.chain, c.buy if is_buy(c) else c.sell)
+        mine = prices(c, look).quoted
+        if mine is None or abs(market / mine - 1) * 100 > PRICE_CHECK_PERCENT:
+            self.log(f"{c.name}: 基準の値段 ({market:.8g}) が見積もりの値段 ({mine and f'{mine:.8g}'}) と {PRICE_CHECK_PERCENT}% より離れている。この回は何もしない")
+            return None
+        return market
+
+    async def _maybe_replace(self, st: dict, look: Look) -> None:
+        """置いた値段が、いまの相場から決まる値段と replace_drift_percent 以上ずれていたら、取り消す (取り消しを確かめてから置き直す)"""
+        c, uid = self.cfg, st.get("order_uid")
+        if st["state"] != SUBMITTED or not st.get("trigger"):
+            return
+        try:
+            market = await self._market(look)
+        except (OnchainosError, OnchainosUnclear) as e:
+            self.log(f"{c.name}: 見直しの値段を取れない。指値はそのまま: {e}")
+            return
+        if market is None:
+            return
+        old, new = Decimal(st["trigger"]), trigger_from(c, market)
+        drift = abs(new / old - 1) * 100
+        if drift < c.replace_drift_percent:
+            return
+        # 先に「取り消し中」と書く。頼んだあとに落ちても、取り消し済みを「人が取り消した」と取り違えない
+        self.store.put(c.name, **{**st, "cancelling": True, "cancel_at": self.clock()})
+        try:
+            await self.signer.cancel(uid)
+        except OnchainosError as e:
+            self.store.put(c.name, **st)
+            self.log(f"{c.name}: 置き直しのための取り消しを断られた。指値はそのまま: {e}")
+            return
+        except OnchainosUnclear as e:
+            self.log(f"{c.name}: 取り消しが通ったか分からない。結果を見てから決める: {e}")
+            return
+        self._follow_at = 0.0
+        self.log(f"{c.name}: 相場が動いた ({old.normalize():f} -> {new.normalize():f}、ずれ {drift:.2f}%)。取り消しを頼んだ。確かめてから置き直す  orderId {uid}")
 
     async def _place(self, st: dict, look: Optional[Look] = None) -> None:
         c, cli = self.cfg, self.signer
@@ -226,12 +281,9 @@ class AgenticEngine(Engine):
                 return
             trigger = None
             if c.offset_percent is not None:
-                token = c.buy if is_buy(c) else c.sell
-                market = await cli.price(c.chain, token)
-                mine = prices(c, look).quoted
-                if mine is None or abs(market / mine - 1) * 100 > PRICE_CHECK_PERCENT:
+                market = await self._market(look)
+                if market is None:
                     self.store.put(c.name, **later)
-                    self.log(f"{c.name}: 基準の値段 ({market:.8g}) が見積もりの値段 ({mine and f'{mine:.8g}'}) と {PRICE_CHECK_PERCENT}% より離れている。置かない。{RETRY_SEC} 秒後にまた見る")
                     return
                 trigger = trigger_from(c, market)
             before = await cli.open_ids()
@@ -242,7 +294,7 @@ class AgenticEngine(Engine):
             return
         at = round(self.clock(), 3)
         price = float(trigger if trigger is not None else c.max_price if c.max_price is not None else c.min_price)
-        keep = {} if trigger is None else {"trigger": str(trigger)}
+        keep = {} if trigger is None else {"trigger": f"{trigger.normalize():f}"}
         entry = dict(at=at, valid_to=int(at) + 7 * 86400, limit_price=price, signed_price=None, quoted_price=None)
         # ここから先で失敗すると、注文が置かれたかどうか分からない。先に「停止」と書いてから投げる (落ちても二重に置かない)
         self.store.put(c.name, state=STOPPED_STATE, reason="指値を置く途中で止まった。onchainos strategy list で確かめてから reset する")
@@ -279,14 +331,15 @@ class AgenticEngine(Engine):
         self._follow_at = self.clock() + FOLLOW_SEC
         self.log(f"{c.name}: Agentic Wallet に指値を置いた  {' '.join(create_limit_args(c, trigger)[2:])}  orderId {uid}")
 
-    async def _follow_agentic(self, st: dict) -> None:
+    async def _follow_agentic(self, st: dict) -> Optional[int]:
+        """置いた注文の状態を見て、終わっていれば状態を進める。返すのは OKX の status (見られなければ None)"""
         c, uid = self.cfg, st["order_uid"]
         try:
             o = await self.signer.order(uid)
         except (OnchainosError, OnchainosUnclear) as e:
             # 注文は OKX 側で生きている。見られないだけ (ログイン切れなど)
             self.log(f"{c.name}: 置いた指値の状態を見られない (注文は OKX 側に残っている): {e}")
-            return
+            return None
         status = int(o.get("status", 3))
         text = STATUS_TEXT.get(status, f"不明な状態 {status}")
         now = round(self.clock(), 3)
@@ -299,6 +352,11 @@ class AgenticEngine(Engine):
             self.store.close(c.name, uid, result="expired", closed_at=now)
             self.store.put(c.name, state=WATCH)
             self.log(f"{c.name}: 指値が期限 (7 日) で切れた。置き直す  orderId {uid}")
+        elif status == ST_CANCELLED and st.get("cancelling"):
+            # 自分で頼んだ取り消し。次の回に、そのときの相場で置き直す
+            self.store.close(c.name, uid, result="replaced", closed_at=now)
+            self.store.put(c.name, state=WATCH)
+            self.log(f"{c.name}: 取り消しを確かめた。置き直す  orderId {uid}")
         elif status in (ST_CANCELLED, ST_FAILED):
             # 人が取り消した・実行に失敗した。勝手に置き直さない
             self.store.close(c.name, uid, result="cancelled" if status == ST_CANCELLED else "failed", closed_at=now)
@@ -306,3 +364,4 @@ class AgenticEngine(Engine):
             self.log(f"{c.name}: 注文が{text}。止める (もう一度置くなら reset)  orderId {uid}")
         elif status == ST_SUSPENDED:
             self.log(f"{c.name}: 指値が一時停止している (残高やガス代の不足など)。onchainos strategy list --order-id {uid} で理由を見る")
+        return status

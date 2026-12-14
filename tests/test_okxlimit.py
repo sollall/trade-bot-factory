@@ -709,6 +709,12 @@ class FakeCli:
     async def order(self, uid):
         return self.orders[uid]
 
+    async def cancel(self, uid):
+        self.cancelled = getattr(self, "cancelled", []) + [uid]
+        if getattr(self, "cancel_error", None):
+            raise self.cancel_error
+        return {"updateNum": 1}
+
 
 class PlainApi:
     """ふつうの見積もり (署名データなし) だけ返す。Intent の API を呼んだら落ちる"""
@@ -773,10 +779,8 @@ async def test_agentic_expired_is_replaced_but_cancelled_stops(tmp_path):
     cli.orders["o1"] = {"orderId": "o1", "status": -7}
     cli.create = {"orderId": "o2", "status": 2}
     t[0] += agentic.FOLLOW_SEC + 1
-    await e.step()
-    assert e.state["state"] == WATCH
-    await e.step()
-    assert e.state["order_uid"] == "o2"
+    await e.step()  # 切れたのを見たら、同じ回に置き直す (空く時間を短く)
+    assert e.state["order_uid"] == "o2" and e.store.history("buy-wbnb")[0]["result"] == "expired"
     cli.orders["o2"] = {"orderId": "o2", "status": -2}
     t[0] += agentic.FOLLOW_SEC + 1
     await e.step()
@@ -896,3 +900,111 @@ async def test_agentic_offset_refuses_when_prices_disagree(tmp_path):
     e, logs, t = agentic_engine(tmp_path, cli, OCFG)
     await e.step()
     assert cli.created == [] and e.state["state"] == WATCH and any("離れている" in x for x in logs)
+
+
+RCFG = OrderConfig(
+    name="wbnb-dip", chain=56, sell=USDT_BSC, buy=WBNB, sell_amount=Decimal("16"), offset_percent=Decimal("1"), side="buy",
+    sell_decimals=18, venue="agentic", mode="live", replace_sec=300, replace_drift_percent=Decimal("0.3"),
+)
+
+
+class MovingApi(PlainApi):
+    """見積もりの値段を変えられる (1 WBNB = price USDT)"""
+
+    price = Decimal("453.25")
+
+    async def quote(self, chain, sell, buy, sell_raw):
+        q = await super().quote(chain, sell, buy, sell_raw)
+        return {**q, "toTokenAmount": str(to_raw(Decimal("16") / self.price, 18))}
+
+
+def replacing_engine(tmp_path, cli):
+    e, logs, t = agentic_engine(tmp_path, cli, RCFG)
+    e.api = MovingApi()
+    return e, logs, t
+
+
+def test_agentic_replace_config_rules():
+    import dataclasses
+
+    RCFG.validate()
+    for bad in (dict(replace_sec=30), dict(replace_drift_percent=Decimal("-1")), dict(offset_percent=None, side="", max_price=Decimal("400"))):
+        with pytest.raises(ValueError):
+            dataclasses.replace(RCFG, **bad).validate()
+
+
+async def test_agentic_replace_only_when_drifted(tmp_path):
+    cli = FakeCli()
+    e, logs, t = replacing_engine(tmp_path, cli)
+    await e.step()
+    assert e.state["trigger"] == "448.7175"
+    cli.orders["o1"] = {"orderId": "o1", "status": 3}
+    # 少ししか動いていない (0.1%) -> そのまま
+    e.api.price = cli.market = Decimal("453.70")
+    t[0] += 301
+    await e.step()
+    assert not getattr(cli, "cancelled", []) and e.state["order_uid"] == "o1"
+    # 1% 上がった -> 取り消しを頼むが、取り消し済みを確かめるまで次は置かない
+    e.api.price = cli.market = Decimal("457.80")
+    t[0] += 301
+    await e.step()
+    assert cli.cancelled == ["o1"] and e.state["cancelling"] and len(cli.created) == 1
+    await e.step()
+    assert len(cli.created) == 1
+    cli.orders["o1"] = {"orderId": "o1", "status": -2}
+    cli.create = {"orderId": "o2", "status": 2}
+    await e.step()
+    assert e.state["order_uid"] == "o2" and e.state["trigger"] == "453.222" and "cancelling" not in e.state
+    assert [h["result"] for h in e.store.history("wbnb-dip")] == ["replaced", "pending"]
+
+
+async def test_agentic_replace_fill_wins_over_cancel(tmp_path):
+    cli = FakeCli()
+    e, logs, t = replacing_engine(tmp_path, cli)
+    await e.step()
+    cli.orders["o1"] = {"orderId": "o1", "status": 3}
+    e.api.price = cli.market = Decimal("460")
+    t[0] += 301
+    await e.step()
+    assert cli.cancelled == ["o1"]
+    # 取り消しより先に約定していた -> 約定で終わり。置き直さない
+    cli.orders["o1"] = {"orderId": "o1", "status": 1, "fromToken": {"tokenAmount": "16"}, "toToken": {"tokenAmount": "0.0357"}}
+    await e.step()
+    await e.step()
+    assert e.state["state"] == FILLED_STATE and len(cli.created) == 1
+
+
+async def test_agentic_replace_skips_unless_active_and_handles_refusal(tmp_path):
+    cli = FakeCli()
+    e, logs, t = replacing_engine(tmp_path, cli)
+    await e.step()
+    e.api.price = cli.market = Decimal("460")
+    # 約定の処理中は触らない
+    cli.orders["o1"] = {"orderId": "o1", "status": 0}
+    t[0] += 301
+    await e.step()
+    assert not getattr(cli, "cancelled", [])
+    # 取り消しを断られた -> 指値はそのまま (取り消し中の印を残さない)
+    cli.orders["o1"] = {"orderId": "o1", "status": 3}
+    cli.cancel_error = OnchainosError("no")
+    t[0] += 301
+    await e.step()
+    assert cli.cancelled == ["o1"] and "cancelling" not in e.state and e.state["state"] == SUBMITTED
+    # 通ったか分からない -> 印は残し、待機中のままなら後で印を外してやり直す
+    cli.cancel_error = OnchainosUnclear("timeout")
+    t[0] += 301
+    await e.step()
+    assert e.state["cancelling"]
+    t[0] += agentic.CANCEL_WAIT_SEC + 1
+    await e.step()
+    assert "cancelling" not in e.state and e.state["state"] == SUBMITTED and len(cli.created) == 1
+
+
+async def test_agentic_human_cancel_still_stops_with_replace_on(tmp_path):
+    cli = FakeCli()
+    e, logs, t = replacing_engine(tmp_path, cli)
+    await e.step()
+    cli.orders["o1"] = {"orderId": "o1", "status": -2}
+    t[0] += 301
+    await e.step()
+    assert e.state["state"] == STOPPED_STATE and len(cli.created) == 1

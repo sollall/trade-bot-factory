@@ -46,6 +46,8 @@ sell_amount = "16"
 sell_decimals = 18
 side = "buy"
 offset_percent = "1"
+replace_sec = 300               # 5 分ごとに見直す
+replace_drift_percent = "0.3"   # 置いた値段が、いまの相場の 1% 下から 0.3% 以上ずれていたら置き直す
 slippage_percent = "0.5"
 
 # 売りの側: 置く直前の WBNB の値段の 1% 上で、0.0357 WBNB を売る。paper (置かない)。
@@ -61,6 +63,8 @@ sell_amount = "0.0357"
 sell_decimals = 18
 side = "sell"
 offset_percent = "1"
+replace_sec = 300
+replace_drift_percent = "0.3"
 slippage_percent = "0.5"
 
 # ---- Solana (chain = 501)。docs/okxlimit.md の「Solana」 ----

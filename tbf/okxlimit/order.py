@@ -95,6 +95,10 @@ class OrderConfig:
     # 置いたあとは動かさない (期限の 7 日で切れたら、そのときの相場で置き直す)
     side: str = ""
     offset_percent: Optional[Decimal] = None
+    # offset_percent の指値を、この秒数ごとに見直す (0 なら見直さない)。置いた値段が、いまの相場から決まる値段と
+    # replace_drift_percent (%) 以上ずれていたら、取り消して置き直す (0 なら毎回置き直す)
+    replace_sec: int = 0
+    replace_drift_percent: Decimal = Decimal("0.3")
     # --- Solana (chain = 501) の指値だけが使う (tbf/okxlimit/solana.py) ---
     # OKX が返す値段への影響 (priceImpactPercent) の大きさがこれ (%) を超える取引は送らない
     max_price_impact_percent: str = "3"
@@ -149,7 +153,11 @@ class OrderConfig:
                     raise ValueError(f"{self.name}: offset_percent には side = \"buy\" か \"sell\" を付ける")
                 if not 0 < self.offset_percent < 50:
                     raise ValueError(f"{self.name}: offset_percent は 0 より大きく 50 未満")
-            elif self.side:
+            if self.replace_sec and (self.offset_percent is None or self.replace_sec < 60):
+                raise ValueError(f"{self.name}: replace_sec は offset_percent と組で、60 以上 (0 なら見直さない)")
+            if self.replace_drift_percent < 0:
+                raise ValueError(f"{self.name}: replace_drift_percent は 0 以上")
+            if self.offset_percent is None and self.side:
                 raise ValueError(f"{self.name}: side は offset_percent と組で書く (固定の値段なら max_price = 買い / min_price = 売り)")
             if self.chain not in AGENTIC_CHAINS:
                 raise ValueError(f"{self.name}: venue = \"agentic\" が使えるチェーンは {AGENTIC_CHAINS}")
@@ -251,12 +259,12 @@ def load_config(path: str | Path) -> Config:
         raise ValueError("solana_wallet (OKXLIMIT_SOLANA_WALLET) が Solana のアドレス (base58) ではない")
     orders = []
     for o in raw.get("orders", []):
-        num = {k: Decimal(str(o[k])) for k in ("sell_amount", "min_receive", "max_price", "min_price", "offset_percent") if k in o}
+        num = {k: Decimal(str(o[k])) for k in ("sell_amount", "min_receive", "max_price", "min_price", "offset_percent", "replace_drift_percent") if k in o}
         chain = int(o["chain"])
         venue = str(o.get("venue", INTENT))
         # Agentic Wallet の Solana の指値は、Solana 用の設定 (自分で取引を送るときの歯止め) を使わない
         solana = chain == SOLANA_CHAIN and venue != AGENTIC
-        extra = {"venue": venue, "side": str(o.get("side", ""))}
+        extra = {"venue": venue, "side": str(o.get("side", "")), "replace_sec": int(o.get("replace_sec", 0))}
         if solana:
             # Solana のアドレスは大文字小文字を区別する。小文字にそろえない
             addr = str
