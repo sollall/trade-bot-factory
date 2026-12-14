@@ -67,6 +67,23 @@ replace_sec = 300
 replace_drift_percent = "0.3"
 slippage_percent = "0.5"
 
+# Solana の PAXG を、OKX Agentic Wallet で相場の 2% 下に置いて拾う (ヒゲ狙いの試し)。paper (置かない)。
+# live にするのは人が決める。Agentic Wallet の Solana のアドレスに、USDC とガス代の SOL を入れてから
+[[orders]]
+name = "buy-paxg-sol"
+mode = "paper"
+venue = "agentic"
+chain = 501
+sell = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"   # USDC
+buy = "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW"    # PAXG (Solana)
+sell_amount = "5"
+sell_decimals = 6
+side = "buy"
+offset_percent = "2"
+replace_sec = 300
+replace_drift_percent = "0.3"
+slippage_percent = "0.5"
+
 # ---- Solana (chain = 501)。docs/okxlimit.md の「Solana」 ----
 # 例: Solana で USDC 10 枚を売って wSOL を買う。見積もりを paper で確認する。
 # Solana には Intent 注文が無い。見積もりが指値に届いたら、OKX に取引を作ってもらい、自分で署名して Solana の RPC に送る。

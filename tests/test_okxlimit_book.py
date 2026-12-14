@@ -376,6 +376,10 @@ def test_mode_defaults_to_paper_and_only_wbnb_is_live():
     assert (order.chain, order.venue, order.resting) == (56, "agentic", False)
     assert (order.side, order.offset_percent, order.max_price) == ("buy", Decimal("1"), None)
     assert cfg.live_agentic_names == ["buy-wbnb"] and cfg.live_evm_names == []
+    # Solana の Agentic Wallet の指値は、Solana 用の鍵も歯止めの設定も要らない (アドレスは大文字小文字のまま)
+    (sol,) = [o for o in cfg.orders if o.name == "buy-paxg-sol"]
+    assert (sol.mode, sol.venue, sol.chain) == ("paper", "agentic", 501) and sol.buy == "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW"
+    assert "buy-paxg-sol" not in cfg.live_solana_names
     assert all(b.mode == "paper" for b in cfg.books)
     assert CFG.mode == "paper" and CFG.buy_leg().mode == "paper"
     with pytest.raises(ValueError):

@@ -260,7 +260,7 @@ HIT = int((NEED + 1000) / 0.995) + 10  # 余裕 0.5% を引いても指値に届
 
 def test_config_has_a_paper_solana_order():
     cfg = load_config("okxlimit.toml")
-    (o,) = [o for o in cfg.orders if o.chain == 501]
+    (o,) = [o for o in cfg.orders if o.chain == 501 and o.venue != "agentic"]
     # Solana のアドレスは大文字小文字を区別する。小文字にそろえていないこと
     assert (o.sell, o.buy, o.mode) == (USDC, WSOL, "paper")
     assert (o.sell_decimals, o.buy_decimals) == (6, 9)
