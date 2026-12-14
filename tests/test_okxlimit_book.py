@@ -374,6 +374,7 @@ def test_mode_defaults_to_paper_and_only_wbnb_is_live():
     (order,) = [order for order in cfg.orders if order.name == "buy-wbnb"]
     # 置きっぱなしは Agentic Wallet に預ける (Intent の resting は OKX に断られる)。EVM の秘密鍵は要らない
     assert (order.chain, order.venue, order.resting) == (56, "agentic", False)
+    assert (order.side, order.offset_percent, order.max_price) == ("buy", Decimal("1"), None)
     assert cfg.live_agentic_names == ["buy-wbnb"] and cfg.live_evm_names == []
     assert all(b.mode == "paper" for b in cfg.books)
     assert CFG.mode == "paper" and CFG.buy_leg().mode == "paper"

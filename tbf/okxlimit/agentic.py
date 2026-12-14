@@ -17,10 +17,11 @@ import asyncio
 import json
 import os
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Optional
 
 from tbf.okxlimit.order import (
-    FILLED_STATE, R_FILLED, R_PENDING, R_UNSURE, STOPPED_STATE, SUBMITTED, WATCH, Engine, Look, OrderConfig, to_raw,
+    FILLED_STATE, R_FILLED, R_PENDING, R_UNSURE, STOPPED_STATE, SUBMITTED, WATCH, Engine, Look, OrderConfig, prices, to_raw,
 )
 
 #: onchainos の置き場所。環境変数 OKXLIMIT_ONCHAINOS_BIN で変えられる
@@ -30,6 +31,9 @@ ST_EXPIRED, ST_CANCELLED, ST_FAILED, ST_COMPLETED, ST_SUSPENDED = -7, -2, -1, 1,
 STATUS_TEXT = {
     -7: "期限切れ", -3: "取り消し中", -2: "取り消し済み", -1: "失敗", 0: "約定の処理中", 1: "約定", 2: "作成中", 3: "待機中", 4: "一時停止",
 }
+#: offset_percent の基準にする値段 (onchainos market price) が、自分で取った見積もりの値段とこの割合 (%) より離れていたら置かない。
+#: 置く値段は相場から offset_percent しか離さないので、基準がずれていると「届いている」扱いですぐ成り行きになる
+PRICE_CHECK_PERCENT = Decimal("0.5")
 #: 置けなかったあと、次に試すまでの秒数 (ログイン切れなどで毎回叩かない)
 RETRY_SEC = 300
 #: 置いた注文の状態を見に行く間隔 (秒)
@@ -87,8 +91,20 @@ class Onchainos:
     async def logged_in(self) -> bool:
         return bool((await self.run("wallet", "status") or {}).get("loggedIn"))
 
-    async def create_limit(self, cfg: OrderConfig) -> dict:
-        return await self.run(*create_limit_args(cfg)) or {}
+    async def create_limit(self, cfg: OrderConfig, trigger: Optional[Decimal] = None) -> dict:
+        return await self.run(*create_limit_args(cfg, trigger)) or {}
+
+    async def price(self, chain: int, token: str) -> Decimal:
+        """トークンの今の値段 (米ドル)。OKX が指値の判定に使うのと同じ出どころ"""
+        data = await self.run("market", "price", "--chain", str(chain), "--address", token)
+        item = data[0] if isinstance(data, list) and data else data
+        try:
+            price = Decimal(str(item["price"]))
+        except Exception:  # noqa: BLE001
+            raise OnchainosError(f"onchainos market price の返事に値段が無い: {str(data)[:200]}") from None
+        if price <= 0:
+            raise OnchainosError(f"onchainos market price の値段がおかしい ({price})")
+        return price
 
     async def open_ids(self) -> set[str]:
         """まだ終わっていない注文の ID (待機中・作成中・処理中・一時停止・取り消し中)"""
@@ -105,10 +121,27 @@ class Onchainos:
         return await self.run("strategy", "cancel", "--order-id", order_id) or {}
 
 
-def create_limit_args(cfg: OrderConfig) -> list[str]:
-    """max_price は「買うトークンの値段がここまで下がったら買う」、min_price は「売るトークンの値段がここまで上がったら売る」"""
-    buying = cfg.max_price is not None
-    trigger = cfg.max_price if buying else cfg.min_price
+def is_buy(cfg: OrderConfig) -> bool:
+    return cfg.side == "buy" if cfg.offset_percent is not None else cfg.max_price is not None
+
+
+def trigger_from(cfg: OrderConfig, market: Decimal) -> Decimal:
+    """offset_percent の指値を置く値段。買いは相場の下、売りは相場の上。有効数字 8 桁に丸める (買いは切り捨て・売りは切り上げ = 相場から遠い側)"""
+    from decimal import ROUND_CEILING, ROUND_FLOOR, Context
+
+    buying = is_buy(cfg)
+    raw = market * (1 + (-cfg.offset_percent if buying else cfg.offset_percent) / 100)
+    return Context(prec=8, rounding=ROUND_FLOOR if buying else ROUND_CEILING).plus(raw)
+
+
+def create_limit_args(cfg: OrderConfig, trigger: Optional[Decimal] = None) -> list[str]:
+    """max_price は「買うトークンの値段がここまで下がったら買う」、min_price は「売るトークンの値段がここまで上がったら売る」。
+    offset_percent の指値は、置く直前に決めた値段 (trigger) を渡す"""
+    buying = is_buy(cfg)
+    if trigger is None:
+        trigger = cfg.max_price if buying else cfg.min_price
+    if trigger is None:
+        raise ValueError(f"{cfg.name}: 置く値段が決まっていない")
     return [
         "strategy", "create-limit",
         "--chain-id", str(cfg.chain),
@@ -145,8 +178,17 @@ class AgenticEngine(Engine):
         if int(ft["decimal"]) != self._sell_decimals:
             raise ValueError(f"{c.name}: 売るトークンの桁数が合わない (設定 {self._sell_decimals} / OKX {ft['decimal']})")
         bd, quoted = int(tt["decimal"]), int(quote["toTokenAmount"])
+        if c.offset_percent is None:
+            need = c.min_receive_amount()
+        else:
+            # 置いたあとは置いた値段、置く前は「いま置くならここ」(見積もりの値段から offset_percent)
+            trig = self.state.get("trigger")
+            sell, got = c.sell_amount, Decimal(quoted) / (Decimal(10) ** bd)
+            market = (sell / got if is_buy(c) else got / sell) if got else Decimal(0)
+            trig = Decimal(str(trig)) if trig else (trigger_from(c, market) if market else Decimal(0))
+            need = (sell / trig if is_buy(c) else sell * trig) if trig else Decimal(0)
         look = Look(
-            sell_raw=sell_raw, signed_min_raw=quoted, quoted_raw=quoted, need_raw=to_raw(c.min_receive_amount(), bd, round_up=True),
+            sell_raw=sell_raw, signed_min_raw=quoted, quoted_raw=quoted, need_raw=to_raw(need, bd, round_up=True),
             sell_decimals=self._sell_decimals, buy_decimals=bd, sell_symbol=ft.get("tokenSymbol", "?"), buy_symbol=tt.get("tokenSymbol", "?"),
         )
         self.prev_look, self.last_look, self.last_quote_at = self.last_look, look, self.clock()
@@ -158,16 +200,21 @@ class AgenticEngine(Engine):
             if self.signer is not None and self.clock() >= self._follow_at:
                 self._follow_at = self.clock() + FOLLOW_SEC
                 await self._follow_agentic(st)
-        elif st["state"] == WATCH:
-            await self._place(st)
+        look = None
+        if st["state"] == WATCH and self.cfg.offset_percent is not None:
+            # offset_percent は、置く前に自分でも値段を取って、基準の値段と突き合わせる
+            _, look = await self._quote()
+        if st["state"] == WATCH:
+            await self._place(st, look)
         if self.done:
             return
-        # 見積もりは Grafana とログに値段を出すためだけ (注文には使わない)。取れなくても置いた注文には関係ない
-        _, look = await self._quote()
+        # 見積もりは Grafana とログに値段を出すためだけ (固定の値段の注文には使わない)。取れなくても置いた注文には関係ない
+        if look is None:
+            _, look = await self._quote()
         if self.state["state"] == WATCH and self.signer is None:
             self.log(f"{self.cfg.name}: 待ち (本番なら Agentic Wallet に指値を置く。ドライランなので置かない)  {look.text()}")
 
-    async def _place(self, st: dict) -> None:
+    async def _place(self, st: dict, look: Optional[Look] = None) -> None:
         c, cli = self.cfg, self.signer
         if cli is None or self.clock() < st.get("rest_after", 0):
             return
@@ -177,6 +224,16 @@ class AgenticEngine(Engine):
                 self.store.put(c.name, **later)
                 self.log(f"{c.name}: onchainos にログインしていない。指値は置かない。ログインし直す (docs/okxlimit.md)。{RETRY_SEC} 秒後にまた見る")
                 return
+            trigger = None
+            if c.offset_percent is not None:
+                token = c.buy if is_buy(c) else c.sell
+                market = await cli.price(c.chain, token)
+                mine = prices(c, look).quoted
+                if mine is None or abs(market / mine - 1) * 100 > PRICE_CHECK_PERCENT:
+                    self.store.put(c.name, **later)
+                    self.log(f"{c.name}: 基準の値段 ({market:.8g}) が見積もりの値段 ({mine and f'{mine:.8g}'}) と {PRICE_CHECK_PERCENT}% より離れている。置かない。{RETRY_SEC} 秒後にまた見る")
+                    return
+                trigger = trigger_from(c, market)
             before = await cli.open_ids()
         except (OnchainosError, OnchainosUnclear) as e:
             # ここまでは読むだけ。注文は出ていない
@@ -184,12 +241,13 @@ class AgenticEngine(Engine):
             self.log(f"{c.name}: 指値を置く前の確認ができない。{RETRY_SEC} 秒後にまた試す: {e}")
             return
         at = round(self.clock(), 3)
-        price = float(c.max_price if c.max_price is not None else c.min_price)
+        price = float(trigger if trigger is not None else c.max_price if c.max_price is not None else c.min_price)
+        keep = {} if trigger is None else {"trigger": str(trigger)}
         entry = dict(at=at, valid_to=int(at) + 7 * 86400, limit_price=price, signed_price=None, quoted_price=None)
         # ここから先で失敗すると、注文が置かれたかどうか分からない。先に「停止」と書いてから投げる (落ちても二重に置かない)
         self.store.put(c.name, state=STOPPED_STATE, reason="指値を置く途中で止まった。onchainos strategy list で確かめてから reset する")
         try:
-            res = await cli.create_limit(c)
+            res = await cli.create_limit(c, trigger)
         except (OnchainosError, OnchainosUnclear) as e:
             # 断られたように見えても、置かれていることがありうる。終わっていない注文が増えていないかを見て決める
             try:
@@ -217,9 +275,9 @@ class AgenticEngine(Engine):
             self.log(f"{c.name}: 注文の ID が返ってこなかった。止める。onchainos strategy list で確かめてから reset する")
             return
         self.store.record(c.name, uid=uid, result=R_PENDING, **entry)
-        self.store.put(c.name, state=SUBMITTED, order_uid=uid, valid_to=entry["valid_to"])
+        self.store.put(c.name, state=SUBMITTED, order_uid=uid, valid_to=entry["valid_to"], **keep)
         self._follow_at = self.clock() + FOLLOW_SEC
-        self.log(f"{c.name}: Agentic Wallet に指値を置いた  {' '.join(create_limit_args(c)[2:])}  orderId {uid}")
+        self.log(f"{c.name}: Agentic Wallet に指値を置いた  {' '.join(create_limit_args(c, trigger)[2:])}  orderId {uid}")
 
     async def _follow_agentic(self, st: dict) -> None:
         c, uid = self.cfg, st["order_uid"]

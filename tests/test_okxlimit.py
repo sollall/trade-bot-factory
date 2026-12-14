@@ -694,8 +694,14 @@ class FakeCli:
             raise self.open
         return set(self.open)
 
-    async def create_limit(self, cfg):
-        self.created.append(create_limit_args(cfg))
+    market = Decimal("453.25")
+
+    async def price(self, chain, token):
+        self.asked = (chain, token)
+        return self.market
+
+    async def create_limit(self, cfg, trigger=None):
+        self.created.append(create_limit_args(cfg, trigger))
         if isinstance(self.create, Exception):
             raise self.create
         return self.create
@@ -803,9 +809,9 @@ async def test_agentic_unclear_adopts_new_order_or_stops(tmp_path):
     e, logs, t = agentic_engine(tmp_path, cli)
     orig = cli.create_limit
 
-    async def create_then_appear(cfg):
+    async def create_then_appear(cfg, trigger=None):
         cli.open = {"o9"}
-        return await orig(cfg)
+        return await orig(cfg, trigger)
 
     cli.create_limit = create_then_appear
     await e.step()
@@ -816,9 +822,9 @@ async def test_agentic_unclear_adopts_new_order_or_stops(tmp_path):
     e2, logs2, _ = agentic_engine(tmp_path / "b", cli2)
     orig2 = cli2.create_limit
 
-    async def create_then_break(cfg):
+    async def create_then_break(cfg, trigger=None):
         cli2.open = OnchainosUnclear("down")
-        return await orig2(cfg)
+        return await orig2(cfg, trigger)
 
     cli2.create_limit = create_then_break
     await e2.step()
@@ -845,3 +851,48 @@ async def test_onchainos_reads_json_envelope(monkeypatch):
         await cli.run("strategy", "list")
     with pytest.raises(OnchainosUnclear):
         await cli.run("strategy", "list")
+
+
+OCFG = OrderConfig(
+    name="wbnb-dip", chain=56, sell=USDT_BSC, buy=WBNB, sell_amount=Decimal("16"), offset_percent=Decimal("1"), side="buy",
+    sell_decimals=18, venue="agentic", mode="live",
+)
+
+
+def test_agentic_offset_config_and_trigger():
+    import dataclasses
+
+    OCFG.validate()
+    for bad in (dict(side=""), dict(side="up"), dict(offset_percent=Decimal("0")), dict(max_price=Decimal("400")), dict(venue="intent")):
+        with pytest.raises(ValueError):
+            dataclasses.replace(OCFG, **bad).validate()
+    with pytest.raises(ValueError):  # side だけ書いても意味が無い
+        dataclasses.replace(ACFG, side="buy").validate()
+    assert agentic.trigger_from(OCFG, Decimal("453.25")) == Decimal("448.71750")
+    up = dataclasses.replace(OCFG, side="sell")
+    assert agentic.trigger_from(up, Decimal("453.25")) == Decimal("457.78250")
+    # 丸めは相場から遠い側
+    assert agentic.trigger_from(OCFG, Decimal("453.123456789")) <= Decimal("453.123456789") * Decimal("0.99")
+    assert agentic.trigger_from(up, Decimal("453.123456789")) >= Decimal("453.123456789") * Decimal("1.01")
+
+
+async def test_agentic_offset_places_below_market(tmp_path):
+    cli = FakeCli()
+    e, logs, t = agentic_engine(tmp_path, cli, OCFG)  # 見積もりの値段は 16 / 0.0353 = 453.26
+    await e.step()
+    pairs = dict(zip(cli.created[0][2::2], cli.created[0][3::2]))
+    assert pairs["--direction"] == "buy" and pairs["--trigger-price"] == "448.7175" and cli.asked == (56, WBNB)
+    assert e.state["state"] == SUBMITTED and e.state["trigger"] == "448.7175"
+    assert e.store.history("wbnb-dip")[-1]["limit_price"] == 448.7175
+    # 置いたあとは、相場が動いても置いた値段のまま (Grafana の指値も動かない)
+    cli.market = Decimal("500")
+    await e.step()
+    assert len(cli.created) == 1 and e.state["trigger"] == "448.7175"
+
+
+async def test_agentic_offset_refuses_when_prices_disagree(tmp_path):
+    cli = FakeCli()
+    cli.market = Decimal("470")  # 見積もりの値段 (453.26) と 3% 以上ずれている
+    e, logs, t = agentic_engine(tmp_path, cli, OCFG)
+    await e.step()
+    assert cli.created == [] and e.state["state"] == WATCH and any("離れている" in x for x in logs)
