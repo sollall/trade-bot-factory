@@ -202,7 +202,8 @@ bot = Bot(
     # 比率のずれを勝手に戻させない (既定の 1.5 だと、合計 0.67 倍未満の持ち高をバックテストが毎足 weight へ戻してしまう)
     rebalance_band=1e9,
     rebalance_threshold=0.03,
-    deploy=["paper"],
+    # 動かさない (2026-12-15 オーナーの指示で deploy から外した)。コードは残す
+    deploy=[],
     # 止まるのは 1 日 8% 減のときだけで、24 時間後に自動で再開する。
     # ドローダウンでは止めない (2026-12-15 オーナーの指示で 25% の上限を外した)
     risk=Risk(max_drawdown=None, max_daily_loss=0.08, daily_loss_resume_hours=24.0),

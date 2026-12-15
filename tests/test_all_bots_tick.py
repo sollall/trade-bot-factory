@@ -1,9 +1,10 @@
 """
-bots/ の本物の paper bot を全部、本番と同じ組み立て (tbf.server の migration + App) で 1 tick 動かす。
+bots/ の本物の bot を全部 (deploy から外して動かしていないものも、paper に出したとして)、本番と同じ組み立て (tbf.server の migration + App) で 1 tick 動かす。
 通信だけを偽物にする。bot を足したら、その bot が要る価格をここの偽物にも足す。
 """
 
 import json
+from dataclasses import replace
 from urllib.parse import parse_qs, urlparse
 
 from tbf.registry import bot_ids, load_bot
@@ -12,8 +13,9 @@ from tbf.worker.app import App, Settings
 from tbf.worker.db import SqliteDB
 from tbf.worker.runner import bots_for_mode
 
-# paper で動かす bot は bots/ から導出する (直書きすると bot を増やすたびに落ちる)
-PAPER_BOTS = sorted(i for i in bot_ids() if "paper" in load_bot(i).deploy)
+# bot は bots/ から導出する (直書きすると bot を増やすたびに落ちる)。
+# deploy=[] で止めてある bot も、コードが腐らないようにここでは paper として動かす
+PAPER_BOTS = sorted(bot_ids())
 HOUR = 3_600_000
 NOW = 1_800_000_000_000 // HOUR * HOUR + 30_000
 
@@ -72,7 +74,7 @@ class FakeExchanges:
 def make_app():
     db = SqliteDB()
     migrate(db)
-    bots = bots_for_mode([load_bot(i) for i in bot_ids()], "paper")
+    bots = bots_for_mode([replace(load_bot(i), deploy=("paper",)) for i in bot_ids()], "paper")
     return App(bots, Settings(mode="paper", admin_token="t"), db, FakeExchanges(), build="abc"), db
 
 

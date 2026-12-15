@@ -2,6 +2,7 @@
 
 import importlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from tbf.backtest.engine import backtest
@@ -48,7 +49,7 @@ def long_state(**kw):
 
 
 def test_bot_is_a_paper_only_fast_bot_on_hyperliquid_btc():
-    assert BOT.deploy == ("paper",)
+    assert "live" not in BOT.deploy  # 今は deploy から外してある (動かしていない)
     assert BOT.interval == 5 and BOT.timeframe == "1m"
     inst = BOT.instruments[BOT.primary]
     assert (inst.venue, inst.kind, inst.symbol) == ("hyperliquid", "perp", "BTC") and inst.price_source is None
@@ -269,7 +270,7 @@ async def test_fast_loop_enters_and_exits_within_the_minute_and_keeps_state_quie
     for f in sorted((ROOT / "migrations").glob("*.sql")):
         db.migrate(f.read_text())
     m = FakeMarket()
-    app = App([BOT], Settings(mode="paper"), db, NoHttp(), {"hyperliquid": m}, build="t")
+    app = App([replace(BOT, deploy=("paper",))], Settings(mode="paper"), db, NoHttp(), {"hyperliquid": m}, build="t")
     assert [b.id for b in app.fast_bots] == [BOT_ID]
 
     async def tick(i, price):

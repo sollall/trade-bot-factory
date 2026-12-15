@@ -25,7 +25,8 @@ bot = Bot(
     timeframe="15m",
     lookback=100,
     capital=1000,
-    deploy=["paper"],
+    # 動かさない (2026-12-15 オーナーの指示で deploy から外した)。コードは残す
+    deploy=[],
     # 止まるのは 1 日 5% 減のときだけで、24 時間後に自動で再開する。
     # ドローダウン・連敗では止めない (2026-12-15 オーナーの指示で 15% 下げ・8 連敗の上限を外した)
     risk=Risk(max_drawdown=None, max_daily_loss=0.05, daily_loss_resume_hours=24.0),

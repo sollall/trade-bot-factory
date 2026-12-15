@@ -198,7 +198,7 @@ def test_carry_bots_trade_spot_domestically_on_paper_only(bot_id):
     spot_leg = bot.instruments["spot"]
     assert spot_leg.venue in ("gmo", "bitbank")
     assert spot_leg.order_type == "limit" and spot_leg.unfilled == "market"
-    assert bot.deploy == ("paper",)
+    assert "live" not in bot.deploy
     # 価格データは Coinbase の USD 建て (国内業者の JPY 足は取り込んでいない)
     assert spot_leg.price_source == ("coinbase", spot_leg.symbol.replace("USDT", "-USD"))
     assert spot_leg.fees == default_fees(spot_leg.venue, "spot", spot_leg.symbol)
