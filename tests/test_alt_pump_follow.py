@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -59,7 +60,8 @@ def make_app(market=None, **settings):
     db = SqliteDB()
     for f in sorted((ROOT / "migrations").glob("*.sql")):
         db.migrate(f.read_text())
-    app = App([load_bot(BOT_ID)], Settings(mode="paper", **settings), db, NoHttp(), {"okx": market or FakeMarket()}, build="abc")
+    # 今は deploy から外してある (動かしていない)。ここでは paper に出したとして確かめる
+    app = App([replace(load_bot(BOT_ID), deploy=("paper",))], Settings(mode="paper", **settings), db, NoHttp(), {"okx": market or FakeMarket()}, build="abc")
     return app, db
 
 
