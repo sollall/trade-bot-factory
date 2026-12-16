@@ -1,6 +1,7 @@
 # bot を VPS で動かしているとき (deploy/setup-bot-server.sh) に、同じサーバーに置く Grafana。
 #   - bot は 127.0.0.1 でしか待ち受けていないので、コンテナをホストのネットワークで動かして直接見に行く
 #   - 設定は prometheus/prometheus.vps.yml (http://127.0.0.1:8787 と 8788)
+#   - bot のログ (journald) を Loki に集める (Alloy が読んで送る)。Grafana の Explore で流しながら見られる
 #   - Uptime Kuma は入れない (同じサーバーから見張っても、サーバーごと落ちたら分からない。HEARTBEAT_URL を使う)
 # どれも 127.0.0.1 にだけ公開する。手元からは SSH トンネルで見る:
 #   ssh -L 3000:127.0.0.1:3000 <server>   →  http://localhost:3000
@@ -25,6 +26,7 @@ services:
     # データソースの設定 (grafana/provisioning) は http://prometheus:9090 を見る
     extra_hosts:
       - prometheus:127.0.0.1
+      - loki:127.0.0.1
     environment:
       GF_SERVER_HTTP_ADDR: 127.0.0.1
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
@@ -38,6 +40,36 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus
+      - loki
+
+  loki:
+    image: grafana/loki:3.3.2
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -config.file=/etc/loki/loki.yml
+    volumes:
+      - ./loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+
+  # journald を読むので root で動かす (読むだけ。書き込みはしない)
+  alloy:
+    image: grafana/alloy:v1.5.1
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on:
+      - loki
 
 secrets:
   grafana_admin_password:
@@ -46,3 +78,5 @@ secrets:
 volumes:
   prometheus-data:
   grafana-data:
+  loki-data:
+  alloy-data:
