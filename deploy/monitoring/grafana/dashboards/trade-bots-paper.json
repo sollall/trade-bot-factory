@@ -828,13 +828,50 @@
       }
     },
     {
+      "id": 54,
+      "type": "logs",
+      "title": "bot のログ (journald。流しながら見るなら Explore の Live)",
+      "description": "systemd の trade-bot@<mode> のログ。ページの再読み込みのたびに新しい行が増える。Loki に 30 日ぶん残る (docs/vps.md の「ログを流しながら見る」)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showCommonLabels": false,
+        "showLabels": false
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{job=\"systemd\", unit=\"trade-bot@$mode.service\"}",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
       "id": 16,
       "type": "row",
       "title": "okxlimit (OKX DEX の指値)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 61,
         "w": 24,
         "h": 1
       },
@@ -850,7 +887,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 62,
         "w": 6,
         "h": 4
       },
@@ -1003,7 +1040,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 52,
+        "y": 62,
         "w": 18,
         "h": 4
       },
@@ -1080,7 +1117,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 66,
         "w": 12,
         "h": 8
       },
@@ -1130,7 +1167,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 56,
+        "y": 66,
         "w": 12,
         "h": 8
       },
@@ -1178,7 +1215,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 74,
         "w": 12,
         "h": 7
       },
@@ -1208,7 +1245,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 64,
+        "y": 74,
         "w": 12,
         "h": 7
       },
@@ -1240,7 +1277,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 71,
+        "y": 81,
         "w": 12,
         "h": 8
       },
@@ -1288,7 +1325,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 71,
+        "y": 81,
         "w": 12,
         "h": 8
       },
@@ -1423,7 +1460,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 79,
+        "y": 89,
         "w": 8,
         "h": 8
       },
@@ -1464,7 +1501,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 79,
+        "y": 89,
         "w": 8,
         "h": 8
       },
@@ -1496,7 +1533,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 79,
+        "y": 89,
         "w": 8,
         "h": 8
       },
@@ -1525,7 +1562,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 87,
+        "y": 97,
         "w": 24,
         "h": 1
       },
@@ -1541,7 +1578,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 88,
+        "y": 98,
         "w": 6,
         "h": 4
       },
@@ -1584,7 +1621,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 88,
+        "y": 98,
         "w": 6,
         "h": 4
       },
@@ -1626,7 +1663,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 88,
+        "y": 98,
         "w": 6,
         "h": 4
       },
@@ -1669,7 +1706,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 88,
+        "y": 98,
         "w": 6,
         "h": 4
       },
@@ -1712,7 +1749,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 92,
+        "y": 102,
         "w": 8,
         "h": 9
       },
@@ -1799,7 +1836,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 92,
+        "y": 102,
         "w": 8,
         "h": 9
       },
@@ -1902,7 +1939,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 92,
+        "y": 102,
         "w": 8,
         "h": 9
       },
