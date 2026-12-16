@@ -1,0 +1,35 @@
+// VPS 版 (docker-compose.vps.yml) の Alloy。journald から bot まわりの systemd のログだけを拾って Loki に送る。
+// Grafana では {unit="trade-bot@paper.service"} のように unit で絞る。
+
+loki.relabel "journal" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "bots" {
+  forward_to    = [loki.process.bots.receiver]
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {job = "systemd"}
+  // 初回や長く止まっていたあとに、古いログを読みすぎない
+  max_age       = "12h"
+}
+
+// bot まわりの unit 以外は捨てる (sshd などは送らない)
+loki.process "bots" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.match {
+    selector = "{unit!~\"(trade-bot.*|okxlimit|delistwatch|wickladder|dexspike|arb-shadow)\\\\.service\"}"
+    action   = "drop"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://127.0.0.1:3100/loki/api/v1/push"
+  }
+}

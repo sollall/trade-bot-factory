@@ -110,6 +110,22 @@ Prometheus と Grafana のコンテナそのもの (`docker-compose.vps.yml` の
 Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。出先から見たいときは次の節。
 アラートの一覧は `-L 9090:127.0.0.1:9090` も付けて http://localhost:9090/alerts (中身は `docs/ops.md`)。
 
+### ログを流しながら見る
+
+bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
+Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
+送るのは `trade-bot*`・`okxlimit`・`delistwatch`・`wickladder`・`dexspike`・`arb-shadow` の unit だけです。
+
+1. 左のメニューの Explore → 上のデータソースを「Loki」にする
+2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)
+3. 右上の「Live」を押すと、新しい行が流れてくる
+
+文字で絞るなら `{unit="trade-bot@paper.service"} |= "fill"`、エラーだけなら `{job="systemd"} |~ "(?i)error|traceback"`。
+bot は全部 stdout に書くので、journald の重要度 (priority) では分けられません。
+
+Loki と Alloy はコンテナを足す変更なので、自動更新では立ち上がりません。入れるとき (と版を上げたとき) は
+もう一度 `sudo docker compose -f docker-compose.vps.yml up -d` を打ちます。
+
 ## 出先から見る (Tailscale)
 
 SSH トンネルなしで、出先のスマホや PC から Grafana を開けるようにします。Tailscale は自分の端末同士だけがつながる
