@@ -8,8 +8,17 @@ D = Path(__file__).resolve().parent.parent / "deploy/monitoring/grafana/dashboar
 LIVE, PAPER, RESEARCH = (json.loads((D / f).read_text()) for f in ("trade-bots.json", "trade-bots-paper.json", "trade-bots-research.json"))
 
 
+def _is_loki(p: dict) -> bool:
+    return p.get("datasource", {}).get("type") == "loki"
+
+
 def _exprs(d: dict) -> list[str]:
-    return [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
+    """Prometheus のクエリ (ログのパネルは _log_exprs)"""
+    return [t["expr"] for p in d["panels"] if not _is_loki(p) for t in p.get("targets", [])]
+
+
+def _log_exprs(d: dict) -> list[str]:
+    return [t["expr"] for p in d["panels"] if _is_loki(p) for t in p.get("targets", [])]
 
 
 def _mode(d: dict) -> str:
@@ -38,6 +47,8 @@ def test_live_and_paper_filter_every_series_by_mode():
         if e in ('up{job="okxlimit"}', "okxlimit_configured", "okxlimit_send_enabled"):
             continue  # 道具そのものの状態。mode は無い
         assert 'mode=~"$mode"' in e, e
+    # ログも mode の bot のものだけ (本番のページに paper のログを混ぜない)
+    assert _log_exprs(LIVE) and all('unit="trade-bot@$mode.service"' in e for e in _log_exprs(LIVE))
     # okxlimit の指値ごとの数字は、どれも mode で絞る (join で済ませない)
     for e in _exprs(LIVE):
         for name, sel in re.findall(r"\b(okxlimit_(?:order|book|submission)_[a-z0-9_]+)(\{[^}]*\})?", e):
