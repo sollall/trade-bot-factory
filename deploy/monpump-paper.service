@@ -1,0 +1,30 @@
+# Standalone paper account. No exchange keys or live environment.
+[Unit]
+Description=trade-bot-factory monpump (paper only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+ExecStart=/usr/bin/python3 -m tbf.monpump --capital 1000 --state /var/lib/trade-bot-monpump-paper/paper.json
+Restart=always
+RestartSec=15
+StateDirectory=trade-bot-monpump-paper
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
