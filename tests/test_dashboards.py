@@ -66,3 +66,16 @@ def test_okxlimit_metrics_used_by_pages_exist():
     src = (D.parents[3] / "tbf/okxlimit/metrics.py").read_text()
     names = {n for d in (LIVE, RESEARCH) for e in _exprs(d) for n in re.findall(r"okxlimit_[a-z0-9_]+", e)}
     assert len(names) > 10 and all(f'"{n}"' in src for n in names), names
+
+
+def test_summary_includes_bots_before_first_tick():
+    (panel,) = [p for p in LIVE["panels"] if p["title"] == "全 bot サマリー"]
+    assert panel["type"] == "table"
+    assert all(t["instant"] and "$bot" not in t["expr"] for t in panel["targets"])
+    assert "tbf_bot_errors_1h" in panel["targets"][0]["expr"]
+    assert panel["transformations"][0]["id"] == "merge"
+    columns = panel["transformations"][1]["options"]["renameByName"]
+    assert set(columns) == {"Value #" + t["refId"] for t in panel["targets"]}
+    assert panel["gridPos"]["y"] + panel["gridPos"]["h"] <= min(
+        p["gridPos"]["y"] for p in LIVE["panels"] if p["type"] == "timeseries"
+    )

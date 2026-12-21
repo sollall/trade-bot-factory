@@ -374,6 +374,291 @@
       }
     },
     {
+      "id": 55,
+      "type": "table",
+      "title": "全 bot サマリー",
+      "description": "bot 名をクリックすると下のグラフを絞り込みます。日次は UTC 0 時（日本時間 9 時）から、累計は割当資金に対するリターンです。建玉数は数量がゼロでないポジションの数です。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot) (tbf_bot_running{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot) (tbf_bot_equity_usd{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot) (tbf_bot_return_ratio{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot) (tbf_bot_drawdown_ratio{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot) (tbf_bot_daily_return_ratio{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count by (mode, bot) (tbf_bot_position_qty{mode=~\"$mode\"} != 0) or on (mode, bot) (0 * max by (mode, bot) (tbf_bot_running{mode=~\"$mode\"}))",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "mode": true
+            },
+            "indexByName": {
+              "bot": 0,
+              "Value #B": 1,
+              "Value #C": 2,
+              "Value #F": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #G": 6,
+              "Value #A": 7
+            },
+            "renameByName": {
+              "Value #A": "エラー (1時間)",
+              "Value #B": "状態",
+              "Value #C": "資産 (USD)",
+              "Value #D": "累計",
+              "Value #E": "ドローダウン",
+              "Value #F": "日次",
+              "Value #G": "建玉数"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bot"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "この bot のグラフを見る",
+                    "url": "?var-bot=${__value.raw}&${__url_time_range}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状態"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": "初回実行待ち"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "停止中",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "稼働中",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "資産 (USD)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "累計"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ドローダウン"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "日次"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "エラー (1時間)"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "bot",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "id": 6,
       "title": "資産 (USD)",
       "type": "timeseries",
@@ -383,7 +668,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 14,
         "w": 24,
         "h": 9
       },
@@ -427,7 +712,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 23,
         "w": 12,
         "h": 8
       },
@@ -471,7 +756,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 13,
+        "y": 23,
         "w": 12,
         "h": 8
       },
@@ -515,7 +800,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 31,
         "w": 12,
         "h": 8
       },
@@ -557,7 +842,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 21,
+        "y": 31,
         "w": 12,
         "h": 8
       },
@@ -599,7 +884,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 39,
         "w": 12,
         "h": 7
       },
@@ -643,7 +928,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 29,
+        "y": 39,
         "w": 12,
         "h": 7
       },
@@ -694,7 +979,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 46,
         "w": 12,
         "h": 8
       },
@@ -748,7 +1033,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 46,
         "w": 12,
         "h": 8
       },
@@ -793,7 +1078,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 54,
         "w": 12,
         "h": 7
       },
@@ -838,7 +1123,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 61,
         "w": 24,
         "h": 10
       },
@@ -871,7 +1156,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 71,
         "w": 24,
         "h": 1
       },
@@ -887,7 +1172,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 72,
         "w": 6,
         "h": 4
       },
@@ -1040,7 +1325,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 62,
+        "y": 72,
         "w": 18,
         "h": 4
       },
@@ -1117,7 +1402,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 66,
+        "y": 76,
         "w": 12,
         "h": 8
       },
@@ -1167,7 +1452,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 66,
+        "y": 76,
         "w": 12,
         "h": 8
       },
@@ -1215,7 +1500,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 74,
+        "y": 84,
         "w": 12,
         "h": 7
       },
@@ -1245,7 +1530,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 74,
+        "y": 84,
         "w": 12,
         "h": 7
       },
@@ -1277,7 +1562,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 81,
+        "y": 91,
         "w": 12,
         "h": 8
       },
@@ -1325,7 +1610,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 81,
+        "y": 91,
         "w": 12,
         "h": 8
       },
@@ -1460,7 +1745,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 99,
         "w": 8,
         "h": 8
       },
@@ -1501,7 +1786,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 89,
+        "y": 99,
         "w": 8,
         "h": 8
       },
@@ -1533,7 +1818,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 89,
+        "y": 99,
         "w": 8,
         "h": 8
       },
@@ -1562,7 +1847,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 107,
         "w": 24,
         "h": 1
       },
@@ -1578,7 +1863,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 98,
+        "y": 108,
         "w": 6,
         "h": 4
       },
@@ -1621,7 +1906,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 98,
+        "y": 108,
         "w": 6,
         "h": 4
       },
@@ -1663,7 +1948,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 98,
+        "y": 108,
         "w": 6,
         "h": 4
       },
@@ -1706,7 +1991,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 98,
+        "y": 108,
         "w": 6,
         "h": 4
       },
@@ -1749,7 +2034,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 102,
+        "y": 112,
         "w": 8,
         "h": 9
       },
@@ -1836,7 +2121,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 102,
+        "y": 112,
         "w": 8,
         "h": 9
       },
@@ -1939,7 +2224,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 102,
+        "y": 112,
         "w": 8,
         "h": 9
       },
