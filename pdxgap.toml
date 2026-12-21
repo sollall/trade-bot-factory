@@ -1,0 +1,47 @@
+# Paradex の離した指値 + Binance のヘッジ (tbf.pdxgap) の設定。使い方は docs/pdxgap.md
+# 数字の既定は合意仕様 (docs/strategy-reviews/sr-20261221-paradex-gap.md の「合意仕様」の入口・出口・費用)。
+# run は起動のときに読むだけ (書き換えたら再起動する)。
+
+# "paper" = 公開データで仮想売買 (鍵不要)。"live" はまだ作っていないので、書くと起動を断る
+mode = "paper"
+
+# Binance の最後の約定値からの距離 (買いは下、売りは上。刻みで外側に丸める)
+gap_pct = 0.05
+# 片側の指値の額の上限 (USD)。合意仕様の主評価は 1 万ドル
+order_usd = 10000
+# 閉じていない Paradex の持ち高の合計の上限 (USD)。約定のたびに見て、超える分の入口の約定は作らない。
+# 合意仕様には無い (再生は上限なし) ので、paper の既定は実質上限なし。live では人が決める
+max_open_usd = 1000000
+# 置き直しの間隔 (秒)
+grid_sec = 5
+# Binance の最後の約定値がこれより古い銘柄は置かない (秒)
+max_ref_age_sec = 10
+# 自分の値段を厳密に通過した通常約定の量のうち、自分が取れたとみなす割合 (合意仕様の主評価は入口 0.5・出口 0.5)
+entry_fill_fraction = 0.5
+exit_fill_fraction = 0.5
+# paper で記録する「先客」(取得の量からは引かない。report に出すだけ):
+#   "at_or_better" = 指値が効いた時点の板で、同値とより良い値段の段 / "same_price" = 同値の段だけ
+ahead_scope = "at_or_better"
+# この時間で閉じきれない分: "keep" = 印を付けて指値を続ける / "market" = Paradex の板を食って閉じる
+max_hold_hours = 24
+after_max_hold = "keep"
+# 残りを記録する時点 (最初の約定からの分)
+remain_checkpoints_min = [15, 60, 1440]
+# 名前は同じでも値段の比がこれ以上ずれる組は別物として外す
+ratio_bad = 0.10
+# 外す銘柄 (Paradex の名前)。BB は Binance の BBUSDT と別物
+exclude = ["BB-USD-PERP"]
+# 空なら Binance に対応がある全部。絞るなら ["BTC-USD-PERP", "ETH-USD-PERP"] のように
+markets = []
+
+[fees]
+# Paradex のプロの手数料 (文書の値)。API の設定 (maker 0 / taker 0.02%) と食い違っていて未解決
+pdx_maker = 0.00005
+pdx_taker = 0.00045
+bn_taker = 0.0005
+
+[paper]
+# 置く・置き直す・取り消すが効くまで (ms)
+order_latency_ms = 500
+# 約定を見てから Binance のヘッジが約定するまで (ms)
+hedge_latency_ms = 1000
