@@ -21,18 +21,16 @@ Linux のリポジトリ直下で `.venv/bin/python -m tbf.monpump --capital 100
 
 ## VPS の独立サービス
 
-既存の tradebot ユーザーと /opt/trade-bot-factory の配置を前提に、VPS 管理者が以下を実行する。
-trade-bot@paper とは別プロセス・別口座で、共通ダッシュボードや live の設定は使わない。
-APIキーや環境ファイルは不要。新規口座は1,000 USDT。ローカルの状態ファイルは自動移行しない。
+`deploy/services/monpump-paper.service` に置いてあるので、VPS の自動更新が有効なら main へのマージで自動的に入って起動する
+(`deploy/setup-bot-server.sh` の「常駐の道具」)。手で入れ直すときは `sudo bash deploy/setup-bot-server.sh`。
+trade-bot@paper とは別プロセス・別口座で、live の設定は使わない。APIキーや環境ファイルは不要。
+新規口座は1,000 USDT。ローカルの状態ファイルは自動移行しない。
 
 ```bash
-cd /opt/trade-bot-factory
-sudo install -m 644 deploy/monpump-paper.service /etc/systemd/system/monpump-paper.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now monpump-paper.service
 sudo systemctl status monpump-paper.service
 sudo journalctl -u monpump-paper.service -n 30
 sudo -u tradebot /usr/bin/python3 -m tbf.monpump --status --state /var/lib/trade-bot-monpump-paper/paper.json
 ```
 
-停止は `sudo systemctl disable --now monpump-paper.service`。保存済みの仮想ポジションは残る。
+このサーバーでだけ止めるときは `sudo SERVICES_OFF="monpump-paper" bash deploy/setup-bot-server.sh`
+(ほかに止めているものがあれば並べる)。どのサーバーでも止めるなら unit を main から消す。保存済みの仮想ポジションは残る。
