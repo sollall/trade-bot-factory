@@ -23,7 +23,7 @@ loki.process "bots" {
   forward_to = [loki.write.local.receiver]
 
   stage.match {
-    selector = "{unit!~\"(trade-bot.*|okxlimit|delistwatch|wickladder|dexspike|monpump-paper|arb-shadow)\\\\.service\"}"
+    selector = "{unit!~\"(trade-bot.*|okxlimit|delistwatch|wickladder|dexspike|monpump-paper|pdxgap|arb-shadow)\\\\.service\"}"
     action   = "drop"
   }
 }

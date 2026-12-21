@@ -2,7 +2,8 @@
 
 Paradex の無期限先物に、Binance の値段から 5% 離した指値を両側に置いておき、Paradex だけ値段が走って刺さったら、
 Binance で反対売買 (ヘッジ) して値段の差を持ち、Paradex が戻ったところで閉じます。
-**いまは paper だけです** (公開データで仮想売買。注文は出さない。鍵も不要)。**手元で動かす道具**で、サーバーには置いていません。
+**いまは paper だけです** (公開データで仮想売買。注文は出さない。鍵も不要)。**VPS では常駐の道具として動きます** (main に入れば自動で起動し、
+Grafana の「検証 (見るだけの道具)」のページに出る)。手元でも `uv run` で同じものが動きます。
 live に切り替えられる形にしてあります (下の「live にするには」)。
 
 ## 範囲の変化
@@ -49,7 +50,48 @@ Broker (`tbf/pdxgap/broker.py`) にだけ頼みます。paper は `PaperBroker`�
 | 板を食う | `after_max_hold = "market"` のときだけ。RPI なしの板を、マーク ± `price_bands_width` の内側だけ食う (taker) |
 | Binance の資金調達 | premiumIndex を 60 秒ごとに取り、`nextFundingTime` が進んだら、**前に取った行**の `lastFundingRate` と mark、そのときのヘッジの量で精算する。前の行が 2 分より古い (止まっていた・取れなかった) と率が分からないので、精算の回数を数えて印 `bn_funding_rate_unknown` を付ける (損益には入れない) |
 
-## 使い方 (手元で)
+## VPS で動かす (main に入れば自動)
+
+`deploy/services/pdxgap.service` があるので、**main に入るとサーバーで自動で起動します** (`docs/vps.md` の「常駐の道具」)。
+paper なので鍵は要りません。動かしたくないサーバーでは `sudo SERVICES_OFF="pdxgap" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`。
+
+- python は venv (`/opt/trade-bot-venv/bin/python`。`websockets` が入っているのはこちら)
+- 設定と状態は `/var/lib/trade-bot-pdxgap/` (初回だけ repo の `pdxgap.toml` を写す。写したあとは repo のひな形を変えてもサーバーの設定は変わらない)
+- 数字は `127.0.0.1:8792/metrics`。入れ替える前のチェックは `python -m tbf.pdxgap config` (通信しない)
+- お金は動いていないので、止めても手仕舞いは要りません
+
+```bash
+journalctl -u pdxgap -f
+cd /opt/trade-bot-factory && sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.pdxgap report --hours 24 \
+  --state /var/lib/trade-bot-pdxgap/state.json
+sudo -u tradebot nano /var/lib/trade-bot-pdxgap/pdxgap.toml && sudo systemctl restart pdxgap   # 設定を変える
+```
+
+### Grafana で見る
+
+「trade-bot-factory 検証 (見るだけの道具)」のページの「pdxgap」の段:
+
+- 動いているか、つながっている接続の数、いちばん古い接続の最後の受信からの経過、つなぎ直し・解読エラー・板の連番の欠け (1 時間)
+- 置いている指値の数、持ち高の額、閉じた取得の数、実現・未実現の損益
+- **銘柄ごとの Binance との差** (表: 直近 1 分の最大の差の大きい順、上・下・最後の約定・指値までの距離。時系列: 差の大きい上位 10)。
+  刺さらない間も、どの銘柄がどれだけ離れているかが見えます。指値は ±500 bps に置いているので、差がそこに近づくと刺さります
+- できごと (約定・ヘッジ・post-only の拒否・欠損中の通過・表示超えのヘッジ・板の欠け・全体の上限) の 1 時間ごとの数
+- 閉じていない取得の持ち高 (Paradex・Binance)・未実現・経過と、付いた印
+
+アラートは、どれかの接続から 5 分何も来ていないとき (`PdxgapFeedStale`) と、止まっているとき (共通の `ServiceDown`)。
+
+数字の名前 (`pdxgap_*`):
+
+| 名前 | 中身 |
+|---|---|
+| `pdxgap_market_gap_bps{market,kind}` | Paradex の最良買い (`best_bid`)・最良売り (`best_ask`)・最後の通常約定 (`last_trade`、1 分以内) の、Binance の最後の約定値 (Paradex の単位) からの差 (bps) |
+| `pdxgap_market_gap_max_bps{market,dir}` | 直近 1 分の最大の差。`up` = 最良買いか約定が Binance より上 (売りの指値の側)、`down` = 最良売りか約定が下 (買いの指値の側、負) |
+| `pdxgap_order_distance_bps{market,side}` | 置いている入口の指値まで、あとどれだけ動けば届くか (bps) |
+| `pdxgap_feed_*` | 接続ごとのつながり・最後の受信・つなぎ直し・解読エラー |
+| `pdxgap_open_orders`・`pdxgap_open_usd`・`pdxgap_position`・`pdxgap_realized_pnl_usd`・`pdxgap_unrealized_pnl_usd`・`pdxgap_episodes_closed_total`・`pdxgap_episode_flag` | 指値・持ち高・損益・印 |
+| `pdxgap_events_total{event}` | 数えているできごと (起動してから) |
+
+## 手元で動かす
 
 ```bash
 uv sync
@@ -70,7 +112,7 @@ kill -TERM <pid>      # 止める (状態を書いてから終わる)
 - 状態は `data/pdxgap/state.json` (`--state` か `PDXGAP_STATE`。`data/` は Git の管理外)。同じ場所に
   `episodes.jsonl` (閉じ終わった取得 1 件 1 行)、`fills.jsonl` (約定 1 件 1 行。記録だけ)、`gaps.jsonl` (約定のチャンネルの欠損区間) を書きます。
   同じ状態のファイルで 2 つ同時には動きません (`state.json.lock`)。
-- `--metrics-port <番号>` で `127.0.0.1:<番号>/metrics` に数字を出します (手元に Prometheus があれば)。
+- `--metrics-port <番号>` で `127.0.0.1:<番号>/metrics` に数字を出します。手元で VPS と同時に動かしても、状態は別々 (それぞれの `state.json`)。
 - 受信の処理 (戦略の側) で例外が出たとき、つなぎ直せない状態が 10 分続いたときは、状態を書いてからプロセスごと止まります (終了コード 1)。
   黙って止まったまま動き続けることはありません。
 
