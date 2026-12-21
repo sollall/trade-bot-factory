@@ -334,6 +334,10 @@ if command -v docker >/dev/null 2>&1 \
   fi
 fi
 
+if [ -n "$PREV" ] && [ "$PREV" != "$NEW" ]; then
+  bash "$MON/reload-grafana.sh" "$PREV" "$NEW" || echo "警告: Grafana の更新に失敗しました" >&2
+fi
+
 if [ -n "$REF" ]; then
   # 版を指定したときは、自動更新がすぐ main の先頭に戻してしまわないようにする
   skip_version "$(git -C "$APP_DIR" rev-parse "origin/$BRANCH")"
