@@ -316,6 +316,19 @@ python -m tbf.wickladder report    # 集計
 
 設定は `wickladder.toml`、サーバーでの常駐は `deploy/services/wickladder.service` (main に入れば起動し、Grafana に出る)。詳細は [docs/wickladder.md](docs/wickladder.md)。
 
+## Paradex の離した指値 + Binance のヘッジ (ペーパー)
+
+Paradex の無期限先物に Binance の値段から 5% 離した指値を置き、刺さったら Binance でヘッジして Paradex の指値で閉じます。
+いまは paper だけ (公開データで仮想売買。鍵不要)。live に切り替えられる形 (注文の出し先を差し替える) にしてありますが、live の注文はまだ作っていません。
+
+```bash
+uv run python -m tbf.pdxgap check     # 公開 API と WebSocket が読めるか (30 秒)
+uv run python -m tbf.pdxgap run       # 動かす (状態は data/pdxgap/。再起動しても続く)
+uv run python -m tbf.pdxgap report    # 集計
+```
+
+設定は `pdxgap.toml`。手元で動かす道具で、サーバーには置いていません。詳細と live に残っていることは [docs/pdxgap.md](docs/pdxgap.md)。
+
 ## 開発
 
 ```bash

@@ -1,0 +1,166 @@
+# Paradex の離した指値 + Binance のヘッジ (pdxgap)
+
+Paradex の無期限先物に、Binance の値段から 5% 離した指値を両側に置いておき、Paradex だけ値段が走って刺さったら、
+Binance で反対売買 (ヘッジ) して値段の差を持ち、Paradex が戻ったところで閉じます。
+**いまは paper だけです** (公開データで仮想売買。注文は出さない。鍵も不要)。**手元で動かす道具**で、サーバーには置いていません。
+live に切り替えられる形にしてあります (下の「live にするには」)。
+
+## 範囲の変化
+
+- 合意仕様 (`docs/strategy-reviews/sr-20261221-paradex-gap.md` の「合意仕様」) は **記録・再生・集計だけ** (調査リポジトリのスクリプト、
+  本体リポジトリは変えない) で、戦略は保留でした。
+- そのあと **オーナーの依頼** (「live に切り替えられるように paper を作っておきたい」) で、本体リポジトリに常駐の paper を足したのがこれです。
+  入口・出口・費用・取得の数え方は合意仕様の再生 (調査リポジトリの `pdx_gap_replay.py`) に合わせました。
+  合意仕様の「判定の決まり」(60 日・事例の数など) を満たしたわけではなく、採否の判断はこれとは別です。
+- Paradex の WebSocket の解読 (SBE バイナリ) と銘柄の対応は、調査リポジトリの `pdx_gap_record.mjs`・`pdx_gap_replay.py` から写しました。
+
+## 仕組み
+
+```
+ 対象: Paradex の perp のうち Binance の USDT perp に名前が対応する銘柄 (2026-12-21 で 72。BB は別物なので外す。
+       マークの比が 10% 以上ずれる組も自動で外す)
+ 入口: 5 秒ごとの格子 g で、g より前に受け取った Binance の最後の約定値 B から
+       買い B×0.95 (刻みで切り下げ)・売り B×1.05 (切り上げ) に、片側 10,000 USD
+ 刺さったら: その銘柄の入口を両側とも取り消す (約定の時刻から 500ms で効く)。閉じ終わるまでその銘柄は止める
+ ヘッジ: Paradex の持ち高と反対の持ち高になるよう、Binance で成行 (約定の時刻の 1 秒後)
+ 出口: 最初の約定の 1 秒後から、5 秒ごとに B ちょうどに反対向きの post-only の指値。閉じた分だけヘッジを解く
+ 24 時間で閉じきれない分: 印を付けて指値を続ける (設定で「Paradex の板を食って閉じる」にもできる)
+ 費用: Paradex maker 0.005% / taker 0.045%、Binance taker 0.05%、両側の資金調達
+```
+
+既定は合意仕様の主評価 (入口の取得割合 50%・出口 50%・片側 1 万ドル) です。戦略 (`tbf/pdxgap/strategy.py`) は注文を
+Broker (`tbf/pdxgap/broker.py`) にだけ頼みます。paper は `PaperBroker`、live は `LiveBroker` (未実装) で、戦略のコードは同じものが動きます。
+
+## paper の約定の決めごと
+
+| 項目 | 決めごと |
+|---|---|
+| 時計 | 遅れは取引所の約定の時刻 (createdAt) から測る。新しいデータは、入れる前に予定の用事 (置き直し・ヘッジ) をその受信時刻まで進めるので、ループが遅れても予定時刻より後の値は使わない |
+| 遅れ | 置く・置き直す・取り消すは 500ms 後に効く (その間の約定は入る)。ヘッジは約定の 1 秒後 |
+| 置き直し | 向き・値段・数量が同じなら出し直さない。同じ値段なら指値はそのままで数量だけ直す |
+| 取得 | Paradex の通常約定 (FILL) が自分の値段を厳密に通過した量 × 取得割合 (入口 `entry_fill_fraction`・出口 `exit_fill_fraction`、既定 0.5)。数量の刻みで切り下げ、指値の残りまで (部分約定あり) |
+| 先客 | 指値が効いた時点の RPI なしの板で、同じ側の同値・より良い値段の量 (`ahead_scope = "same_price"` なら同値だけ)。**記録するだけで取得からは引かない** (report に中央値を出す) |
+| 数えない約定 | RPI・清算・ブロックなど FILL 以外、同値、向きが逆、同じ約定 ID の 2 回目 |
+| 欠損中 | 約定のチャンネルが切れている間 (切断からつなぎ直しの購読が終わるまで) と、板が欠けている間 (連番の欠け・つなぎ直し直後) は、新規の約定を作らない。約定のチャンネルの欠損区間は `gaps.jsonl` に残す |
+| 全体の上限 | `max_open_usd` を約定のたびに見る。届いたら全銘柄の入口を取り消し、超える分の入口の約定は作らない (既定は実質上限なし。合意仕様には無い) |
+| post-only | 入口も出口も post-only。効く時点の板で即約定する値段なら置かずに次の 5 秒を待つ |
+| ヘッジ | 予定時刻までに受け取った Binance の反対側の最良気配。表示数量まではその値段、超えた分はその後 1 秒間の Binance の約定の最悪値 (印 `hedge_over_display`)。その間に約定が無ければ値段不明 (印 `hedge_price_unknown`。その取得は損益の通算から外して別に数える)。気配が無いか 5 秒より古ければ 1 秒後に取り直す |
+| 遅れて届いた約定 | 取り消し・約定で閉じた指値も 60 秒は覚えておき、約定の時刻が効いていた間なら数える (`late_fills`)。取得が閉じたあとに届いた出口の約定は数えない (`orphan_fills`)。どちらも数と額を report に出す |
+| 板を食う | `after_max_hold = "market"` のときだけ。RPI なしの板を、マーク ± `price_bands_width` の内側だけ食う (taker) |
+| Binance の資金調達 | premiumIndex を 60 秒ごとに取り、`nextFundingTime` が進んだら、**前に取った行**の `lastFundingRate` と mark、そのときのヘッジの量で精算する。前の行が 2 分より古い (止まっていた・取れなかった) と率が分からないので、精算の回数を数えて印 `bn_funding_rate_unknown` を付ける (損益には入れない) |
+
+## 使い方 (手元で)
+
+```bash
+uv sync
+uv run python -m tbf.pdxgap check               # 公開 API と WebSocket が読めるか (30 秒読む。状態は書かない)
+uv run python -m tbf.pdxgap run                 # 動かす (Ctrl-C で止める)
+uv run python -m tbf.pdxgap report --hours 24   # 集計
+uv run python -m tbf.pdxgap config              # 設定が読めるかだけ (通信しない)
+```
+
+ずっと動かすなら、別の端末か `nohup` で:
+
+```bash
+mkdir -p data/pdxgap && nohup uv run python -m tbf.pdxgap run > data/pdxgap/run.log 2>&1 &
+kill -TERM <pid>      # 止める (状態を書いてから終わる)
+```
+
+- 設定は `pdxgap.toml` (`--config` か `PDXGAP_CONFIG`)。run は起動のときに読むだけなので、書き換えたら再起動します。
+- 状態は `data/pdxgap/state.json` (`--state` か `PDXGAP_STATE`。`data/` は Git の管理外)。同じ場所に
+  `episodes.jsonl` (閉じ終わった取得 1 件 1 行)、`fills.jsonl` (約定 1 件 1 行。記録だけ)、`gaps.jsonl` (約定のチャンネルの欠損区間) を書きます。
+  同じ状態のファイルで 2 つ同時には動きません (`state.json.lock`)。
+- `--metrics-port <番号>` で `127.0.0.1:<番号>/metrics` に数字を出します (手元に Prometheus があれば)。
+- 受信の処理 (戦略の側) で例外が出たとき、つなぎ直せない状態が 10 分続いたときは、状態を書いてからプロセスごと止まります (終了コード 1)。
+  黙って止まったまま動き続けることはありません。
+
+止めても、持ち高・損益・資金調達は状態に残り、次の起動で続きから数えます。paper の指値は止めた時点で消え、起動して最初の 5 秒で置き直します。
+
+- 止まっている間の約定は数えません (見ていないので)。結果を待っていたヘッジは、起動したときに持ち高から出し直します (印 `restart_pending_hedge_dropped`)。
+- 閉じた取得は、状態に書いてから `episodes.jsonl` に足します。足す前に落ちたら、次の起動で足し直します (ID で二重に足さない。report も ID で重複を除く)。
+  `fills.jsonl` は約定のたびにすぐ足すので、状態を書く前に落ちた約定が `fills.jsonl` にだけ残ることはあります (集計には使っていません)。
+
+### 出てくる印
+
+| 印 | 意味 |
+|---|---|
+| `hedge_over_display` | ヘッジが Binance の最良気配の表示数量を超え、超えた分をその後 1 秒の約定の最悪値で評価した |
+| `hedge_price_unknown` | 超えた分を評価する約定が無かった。その取得は損益の通算から外す |
+| `hedge_retried` | Binance の気配が無くてヘッジを取り直した |
+| `max_hold` | `max_hold_hours` で閉じきれなかった |
+| `late_fill` | 取り消しが効いたあとに届いた約定を含む (約定の時刻は効いていた間) |
+| `trade_gap_while_open` | 持ち高がある間に約定のチャンネルが切れた (出口の約定を見落としたかもしれない) |
+| `pdx_funding_unknown_at_entry` | 刺さったときに Paradex の funding index がまだ来ていなかった (資金調達を少なめに数える) |
+| `bn_funding_rate_unknown` | Binance の精算の率が分からなかった (回数は `bn_funding_unknown`) |
+| `bn_funding_position_changed` | Binance の精算の前後でヘッジの量が変わった (精算の前に見た量で数える) |
+| `restarted` / `restart_pending_hedge_dropped` | 途中で再起動した / 結果を待っていたヘッジを出し直した |
+
+## 通信の量と決まり
+
+- Paradex WebSocket: 銘柄ごとに 4 購読 (約定・RPI なしの板・資金調達・マーク)。72 銘柄で 288 購読を 2 接続 (1 接続 200 まで)
+- Binance WebSocket: bookTicker と aggTrade を 1 接続ずつ。bookTicker は 1 秒に数千件来るので、行はそのまま 10 秒ぶん持って、使うときだけ読む
+- REST は直列: Paradex は 0.4 秒以上あける (銘柄一覧は起動と 1 時間ごと)。Binance fapi は 1 秒 1 回以下 (premiumIndex を 60 秒ごと、exchangeInfo を 1 時間ごと)
+- 切れたら 1 秒から倍々 (最大 60 秒) でつなぎ直す。60 秒何も来なければ切ってつなぎ直す。板の連番が欠けたら、その銘柄の板を購読し直す (10 秒に 1 回まで)
+- 約定のチャンネルの欠けは、切断とつなぎ直しで見ている。約定のメッセージの連番 (`seq`) が銘柄ごとに 1 ずつ増えるかは確かめていない
+  (2026-12-21 の 110 秒では全銘柄で約定 0 件だった) ので、連番では見ていない
+- 新しく出た銘柄は、再起動するまで足しません (ログに出ます)
+
+## live にするには
+
+いまの `mode = "live"` は起動を断ります (`config` も通りません)。作るのは `LiveBroker` (`tbf/pdxgap/broker.py`) で、
+`PaperBroker` と同じメソッドを持たせれば戦略はそのまま動きます。**鍵はこのリポジトリには書きません。**
+
+### 調べて分かったこと (2026-12-21、Paradex の公開の API 仕様 `GET /swagger/doc.json` と `GET /v1/system/config`)
+
+- **Paradex の注文**: `POST /v1/orders`。必須は `market`・`side`・`type`・`size`・`price`・`instruction`・`signature`・`signature_timestamp`。
+  `instruction` は `GTC` / `POST_ONLY` / `IOC` / `RPI`。`client_id` (64 文字まで) を付けられ、
+  `GET /v1/orders/by_client_id/{client_id}` で読み直せる。`signature` は「アカウントの Paradex の秘密鍵で署名した `[r,s]`」。
+  `recv_window` で古い注文を断らせられる。取り消しは `DELETE /v1/orders/{id}` か `.../by_client_id/{client_id}`、
+  置き直しは `PUT /v1/orders/{id}` (値段・数量の変更。これにも署名が要る)。一括の作成・取り消し (`/v1/orders/batch`) もある。
+- **Paradex の認証**: `POST /v1/auth` で JWT を取る。ヘッダーは `PARADEX-STARKNET-ACCOUNT`・`PARADEX-STARKNET-SIGNATURE`・
+  `PARADEX-TIMESTAMP`・`PARADEX-SIGNATURE-EXPIRATION`。アカウントは Starknet (Paradex 専用のチェーン
+  `PRIVATE_SN_PARACLEAR_MAINNET`) の上にあり、初回は `POST /v1/onboarding` が要る。サブキー (`/v1/account/keys/subkeys`) と
+  トークンの IP 制限 (allowlist) がある。
+- **書き込みが 5xx・時間切れのとき**: 仕様に「通ったかどうか分からない。`client_id` で読み直してから出し直す」とある。
+  → 二重発注を避けるため、`client_id` を注文ごとに決めて**送る前に**状態に書く (okxlimit と同じ考え方)。
+- **入金**: 担保は USDC。`system/config` の `bridged_tokens` に Ethereum の USDC のブリッジがある。
+- **値幅制限**: 銘柄ごとに `price_bands_width` (BTC は 0.05 = マーク ± 5%) がある。入口はマークから約 5% 離れるので、
+  入口の片側が値幅の外に出ることがある (2026-12-21 の check で BTC の売り側が +5.08%、80 秒の run で 45 回)。paper は置いて `entry_outside_band` を数える。
+- **Binance のヘッジ**: `POST /fapi/v1/order` (`type=MARKET`、`newClientOrderId` を付ける)。署名は HMAC-SHA256 なので標準ライブラリで書ける。
+  約定の結果は注文の応答 (`newOrderRespType=RESULT`) で取れる。
+
+### live で決める・作ること (paper では見えていない)
+
+- **値幅の外の指値**: 断られるのか、受け付けて置いたままになるのか未確認。断られるなら、入口をマーク ± `price_bands_width` の内側に
+  丸めるか、その側は置かないか、を決める。断られた回数を数え、断られ続ける銘柄は止める。
+- **Binance の最小注文額未満のヘッジの解消**: Binance には最小注文額 (`MIN_NOTIONAL`) がある。paper は数量の刻みだけで丸めていて、
+  最小額は見ていない。出口で少しずつ閉じると、解くヘッジが最小額に届かず残る。最小額に届くまで解かずにためるか、
+  `reduceOnly` の成行で丸ごと閉じるか (最小額の扱いが違うかは未確認)、を決める。持ち高が両方 0 にならないと取得が閉じない作りなので、残りの扱いが要る。
+- **`PUT` (置き直し) の並び順**: paper は同じ値段なら並び順を保つとみなしているが、Paradex の `PUT /v1/orders/{id}` で
+  値段・数量を変えたときに並び順が保たれるか (数量を減らすだけなら保たれる、などの決まり) は未確認。保たれないなら、同じ値段で数量だけ
+  変わるときは出し直さない (数量の差は持ち高の上限内で許す) 方がよい。
+- **取引所の確認を待つ状態管理**: paper は「出した → 500ms で効く」と決め打ちしている。live では、注文ごとに「送った (確認待ち)・
+  置かれた・一部約定・取り消し待ち・閉じた・断られた」を持ち、確認が来るまで同じ注文を出し直さない、取り消しの確認が来るまで
+  次の指値を出さない (両方が同時に効いて二重に約定しない)、時間切れなら `client_id` で読み直す、が要る。ヘッジも
+  `newClientOrderId` で同じように。状態は送る前に書く (落ちても二重に出さない)。
+- **Paradex の注文の署名の中身** (Starknet の型付きデータの形・ハッシュ (Poseidon / Pedersen)・Stark 曲線の ECDSA)。
+  標準ライブラリだけで書くか、`paradex-py` (Starknet のライブラリに依存) を足すか。足すなら `pyproject.toml` のコメントの手順
+  (`uv lock` と `requirements.txt` の書き出し) に従う。
+- **Paradex のプロの手数料** (文書は maker 0.005% / taker 0.045%、API の設定 `fee_config` は maker 0 / taker 0.02%)。
+- **約定の通知**: Paradex の非公開の WebSocket (`fills` / `orders`) の購読の仕方と、つなぎ直しで抜けた約定の読み直し (`GET /v1/fills`)。
+- **約定の取り消し (trade bust)** と取引の停止が、非公開のチャンネルにどう出るか (公開データでは見えない)。
+- **流量制限** (注文の作成・置き直しの 1 秒あたりの上限)。72 銘柄 × 両側を 5 秒ごとに置き直すと、値段が動けば 1 秒に 20〜30 件になる。
+- **要る資金**: Paradex の注文の証拠金 (置いているだけの指値に要るか・相殺されるか)、Binance の証拠金率 (鍵が要るので見ていない)。
+  片側 1 万 USD × 両側 × 72 銘柄の額面は 144 万 USD。live では `order_usd` と `max_open_usd` を人が決める。
+- **Binance の先物の口座が使えるか** (口座の種類・地域)、動かす場所から fapi に届くか (`docs/market-data.md` に 403 / 451 の例)。
+- 両取引所への入金の手順 (ブリッジ・送金の時間と費用)、USDC (Paradex) と USDT (Binance) の差。
+- 落ちたときの扱い: Paradex に指値が残ったまま落ちると、見ていない間に刺さってもヘッジされない。
+  起動したときに `GET /v1/orders` と `GET /v1/positions` で持ち高を読み直し、Binance の `positionRisk` と突き合わせる処理が要る。
+  止めるときに全部取り消す (`DELETE /v1/orders`)、落ちても取り消させる仕組み (dead man's switch) があるかも未確認。
+
+### live にする順番 (案)
+
+1. 上の未確認を人が確かめる (署名のやり方と依存、値幅の外、最小注文額、`PUT` の並び順)
+2. `LiveBroker` を書く: 注文ごとの状態 (確認待ちなど)・指値・取り消し・置き直し・成行 (Paradex)、成行 (Binance)、約定の受け取り、起動時の突き合わせ
+3. 最初は銘柄を 1〜2 に絞り (`markets = [...]`)、`order_usd` を最小注文額の近くに下げて試す
+4. `mode = "live"` は、人が明示的に決めたときだけ
