@@ -52,6 +52,21 @@ def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = 
     m("pdxgap_unrealized_pnl_usd", "閉じていない取得を、いまの値段で両方閉じたとしたら (手数料と滑りは入れない)", "gauge", upnl)
     m("pdxgap_episode_age_seconds", "最初の約定からの経過", "gauge", age)
     m("pdxgap_episode_flag", "閉じていない取得に付いた印 (max_hold = 持ちすぎ、hedge_over_display など)", "gauge", flagged)
+    t_ms = int(nowms)
+    gaps, ext = [], []
+    for mk in sorted(eng.markets):
+        for kind, v in eng.market_gaps(mk, t_ms).items():
+            gaps.append(({"market": mk, "kind": kind}, round(v, 2)))
+        for kind, v in eng.gap_extremes(mk, t_ms).items():
+            ext.append(({"market": mk, "dir": kind}, round(v, 2)))
+    m("pdxgap_market_gap_bps", "Paradex の最良買い (best_bid)・最良売り (best_ask)・最後の通常約定 (last_trade。1 分以内) の、"
+      "Binance の最後の約定値 (Paradex の単位) からの乖離 (bps。プラスは Paradex が上)", "gauge", gaps)
+    m("pdxgap_market_gap_max_bps", "直近 1 分の最大の乖離 (bps)。up = 最良買いか約定が Binance より上 (売りの指値の側)、"
+      "down = 最良売りか約定が下 (買いの指値の側、負の値)", "gauge", ext)
+    m("pdxgap_order_distance_bps", "置いている入口の指値まで、あとどれだけ動けば届くか (bps。買いは最良買いから、売りは最良売りから)", "gauge",
+      [({"market": mk, "side": side}, round(v, 2)) for mk, side, v in eng.order_distances(t_ms)])
+    m("pdxgap_gaps_total", "Paradex の約定のチャンネルが切れていた区間の数 (再起動しても続く)", "counter", [({}, t.gaps)])
+    m("pdxgap_excluded_episodes_total", "ヘッジの値段が分からず損益の通算から外した取得 (再起動しても続く)", "counter", [({}, t.excluded_unknown)])
     return out.text()
 
 

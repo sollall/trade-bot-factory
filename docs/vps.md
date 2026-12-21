@@ -101,7 +101,7 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 |---|---|
 | trade-bot-factory 本番 (live) | live の bot と、`mode = "live"` の okxlimit の指値。お金が動いているものだけ |
 | trade-bot-factory paper | paper の bot と、`mode = "paper"` の okxlimit の指値。パネルは本番と同じ |
-| trade-bot-factory 検証 (見るだけの道具) | 注文しない道具: wickladder・dexspike |
+| trade-bot-factory 検証 (見るだけの道具) | 注文しない道具: wickladder・dexspike・pdxgap (paper) |
 
 本番と paper のパネルは同じでなければなりません (テストが見ています)。直すときは `trade-bots.json` と `trade-bots-paper.json` の両方を直します。
 ページを分ける前のブックマーク (`/d/trade-bot-factory`) は、本番のページを開きます。
@@ -114,7 +114,7 @@ Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォ�
 
 bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
 Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
-送るのは `trade-bot*`・`okxlimit`・`delistwatch`・`wickladder`・`dexspike`・`arb-shadow` の unit だけです。
+送るのは `trade-bot*`・`okxlimit`・`delistwatch`・`wickladder`・`dexspike`・`pdxgap`・`arb-shadow` の unit だけです。
 
 1. 左のメニューの Explore → 上のデータソースを「Loki」にする
 2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)
