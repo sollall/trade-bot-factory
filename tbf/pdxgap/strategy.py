@@ -25,6 +25,7 @@ docs/strategy-reviews/sr-20261221-paradex-gap.md の「合意仕様」(入口・
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
@@ -38,6 +39,7 @@ ENTRY_BUY, ENTRY_SELL, EXIT = "entry_buy", "entry_sell", "exit"
 EXIT_AFTER_MS = 1000       # 最初の約定からこれだけ経ってから出口を置く (ヘッジが付くのを待つ)
 HEDGE_RETRY_MS = 1000
 FILLS_KEEP = 200           # 1 回の取得で残す約定の行数 (多すぎる分は数だけ)
+GAP_WINDOW_MS = 60_000     # 「直近 1 分の最大乖離」の窓 (Grafana 用。刺さらない間も Binance との差が見えるように)
 PREMIUM_FRESH_MS = 120_000  # Binance の精算を、前に取った行の率で数えてよい間隔 (これより空いたら率が分からない)
 
 
@@ -122,6 +124,8 @@ class Engine:
         self.outbox: list[dict] = []            # 閉じたが episodes.jsonl にまだ足していない取得
         self.written_ids: set[str] = set(written_ids or ())
         self.gap_since: dict[str, int] = {}     # 銘柄 -> 約定のチャンネルが切れた時刻
+        self.last_trade: dict[str, tuple[int, float]] = {}   # 銘柄 -> Paradex の最後の通常約定 (時刻, 値段)
+        self._gap_win: dict[str, deque] = {}    # 銘柄 -> (時刻, 上への乖離 bps, 下への乖離 bps) の並び
         self._seq = 0
         self._grid_started = False
         broker.bind(self.on_fill, self.on_hedge, self.on_reject, self.entry_room)
@@ -240,6 +244,7 @@ class Engine:
             self.counters.add("grid_full")
         for m, info in self.markets.items():
             ref = self.md.ref_price(info, g, self.cfg.max_ref_age_sec * 1000)
+            self._sample_gap(m, g, ref)
             ep = self.episodes.get(m)
             if ep is not None:
                 self._cancel_entries(m, g)
@@ -550,6 +555,11 @@ class Engine:
                 return d["m"]
         elif tid == sbe.TRADE:
             self.counters.add("pdx_trades")
+            if d["type"] == "FILL":
+                self.last_trade[d["m"]] = (d["created"], d["px"])
+                info = self.markets.get(d["m"])
+                if info is not None:
+                    self._sample_gap(d["m"], now, self.md.ref_price(info, now, self.cfg.max_ref_age_sec * 1000), trade_only=True)
             self.broker.on_pdx_trade(d["m"], d["created"], d["side"], d["px"], d["sz"], d["type"], d.get("id"))
         elif tid == sbe.SUMMARY:
             self.md.marks[d["m"]] = d["mark"]
@@ -564,6 +574,75 @@ class Engine:
     def on_bn_trade(self, sym: str, t: int, t_trade: int, px: float) -> None:
         self.advance(t)
         self.md.add_bn_trade(sym, t, t_trade, px)
+
+    # ---- Binance との差 (見るため。売買の判断には使わない)
+
+    def market_gaps(self, m: str, now: int) -> dict[str, float]:
+        """Paradex の最良買い・最良売り・最後の通常約定 (1 分以内) の、Binance の基準 (最後の約定値 × ratio) からの乖離 (bps)。
+        基準が古い・板が無いものは出さない"""
+        info = self.markets.get(m)
+        if info is None:
+            return {}
+        ref = self.md.ref_price(info, now, self.cfg.max_ref_age_sec * 1000)
+        if not ref:
+            return {}
+        out = {}
+        b = self.md.books.get(m)
+        if b is not None and b.ok:
+            bb, ba = b.best_bid(), b.best_ask()
+            if bb is not None:
+                out["best_bid"] = (bb / ref - 1) * 1e4
+            if ba is not None:
+                out["best_ask"] = (ba / ref - 1) * 1e4
+        lt = self.last_trade.get(m)
+        if lt is not None and now - lt[0] <= GAP_WINDOW_MS:
+            out["last_trade"] = (lt[1] / ref - 1) * 1e4
+        return out
+
+    def _sample_gap(self, m: str, now: int, ref: float | None, trade_only: bool = False) -> None:
+        if not ref:
+            return
+        g = self.market_gaps(m, now)
+        if trade_only:
+            g = {k: v for k, v in g.items() if k == "last_trade"}
+        # 上への乖離 = Paradex の買いか約定が Binance より上 (売りの指値に届く側)、下 = 売りか約定が下 (買いの指値に届く側)
+        ups = [v for k, v in g.items() if k in ("best_bid", "last_trade")]
+        downs = [v for k, v in g.items() if k in ("best_ask", "last_trade")]
+        if not ups and not downs:
+            return
+        w = self._gap_win.get(m)
+        if w is None:
+            w = self._gap_win[m] = deque()
+        w.append((now, max(ups) if ups else None, min(downs) if downs else None))
+        while w and w[0][0] < now - GAP_WINDOW_MS:
+            w.popleft()
+
+    def gap_extremes(self, m: str, now: int) -> dict[str, float]:
+        """直近 1 分の、上への最大の乖離 (up) と下への最大の乖離 (down、負の値) (bps)"""
+        w = [x for x in self._gap_win.get(m, ()) if x[0] >= now - GAP_WINDOW_MS]
+        out = {}
+        ups = [u for _, u, _ in w if u is not None]
+        downs = [d for _, _, d in w if d is not None]
+        if ups:
+            out["up"] = max(ups)
+        if downs:
+            out["down"] = min(downs)
+        return out
+
+    def order_distances(self, now: int) -> list[tuple[str, str, float]]:
+        """置いている入口の指値まで、Paradex の値段があとどれだけ動けば届くか (bps)。買いは最良買いから、売りは最良売りから"""
+        out = []
+        for o in self.broker.open_orders():
+            if not o["role"].startswith("entry"):
+                continue
+            b = self.md.books.get(o["market"])
+            if b is None or not b.ok:
+                continue
+            if o["side"] == BUY and b.best_bid():
+                out.append((o["market"], "buy", (b.best_bid() / o["price"] - 1) * 1e4))
+            elif o["side"] == SELL and b.best_ask():
+                out.append((o["market"], "sell", (o["price"] / b.best_ask() - 1) * 1e4))
+        return out
 
     # ---- 見るため
 

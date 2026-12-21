@@ -1,0 +1,61 @@
+# /etc/systemd/system/pdxgap.service
+# deploy/services/ にある unit は、deploy/setup-bot-server.sh が全部入れて起動する (main に入れば自動。docs/vps.md)。
+# Paradex の離した指値 + Binance のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/pdxgap.md
+# このサーバーで動かしたくなければ: sudo SERVICES_OFF="pdxgap" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh
+# 下の 2 行は setup-bot-server.sh が読む: Prometheus の見張り先にする番号と、入れ替える前のチェック (python の引数。venv の python で動く)
+# tbf-metrics-port: 8792
+# tbf-precheck: -m tbf.pdxgap config --config /opt/trade-bot-factory/pdxgap.toml
+[Unit]
+Description=trade-bot-factory pdxgap (Paradex gap limit orders + Binance hedge, paper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+# paper では何も要らない。無くても動く (ひな形は deploy/services/pdxgap.env)
+EnvironmentFile=-/etc/trade-bot/pdxgap.env
+# 設定と状態は repo の外に置く (repo の pdxgap.toml を書き換えると、git の自動更新とぶつかる)
+Environment=PDXGAP_CONFIG=/var/lib/trade-bot-pdxgap/pdxgap.toml
+Environment=PDXGAP_STATE=/var/lib/trade-bot-pdxgap/state.json
+# Grafana 用の数字を 127.0.0.1:8792/metrics に出す (上の tbf-metrics-port と同じ番号にする)
+Environment=PDXGAP_METRICS_PORT=8792
+# 初回だけ、repo のひな形を写す (あれば上書きしない)
+ExecStartPre=/bin/cp -n /opt/trade-bot-factory/pdxgap.toml /var/lib/trade-bot-pdxgap/pdxgap.toml
+# websockets を使うので venv の python で動かす (deploy/setup-bot-server.sh が requirements.txt を入れる)。/usr/bin/python3 では import できない
+ExecStart=/opt/trade-bot-venv/bin/python -m tbf.pdxgap run
+# 受信が死ぬ・10 分つなぎ直せないときは自分で止まる (状態は書いてから)。少し待って起こし直す
+Restart=always
+RestartSec=30
+# 止める合図で状態を書いてから終わる
+TimeoutStopSec=30
+
+# ---- サンドボックス: 乗っ取られても被害を広げない ----
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+StateDirectory=trade-bot-pdxgap
+StateDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

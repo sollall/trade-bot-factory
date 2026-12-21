@@ -615,3 +615,53 @@ def test_entry_outside_price_band_is_counted():
 def test_broker_is_paper_by_default():
     assert isinstance(make_broker(Config(), MarketData(), Scheduler()), PaperBroker)
     assert BUY == 1 and SELL == -1
+
+
+# ---- Grafana 用の数字 (Binance との差) とダッシュボード・常駐
+
+
+def test_gap_metrics_show_distance_from_binance_without_fills():
+    h = H()
+    h.start(bids=[(99.0, 1.0)], asks=[(101.5, 1.0)])
+    h.trade(700, "BUY", 102.0, 0.1)              # 指値に届かない通常約定 (Binance 100 より 200 bps 上)
+    text = metrics.render(h.eng, [], now=lambda: (T0 + 800) / 1000)
+    assert 'pdxgap_market_gap_bps{market="XYZ-USD-PERP",kind="best_bid"} -100.0' in text
+    assert 'pdxgap_market_gap_bps{market="XYZ-USD-PERP",kind="best_ask"} 150.0' in text
+    assert 'pdxgap_market_gap_bps{market="XYZ-USD-PERP",kind="last_trade"} 200.0' in text
+    assert 'pdxgap_market_gap_max_bps{market="XYZ-USD-PERP",dir="up"} 200.0' in text
+    assert 'pdxgap_market_gap_max_bps{market="XYZ-USD-PERP",dir="down"} 150.0' in text
+    # 買い 95.00 まで最良買い 99 から 421 bps、売り 105.00 まで最良売り 101.5 から 345 bps
+    assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="buy"} 421.05' in text
+    assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="sell"} 344.83' in text
+    # 1 分たつと最大は窓から抜ける (格子で取り直した分だけ残る)
+    h.bn(60_000, 100.0)
+    h.at(70_000)
+    later = metrics.render(h.eng, [], now=lambda: (T0 + 70_000) / 1000)
+    assert 'dir="up"} 200.0' not in later and 'kind="last_trade"' not in later
+
+
+def test_dashboard_and_alerts_use_existing_metrics():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots-research.json").read_text())
+    assert len({p["id"] for p in d["panels"]}) == len(d["panels"])
+    exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
+    exprs.append((root / "deploy/monitoring/prometheus/alerts.yml").read_text())
+    names = {n for e in exprs for n in re.findall(r"pdxgap_[a-z0-9_]+", e)}
+    src = (root / "tbf/pdxgap/metrics.py").read_text()
+    assert len(names) > 10 and all(f'"{n}"' in src for n in names), names
+    # できごとの名前もいま数えているもの
+    events = {e for x in exprs for e in re.findall(r"(?:broker|engine)_[a-z_]+", x)}
+    code = (root / "tbf/pdxgap/broker.py").read_text() + (root / "tbf/pdxgap/strategy.py").read_text()
+    assert events and all(f'"{e.split("_", 1)[1]}"' in code for e in events), events
+
+
+def test_service_uses_venv_python():
+    from pathlib import Path
+
+    unit = (Path(__file__).resolve().parent.parent / "deploy/services/pdxgap.service").read_text()
+    # websockets は venv にしか入っていない (/usr/bin/python3 では import できない)
+    assert "ExecStart=/opt/trade-bot-venv/bin/python -m tbf.pdxgap run" in unit
+    assert "# tbf-metrics-port: 8792" in unit and "Environment=PDXGAP_METRICS_PORT=8792" in unit
