@@ -143,3 +143,13 @@ groups:
         for: 10m
         annotations:
           summary: "dexspike が 10 分以上 OKX DEX から 1 秒足を取れていません"
+
+  - name: monpump
+    rules:
+      - alert: MonpumpStale
+        # プロセスは動いているのに 10 分記録が進まない (取得の失敗が続いている等。journalctl -u monpump-paper)
+        # プロセスごと止まったときは ServiceDown が出る
+        expr: (time() - monpump_poll_timestamp_seconds) > 600
+        for: 5m
+        annotations:
+          summary: "monpump の paper が 10 分以上一巡を記録していません"

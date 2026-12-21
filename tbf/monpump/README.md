@@ -32,5 +32,10 @@ sudo journalctl -u monpump-paper.service -n 30
 sudo -u tradebot /usr/bin/python3 -m tbf.monpump --status --state /var/lib/trade-bot-monpump-paper/paper.json
 ```
 
+Grafana では「trade-bot-factory 検証 (見るだけの道具)」のページの一番下に monpump の欄がある
+(評価額・損益・ドローダウン・監視中の銘柄と期限・保有中・最近の決済・ログ)。数字は `127.0.0.1:8792/metrics`
+(`--metrics-port`、`MONPUMP_METRICS_PORT`) に出し、保存済みの状態ファイルから作る。
+10 分記録が進まないと `MonpumpStale`、プロセスごと止まると `ServiceDown` の警告が出る。
+
 このサーバーでだけ止めるときは `sudo SERVICES_OFF="monpump-paper" bash deploy/setup-bot-server.sh`
 (ほかに止めているものがあれば並べる)。どのサーバーでも止めるなら unit を main から消す。保存済みの仮想ポジションは残る。

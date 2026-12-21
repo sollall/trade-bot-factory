@@ -5,6 +5,7 @@ import fcntl
 import json
 import logging
 import math
+import os
 import re
 import time
 import urllib.parse
@@ -246,7 +247,11 @@ class Runner:
             and self.book["used"].get(sym, -1) < tag
         )
         last = self.book.get("poll", {})
-        status = {"waiting": waiting, "errors": list(self.errors)}
+        status = {
+            "waiting": waiting,
+            "deadlines": {sym: self.tags[sym] + WINDOW for sym in waiting},
+            "errors": list(self.errors),
+        }
         if now - last.get("time", 0) >= MIN or any(
             last.get(k) != v for k, v in status.items()
         ):
@@ -314,6 +319,12 @@ def main():
     )
     parser.add_argument("--state", type=Path, default=Path("data/monpump/paper.json"))
     parser.add_argument("--capital", type=float, default=1000)
+    parser.add_argument(
+        "--metrics-port",
+        type=int,
+        default=int(os.environ.get("MONPUMP_METRICS_PORT") or 0),
+        help="127.0.0.1:<port>/metrics に Grafana 用の数字を出す (0 なら出さない)",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if not math.isfinite(args.capital) or args.capital <= 0:
@@ -329,6 +340,13 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         book = json.loads(path.read_text()) if path.exists() else initial(args.capital)
         runner = Runner(path, book)
+        if args.metrics_port:
+            from .metrics import serve
+
+            if not path.exists():
+                save(path, book)
+            serve(args.metrics_port, path)
+            logger.info("metrics on http://127.0.0.1:%d/metrics", args.metrics_port)
         while True:
             try:
                 runner.tick()

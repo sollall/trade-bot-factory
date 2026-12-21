@@ -227,6 +227,7 @@ def test_paper_cycle(monkeypatch, tmp_path):
     runner.tick()
     status = app.summary(json.loads(path.read_text()))
     assert status["waiting"] == ["AAA"]
+    assert json.loads(path.read_text())["poll"]["deadlines"] == {"AAA": WINDOW}
     assert status["errors"] == ["scan:AAA"]
     assert not status["stale"]
     monkeypatch.setattr(app, "now_ms", lambda: HOUR + 4 * MIN)
@@ -243,3 +244,59 @@ def test_status_offline(tmp_path, monkeypatch, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["mode"] == "paper" and report["positions"]["A"]["margin"] == 100
     assert path.read_bytes() == before
+
+
+def test_metrics_render_and_serve(tmp_path):
+    import re
+    import urllib.request
+
+    from tbf.monpump import metrics
+
+    b = opened()
+    update(b, "A", HOUR + MIN, 150, [[HOUR, 100, 160, 90, 150]], [])
+    enter(b, "B", 0, HOUR, HOUR, 50)
+    update(b, "B", HOUR + 2 * MIN, 20, [[HOUR, 50, 50, 20, 20]], [])
+    b["poll"] = {
+        "time": 5000,
+        "waiting": ["C"],
+        "deadlines": {"C": WINDOW},
+        "errors": ["scan:D"],
+    }
+    path = tmp_path / "paper.json"
+    app.save(path, b)
+    text = metrics.render(json.loads(path.read_text()))
+    assert "monpump_poll_timestamp_seconds 5.0" in text
+    assert 'monpump_watch_deadline_timestamp_seconds{symbol="C"}' in text
+    assert 'monpump_position_mark_price{symbol="A"} 150.0' in text
+    assert 'monpump_poll_error{source="scan:D"} 1' in text
+    assert "monpump_closed_trades 1.0" in text
+    assert re.search(
+        r'monpump_trade_close_timestamp_seconds\{[^}]*symbol="B"[^}]*reason="stop"',
+        text,
+    )
+
+    server = metrics.serve(0, path)
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as r:
+            assert r.read().decode() == text
+    finally:
+        server.shutdown()
+
+
+def test_dashboard_uses_existing_metrics():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    src = (root / "tbf/monpump/metrics.py").read_text()
+    page = (
+        root / "deploy/monitoring/grafana/dashboards/trade-bots-research.json"
+    ).read_text()
+    alerts = (root / "deploy/monitoring/prometheus/alerts.yml").read_text()
+    names = set(re.findall(r"monpump_[a-z_]+", page + alerts))
+    names = {n for n in names if not n.startswith("monpump_position_")}
+    assert len(names) > 8
+    assert all(f'"{n}"' in src for n in names), names
+    for key in ("entry", "mark", "stop", "peak"):
+        assert f"monpump_position_{key}_price" in page
