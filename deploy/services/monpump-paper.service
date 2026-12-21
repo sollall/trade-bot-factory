@@ -2,6 +2,7 @@
 # deploy/services/ にある unit は、deploy/setup-bot-server.sh が全部入れて起動する (main に入れば自動。docs/vps.md)。
 # 監視タグ後の初回ポンプを 2 倍ロングするペーパー運用。公開 API を読むだけで、注文は出さない。鍵も不要。中身は tbf/monpump/README.md
 # 下の行は setup-bot-server.sh が読む: 入れ替える前のチェック (python の引数。読み込めるかだけ見る)
+# tbf-metrics-port: 8793
 # tbf-precheck: -m tbf.monpump --help
 [Unit]
 Description=trade-bot-factory monpump (paper only)
@@ -12,7 +13,7 @@ Wants=network-online.target
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/usr/bin/python3 -m tbf.monpump --capital 1000 --state /var/lib/trade-bot-monpump-paper/paper.json
+ExecStart=/usr/bin/python3 -m tbf.monpump --capital 1000 --state /var/lib/trade-bot-monpump-paper/paper.json --metrics-port 8793
 Restart=always
 RestartSec=15
 StateDirectory=trade-bot-monpump-paper

@@ -27,9 +27,10 @@ def _mode(d: dict) -> str:
     return v["query"]
 
 
-def test_three_pages_with_distinct_ids_and_links():
-    assert len({d["uid"] for d in (LIVE, PAPER, RESEARCH)}) == 3 and len({d["title"] for d in (LIVE, PAPER, RESEARCH)}) == 3
-    for d in (LIVE, PAPER, RESEARCH):
+def test_pages_with_distinct_ids_and_links():
+    pages = (LIVE, PAPER, RESEARCH, json.loads((D / "services.json").read_text()))
+    assert len({d["uid"] for d in pages}) == len({d["title"] for d in pages}) == 4
+    for d in pages:
         # ページ同士は、同じタグのダッシュボードへのリンクで行き来する
         assert "trade-bot-factory" in d["tags"] and d["links"][0]["tags"] == ["trade-bot-factory"]
         ids = [p["id"] for p in d["panels"]]
@@ -79,3 +80,10 @@ def test_summary_includes_bots_before_first_tick():
     assert panel["gridPos"]["y"] + panel["gridPos"]["h"] <= min(
         p["gridPos"]["y"] for p in LIVE["panels"] if p["type"] == "timeseries"
     )
+
+
+def test_service_summary_discovers_workers_and_services():
+    page = json.loads((D / "services.json").read_text())
+    expr = _exprs(page)[0]
+    assert 'up{service!=""}' in expr
+    assert 'up{job=~"trade-bot-(paper|live)"}' in expr

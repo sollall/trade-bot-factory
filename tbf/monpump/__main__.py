@@ -1,6 +1,7 @@
 """Standalone Binance public-data paper runner. No authenticated endpoints."""
 
 import argparse
+import asyncio
 import fcntl
 import json
 import logging
@@ -12,6 +13,7 @@ import urllib.request
 from functools import lru_cache
 from pathlib import Path
 
+from tbf.promtext import Lines, serve
 from tbf.delistwatch.announce import (
     FUTURES_ONLY,
     SPOT_DELIST,
@@ -303,6 +305,51 @@ def summary(book):
     }
 
 
+def render_metrics(path, failures):
+    # save() が atomic replace したスナップショットだけを読む。
+    out = Lines()
+    labels = {"mode": "paper", "bot": "monpump"}
+    now = now_ms()
+
+    def gauge(name, value):
+        out.metric("tbf_bot_" + name, name, "gauge", [(labels, value)])
+
+    gauge("errors_1h", sum(n for stamp, n in failures if stamp > now - HOUR))
+    if path.exists():
+        book = json.loads(path.read_text())
+        stamp = book.get("poll", {}).get("time")
+        if stamp:
+            gauge("running", int(now - stamp <= 180_000))
+            gauge("updated_timestamp_seconds", stamp / 1000)
+        data = book["metrics"]
+        gauge("equity_usd", data["equity"])
+        gauge("capital_usd", book["capital"])
+        gauge("return_ratio", data["equity"] / book["capital"] - 1)
+        gauge("drawdown_ratio", -data["drawdown"])
+        out.metric("tbf_bot_position_qty", "Position size", "gauge", [
+            ({**labels, "instrument": sym}, pos["qty"]) for sym, pos in book["positions"].items()
+        ])
+    return out.text()
+
+
+async def run_monitored(runner, port):
+    failures = []
+    server = await serve(port, lambda: render_metrics(runner.path, failures))
+    async with server:
+        while True:
+            try:
+                await asyncio.to_thread(runner.tick)
+                errors = len(runner.errors)
+            except Exception:
+                logger.exception("cycle failed")
+                errors = len(runner.errors) + 1
+            now = now_ms()
+            failures[:] = [(t, n) for t, n in failures if t > now - HOUR]
+            if errors:
+                failures.append((now, errors))
+            await asyncio.sleep(5 if runner.book["positions"] else 10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_mutually_exclusive_group()
@@ -314,6 +361,7 @@ def main():
     )
     parser.add_argument("--state", type=Path, default=Path("data/monpump/paper.json"))
     parser.add_argument("--capital", type=float, default=1000)
+    parser.add_argument("--metrics-port", type=int, default=0)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if not math.isfinite(args.capital) or args.capital <= 0:
@@ -329,6 +377,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         book = json.loads(path.read_text()) if path.exists() else initial(args.capital)
         runner = Runner(path, book)
+        if args.metrics_port and not args.once:
+            return asyncio.run(run_monitored(runner, args.metrics_port))
         while True:
             try:
                 runner.tick()

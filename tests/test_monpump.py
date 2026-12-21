@@ -243,3 +243,20 @@ def test_status_offline(tmp_path, monkeypatch, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["mode"] == "paper" and report["positions"]["A"]["margin"] == 100
     assert path.read_bytes() == before
+
+
+def test_paper_metrics(tmp_path, monkeypatch):
+    path = tmp_path / "paper.json"
+    monkeypatch.setattr(app, "now_ms", lambda: 2 * HOUR)
+    labels = '{mode="paper",bot="monpump"}'
+    assert f"tbf_bot_errors_1h{labels} 0" in app.render_metrics(path, [])
+    book = opened()
+    book["poll"] = {"time": 2 * HOUR}
+    app.save(path, book)
+    text = app.render_metrics(path, [(HOUR, 5), (2 * HOUR, 2)])
+    assert f"tbf_bot_errors_1h{labels} 2" in text
+    assert f"tbf_bot_running{labels} 1" in text
+    assert f"tbf_bot_equity_usd{labels} {equity(book)}" in text
+    assert 'instrument="A"' in text
+    monkeypatch.setattr(app, "now_ms", lambda: 2 * HOUR + 181_000)
+    assert f"tbf_bot_running{labels} 0" in app.render_metrics(path, [])
