@@ -102,13 +102,14 @@ sudo docker compose -f docker-compose.vps.yml up -d
 ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (admin / 上のパスワード)
 ```
 
-ダッシュボードは 3 ページあり、最初から入っています (フォルダ「trade-bot-factory」。右上の「ページ」から行き来できます)。数字が出るまで 1〜2 分かかります。
+ダッシュボードは 4 ページあり、最初から入っています (フォルダ「trade-bot-factory」。右上の「ページ」から行き来できます)。数字が出るまで 1〜2 分かかります。
 
 | ページ | 出るもの |
 |---|---|
+| trade-bot-factory サービス一覧 | cron と全常駐サービスの収集成否、系列数、収集時間、鍵の設定状況（対応サービスのみ） |
 | trade-bot-factory 本番 (live) | live の bot と、`mode = "live"` の okxlimit の指値。お金が動いているものだけ |
-| trade-bot-factory paper | paper の bot と、`mode = "paper"` の okxlimit の指値。パネルは本番と同じ |
-| trade-bot-factory 検証 (見るだけの道具) | 注文しない道具: wickladder・dexspike・monpump-paper・pdxgap (paper) |
+| trade-bot-factory paper | paper の bot（monpump を含む）と、`mode = "paper"` の okxlimit の指値。パネルは本番と同じ |
+| trade-bot-factory 検証 (見るだけの道具) | 注文しない道具: wickladder・dexspike・pdxgap (paper) |
 
 本番と paper のパネルは同じでなければなりません (テストが見ています)。直すときは `trade-bots.json` と `trade-bots-paper.json` の両方を直します。
 ページを分ける前のブックマーク (`/d/trade-bot-factory`) は、本番のページを開きます。
@@ -384,3 +385,16 @@ sudo -u tradebot sqlite3 /var/lib/trade-bot-live/bot.sqlite ".backup /var/lib/tr
 
 `deploy/setup-server.sh` (アビトラ) と同じ `/opt/trade-bot-factory` を使います。どちらかのスクリプトで更新するとコードは両方変わり、
 再起動されるのは実行したスクリプトのサービスだけです。
+
+### 常駐サービスの共通メトリクス
+
+新しい unit に `# tbf-metrics-port: 番号` を書き、同じ番号の localhost で
+`/metrics` を公開します。Prometheus が付ける `up`・`scrape_samples_scraped`・
+`scrape_duration_seconds` でサービス一覧に自動追加されます。収集成功だけでは売買の正常性は分かりません。
+
+売買成績を出せる場合は cron と同じ `mode` と一意の `bot` ラベルで
+`tbf_bot_errors_1h`（0 件でも必須）、`tbf_bot_running`、`tbf_bot_equity_usd`、
+`tbf_bot_return_ratio`、`tbf_bot_drawdown_ratio`（下落幅を正の比率で表す）を出します。
+建玉は `tbf_bot_position_qty` に `instrument` を付けます。
+monpump は直近 180 秒に poll が完了していれば稼働中とし、エラー件数は起動後の直近 1 時間分です。
+日次リターンは未取得のため空欄です。

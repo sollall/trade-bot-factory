@@ -32,8 +32,8 @@ def test_unit_follows_the_rules(unit):
     assert not unit.stem.startswith("trade-bot")  # bot 本体の unit と紛れない名前にする
     assert "User=tradebot" in text and "NoNewPrivileges=true" in text
     port = header(unit, "tbf-metrics-port")
-    if port:
-        assert port.isdigit() and int(port) not in RESERVED_PORTS
+    assert port, "サービス一覧に必要な tbf-metrics-port がありません"
+    assert port.isdigit() and int(port) not in RESERVED_PORTS
     # 鍵のファイルを読む unit には、ひな形 (deploy/services/<名前>.env) が要る。無いと新しいサーバーで起動できない
     for env in re.findall(r"^EnvironmentFile=-?(\S+)$", text, re.M):
         assert env == f"/etc/trade-bot/{unit.stem}.env"
