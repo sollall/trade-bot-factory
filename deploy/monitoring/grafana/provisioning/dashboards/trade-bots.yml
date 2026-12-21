@@ -3,6 +3,7 @@ providers:
   - name: trade-bot-factory
     folder: trade-bot-factory
     type: file
+    updateIntervalSeconds: 30
     disableDeletion: true
     options:
       path: /var/lib/grafana/dashboards

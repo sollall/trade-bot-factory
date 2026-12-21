@@ -62,6 +62,13 @@ ssh -L 8787:127.0.0.1:8787 ubuntu@<サーバー>          # 手元から。http:
 
 ## Grafana で見る
 
+各 mode の bot 候補は、初回 tick 前にも全 bot が出す `tbf_bot_errors_1h` のラベルから取得します。
+選択期間にデータがあれば停止済みの bot も候補に残ります。
+自動更新で main が反映されると、Grafana はダッシュボード JSON を 30 秒ごとに確認します。
+開いた画面の候補やレイアウトが古い場合はページを再読み込みしてください。
+`grafana/provisioning/` の変更時は稼働中の Grafana を再起動し、
+`docker-compose.vps.yml` の変更時は Grafana コンテナを再作成します。
+
 資産・リターン・ドローダウン・持ち高などの推移をグラフで見るなら、同じサーバーに Grafana を置きます
 (`deploy/monitoring/docker-compose.vps.yml`)。bot の数字を 1 分ごとに集めて 90 日ぶん保存します。
 メモリは 2GB あると安心です (1GB だと bot と合わせてぎりぎり)。

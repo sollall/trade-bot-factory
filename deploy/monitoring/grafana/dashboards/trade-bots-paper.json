@@ -57,10 +57,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(tbf_bot_equity_usd{mode=~\"$mode\"}, bot)",
+          "query": "label_values(tbf_bot_errors_1h{mode=~\"$mode\"}, bot)",
           "refId": "bot"
         },
-        "definition": "label_values(tbf_bot_equity_usd{mode=~\"$mode\"}, bot)",
+        "definition": "label_values(tbf_bot_errors_1h{mode=~\"$mode\"}, bot)",
         "includeAll": true,
         "multi": true,
         "current": {

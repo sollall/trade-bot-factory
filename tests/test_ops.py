@@ -55,6 +55,8 @@ async def test_metrics():
     db = make_db()
     app = make_app([carry_bot()], db)
     assert (await app.handle("GET", "https://w/metrics", {}, now=NOW)).status == 401
+    before = await app.handle("GET", "https://w/metrics", {"Authorization": "Bearer t"}, now=NOW)
+    assert 'tbf_bot_errors_1h{mode="paper",bot="carry"} 0' in before.body
     await app.scheduled("* * * * *", NOW)
     res = await app.handle("GET", "https://w/metrics", {"Authorization": "Bearer t"}, now=NOW + 5000)
     assert res.status == 200 and res.content_type.startswith("text/plain")
