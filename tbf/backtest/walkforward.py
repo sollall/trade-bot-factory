@@ -65,7 +65,7 @@ def make_folds(start: int, end: int, train_ms: int, test_ms: int) -> list[tuple[
 
 
 def chain(bot: Bot, parts: Sequence[BacktestResult]) -> BacktestResult:
-    """検証期間の結果を、資金を引き継いだものとしてつなぐ (各期間は同じ初期資金で走らせている)"""
+    """検証期間の結果を、資金を引き継いだものとしてつなぐ (各期間の開始資産で割ってからつなぐ)"""
     equity: list[EquityPoint] = []
     fills: list[Fill] = []
     events = []
@@ -76,7 +76,10 @@ def chain(bot: Bot, parts: Sequence[BacktestResult]) -> BacktestResult:
     for r in parts:
         if len(r.equity) < 2:
             continue
-        k = capital / bot.capital
+        start = r.equity[0].equity
+        if start <= 0:
+            raise ValueError(f"検証期間の開始資産が 0 以下です ({start})")
+        k = capital / start
         pts = [EquityPoint(p.time, p.equity * k) for p in r.equity]
         equity.extend(pts if not equity else pts[1:])
         fills.extend(r.fills)

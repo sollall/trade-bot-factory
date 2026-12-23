@@ -9,7 +9,7 @@ from tbf.backtest.__main__ import main as backtest_main
 from tbf.backtest.engine import backtest_async
 from tbf.backtest.sweep import configure, parse_grid, score
 from tbf.backtest.walkforward import DAY, chain, make_folds, walk_forward
-from tbf.core.types import HOUR, Candle
+from tbf.core.types import HOUR, Candle, FundingPoint
 
 import sample_bots
 
@@ -135,3 +135,86 @@ async def test_cli_walk_forward_from_cache(tmp_path, capsys, monkeypatch):
 async def test_cli_rejects_walk_forward_without_sweep():
     with pytest.raises(SystemExit):
         await backtest_main(["--bot", "sma_cross", "--walk-forward", "60:30"])
+
+
+# --- chain() は各期間の開始資産で割ってからつなぐ (候補の capital が bot と違っても成績が変わらない) ---
+
+
+async def test_chain_normalizes_each_fold_by_its_start_equity():
+    up = daily([100, 100, 110, 110])  # +10%
+    a = await backtest_async(long_or_flat(capital=500, params={"side": 1}), {"X": up})
+    b = await backtest_async(long_or_flat(capital=2000, params={"side": 1}), {"X": up})
+    for parts in ([a, b], [b, a]):
+        c = chain(long_or_flat(), parts)
+        assert c.equity[0].equity == 1000
+        assert c.metrics.total_return == pytest.approx(0.21)
+
+
+async def test_chain_flat_folds_with_different_capital_stay_flat():
+    flat = daily([100, 101, 99, 100])
+    parts = [await backtest_async(long_or_flat(capital=cap), {"X": flat}) for cap in (500, 2000, 1000, 7000)]
+    c = chain(long_or_flat(), parts)
+    assert all(p.equity == pytest.approx(1000) for p in c.equity)
+    assert c.metrics.max_drawdown == pytest.approx(0)
+
+
+async def test_chain_fees_do_not_depend_on_fold_capital():
+    fees = Fees(0.001, 5)
+    a_bars, b_bars = daily([100, 100, 110, 105]), daily([200, 200, 190, 220])
+
+    def run(cap, bars):
+        return backtest_async(long_or_flat(capital=cap, fees=fees, params={"side": 1}), {"X": bars})
+
+    mixed = chain(long_or_flat(fees=fees), [await run(500, a_bars), await run(2000, b_bars)])
+    same = chain(long_or_flat(fees=fees), [await run(1000, a_bars), await run(1000, b_bars)])
+    assert mixed.fees > 0
+    assert mixed.fees == pytest.approx(same.fees)
+    assert mixed.equity[-1].equity == pytest.approx(same.equity[-1].equity)
+
+
+async def test_walk_forward_capital_candidates_match_same_capital():
+    closes = [100 * 1.015**i for i in range(120)] + [100 * 1.015**119 * 0.99**i for i in range(1, 121)]
+    bars = {"X": daily(closes)}
+    bot = long_or_flat(fees=Fees(0.001, 5), params={"side": 1})
+    base = await walk_forward(bot, bars, {}, [{"side": 1}, {"side": 1}], 60, 30, objective="return")
+    for combos in (parse_grid(["capital=500,2000"]), parse_grid(["capital=2000,500"])):
+        res = await walk_forward(bot, bars, {}, combos, 60, 30, objective="return")
+        assert res.oos.equity[0].equity == 1000
+        assert res.oos.metrics.total_return == pytest.approx(base.oos.metrics.total_return)
+        assert [p.equity for p in res.oos.equity] == pytest.approx([p.equity for p in base.oos.equity])
+        assert res.oos.fees == pytest.approx(base.oos.fees)
+
+
+async def test_chain_carry_compounds_fold_multipliers():
+    hours = 200
+    bars = [Candle(T0 + i * HOUR, 3000, 3001, 2999, 3000 + (i % 7) - 3) for i in range(hours)]
+    rates = [0.00003 if (i // 50) % 2 == 0 else -0.00001 for i in range(hours)]
+    funding = {"perp": [FundingPoint(T0 + (i + 1) * HOUR, r, 0.0) for i, r in enumerate(rates)]}
+    data = {"spot": bars, "perp": bars}
+    bot = sample_bots.carry.with_params(lookback_hours=8, entry_apr=5, exit_apr=0, min_hold_hours=4)
+    windows = [(T0 + 24 * HOUR, T0 + 112 * HOUR), (T0 + 112 * HOUR, T0 + 200 * HOUR)]
+    parts = [
+        await backtest_async(configure(bot, {"capital": cap}), data, funding, trade_from=s, trade_until=e)
+        for cap, (s, e) in zip((500, 5000), windows)
+    ]
+    assert [p.equity[0].equity for p in parts] == [500, 5000]
+    assert all(p.funding_income != 0 and p.transfer_costs > 0 for p in parts)
+    mult = [p.equity[-1].equity / p.equity[0].equity for p in parts]
+    c = chain(bot, parts)
+    assert c.equity[0].equity == bot.capital
+    assert c.equity[-1].equity == pytest.approx(bot.capital * mult[0] * mult[1])
+    k = [bot.capital / 500, bot.capital * mult[0] / 5000]
+    assert c.funding_income == pytest.approx(parts[0].funding_income * k[0] + parts[1].funding_income * k[1])
+    assert c.transfer_costs == pytest.approx(parts[0].transfer_costs * k[0] + parts[1].transfer_costs * k[1])
+
+
+def test_chain_rejects_non_positive_start_equity():
+    from tbf.backtest.engine import BacktestResult
+    from tbf.core.metrics import compute_metrics
+    from tbf.core.portfolio import Portfolio
+    from tbf.core.types import EquityPoint
+
+    eq = [EquityPoint(0, 0.0), EquityPoint(DAY, 10.0)]
+    bad = BacktestResult("x", compute_metrics(eq, []), eq, [], None, Portfolio())
+    with pytest.raises(ValueError, match="開始資産"):
+        chain(long_or_flat(), [bad])
