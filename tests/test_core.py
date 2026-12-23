@@ -149,7 +149,7 @@ def test_sample_bots_load():
     from tbf.registry import load_all
 
     ids = {b.id for b in load_all()}
-    assert {"sma_cross", "rsi_reversion", "btc_carry_breaker"} <= ids
+    assert {"btc_vol_breakout", "btc_carry_breaker"} <= ids
 
 
 def test_backtest_resumes_after_daily_loss_halt():

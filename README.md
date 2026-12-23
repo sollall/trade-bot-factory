@@ -211,11 +211,11 @@ JPY 建てで `tbf/market/` に取り込みがないこと、Binance は地域�
 
 ```bash
 uv sync                                                     # 初回のみ (テスト用の pytest を入れる。本体は依存なし)
-python -m tbf.backtest --bot sma_cross --from 2025-01-01 --to 2025-07-01
-python -m tbf.backtest --bot sma_cross,rsi_reversion --days 180               # 同じ期間で並べて比較
-python -m tbf.backtest --bot sma_cross --param fast=20 --param slow=100        # パラメータ上書き
-python -m tbf.backtest --bot sma_cross --sweep fast=5,10,20 --sweep slow=50,100   # 総当たり
-python -m tbf.backtest --bot sma_cross --csv ./data.csv                        # 手持ちデータ (1 銘柄 bot のみ)
+python -m tbf.backtest --bot btc_vol_breakout --from 2025-01-01 --to 2025-07-01
+python -m tbf.backtest --bot btc_vol_breakout,btc_trend_funding_throttle --days 180   # 同じ期間で並べて比較
+python -m tbf.backtest --bot btc_vol_breakout --param entry_n=55 --param exit_n=20        # パラメータ上書き
+python -m tbf.backtest --bot btc_vol_breakout --sweep entry_n=20,40,55 --sweep exit_n=10,20   # 総当たり
+python -m tbf.backtest --bot btc_vol_breakout --csv ./data.csv                        # 手持ちデータ (1 銘柄 bot のみ)
 ```
 
 - 過去データは Binance (現物の足) と Hyperliquid (先物の足・ファンディング) の公開 API から取得し `data/` にキャッシュ。
@@ -234,12 +234,12 @@ python -m tbf.backtest --bot sma_cross --csv ./data.csv                        #
 ウォークフォワード検証は、どの時点でも **その先の答えを見ずに** 設定を選んだときの成績を出します。
 
 ```bash
-python -m tbf.backtest --bot sma_cross --days 200 \
-    --sweep fast=5,10,20 --sweep slow=50,100 \
-    --walk-forward 60:20 --objective sharpe
+python -m tbf.backtest --bot btc_vol_breakout --days 1000 \
+    --sweep entry_n=20,40,55 --sweep exit_n=10,20 \
+    --walk-forward 365:90 --objective sharpe
 ```
 
-1. 期間を「学習 60 日 + 検証 20 日」の窓に分け、20 日ずつずらす
+1. 期間を「学習 365 日 + 検証 90 日」の窓に分け、90 日ずつずらす
 2. 各窓で、学習期間に全組み合わせを試して `--objective` (`sharpe` / `return` / `calmar`) が最も良い設定を選ぶ
 3. 選んだ設定で続く検証期間を走らせ、検証期間の成績を資金を引き継いでつなぐ (OOS)
 

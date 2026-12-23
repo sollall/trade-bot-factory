@@ -1,9 +1,11 @@
 """
 テスト用の見本 bot (bots/ には置かない = デプロイされない)。
-現物ロング + 先物ショートのファンディング裁定。複数銘柄・ファンディング・--sweep / --walk-forward の検証に使う。
+- carry / hedged: 現物ロング + 先物ショートのファンディング裁定。複数銘柄・ファンディング・--sweep / --walk-forward の検証に使う
+- sma: 現物 1 銘柄 (価格は Coinbase)。価格の取得元のチェックの検証に使う
 """
 
 from tbf import Bot, Context, Decision, Risk, perp, spot
+from tbf.core import indicators as ind
 
 INSTRUMENTS = {
     "spot": spot("ETHUSDT", price_source=("coinbase", "ETH-USD")),
@@ -57,4 +59,24 @@ hedged = Bot(
     leverage=3,
     risk=Risk(max_drawdown=0.1),
     strategy=hedged_strategy,
+)
+
+
+def sma_strategy(ctx: Context):
+    """短期 SMA が長期 SMA を上回っている間ロング"""
+    fast, slow = (ind.sma(ctx.closes, ctx.params[k]) for k in ("fast", "slow"))
+    if fast is None or slow is None:
+        return None
+    return 1 if fast > slow else 0
+
+
+sma = Bot(
+    id="sample_sma",
+    instruments={"BTCUSDT": spot("BTCUSDT", price_source=("coinbase", "BTC-USD"))},
+    timeframe="1h",
+    lookback=60,
+    capital=1000,
+    risk=Risk(max_drawdown=None),
+    params={"fast": 10, "slow": 50},
+    strategy=sma_strategy,
 )
