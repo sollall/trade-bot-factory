@@ -45,8 +45,8 @@ def test_breaker_opens_below_minus_25_and_restores_at_minus_10(bot_id):
     # 建てる -> 遮断で畳む -> 回復して建て直す
     assert [e.kind for e in moves] == ["enter", "exit", "enter"]
     # 畳む / 建て直す時刻が閾値どおりであること。-40% が 72 時間平均を -25% 未満に押し下げるのは
-    # 49 時間目、0% が -10% 以上に戻すのは 54 時間目。どちらも閾値から一意に決まる。
-    assert [(e.time - T0) // HOUR for e in moves[1:]] == [100 + 49, 200 + 54]
+    # 49 時間目。Worker には判断時刻ちょうどの 1 件が見えず、窓に入るのは 71 件。0% が -10% 以上に戻すのは 55 時間目。
+    assert [(e.time - T0) // HOUR for e in moves[1:]] == [100 + 49, 200 + 55]
     assert r.final.holdings["perp"].qty != 0  # 最後は建っている (= 復帰した)
     assert r.count("liquidation") == 0
 
