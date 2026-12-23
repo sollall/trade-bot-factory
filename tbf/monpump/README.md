@@ -34,3 +34,9 @@ sudo -u tradebot /usr/bin/python3 -m tbf.monpump --status --state /var/lib/trade
 
 このサーバーでだけ止めるときは `sudo SERVICES_OFF="monpump-paper" bash deploy/setup-bot-server.sh`
 (ほかに止めているものがあれば並べる)。どのサーバーでも止めるなら unit を main から消す。保存済みの仮想ポジションは残る。
+
+## Grafana で見る
+
+「trade-bot-factory monpump (paper)」のページに、監視対象 (タグの日時・残り)、保有の明細 (建値・現在値・逆指値・含み損益)、
+資産、決済の成績、ログが出る。数字は `--metrics-port` の `/metrics` に `monpump_*` として出す (`metrics.py`。保存済みの口座を読むだけ)。
+監視対象の「タグが付いた日時」「残り」は、この版で動き出したあとの記録から出る。

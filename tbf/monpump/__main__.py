@@ -24,6 +24,7 @@ from tbf.delistwatch.announce import (
     regex_verdict,
 )
 
+from .metrics import detail
 from .strategy import (
     HOUR,
     MIN,
@@ -248,7 +249,11 @@ class Runner:
             and self.book["used"].get(sym, -1) < tag
         )
         last = self.book.get("poll", {})
-        status = {"waiting": waiting, "errors": list(self.errors)}
+        status = {
+            "waiting": waiting,
+            "tags": {sym: self.tags[sym] for sym in waiting},
+            "errors": list(self.errors),
+        }
         if now - last.get("time", 0) >= MIN or any(
             last.get(k) != v for k, v in status.items()
         ):
@@ -329,6 +334,7 @@ def render_metrics(path, failures):
         out.metric("tbf_bot_position_qty", "Position size", "gauge", [
             ({**labels, "instrument": sym}, pos["qty"]) for sym, pos in book["positions"].items()
         ])
+        detail(out, book, now)
     return out.text()
 
 

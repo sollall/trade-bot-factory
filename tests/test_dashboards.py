@@ -87,3 +87,22 @@ def test_service_summary_discovers_workers_and_services():
     expr = _exprs(page)[0]
     assert 'up{service!=""}' in expr
     assert 'up{job=~"trade-bot-(paper|live)"}' in expr
+
+
+def test_monpump_page_uses_metrics_that_exist(tmp_path):
+    from tbf.monpump import __main__ as app
+    from tbf.monpump.strategy import enter, initial
+
+    page = json.loads((D / "monpump.json").read_text())
+    assert page["uid"] == "trade-bot-factory-monpump"
+    assert "trade-bot-factory" in page["tags"] and page["links"][0]["tags"] == ["trade-bot-factory"]
+    ids = [p["id"] for p in page["panels"]]
+    assert len(ids) == len(set(ids))
+    book = initial(1000)
+    enter(book, "A", 0, 1, 1, 100)
+    book["poll"] = {"time": 1, "waiting": ["B"], "tags": {"B": 0}, "errors": ["scan:B"]}
+    app.save(tmp_path / "paper.json", book)
+    text = app.render_metrics(tmp_path / "paper.json", [])
+    names = {n for e in _exprs(page) for n in re.findall(r"\b(?:monpump|tbf_bot)_[a-z0-9_]+", e)}
+    assert len(names) > 15 and all(f"\n{n}{{" in text or f"\n{n} " in text for n in names), names
+    assert all('unit="monpump-paper.service"' in e for e in _log_exprs(page))

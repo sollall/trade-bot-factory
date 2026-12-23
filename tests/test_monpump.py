@@ -260,3 +260,34 @@ def test_paper_metrics(tmp_path, monkeypatch):
     assert 'instrument="A"' in text
     monkeypatch.setattr(app, "now_ms", lambda: 2 * HOUR + 181_000)
     assert f"tbf_bot_running{labels} 0" in app.render_metrics(path, [])
+
+
+def test_detail_metrics(tmp_path, monkeypatch):
+    path = tmp_path / "paper.json"
+    monkeypatch.setattr(app, "now_ms", lambda: 2 * HOUR)
+    book = opened()
+    book["poll"] = {"time": 2 * HOUR - MIN, "waiting": ["B", "OLD"], "tags": {"B": 0}, "errors": ["scan:B"]}
+    book["history"].append({"action": "stop", "symbol": "Z", "pnl": -5})
+    app.save(path, book)
+    rows = dict(
+        line.rsplit(" ", 1) for line in app.render_metrics(path, []).splitlines() if line[0] != "#"
+    )
+    assert float(rows["monpump_poll_age_seconds"]) == 60
+    assert float(rows["monpump_waiting"]) == 2 and 'monpump_watch{symbol="OLD"}' in rows
+    assert float(rows['monpump_watch_until_seconds{symbol="B"}']) == WINDOW / 1000
+    assert 'monpump_watch_until_seconds{symbol="OLD"}' not in rows
+    assert rows['monpump_error{kind="scan:B"}'] == "1"
+    assert float(rows['monpump_position_stop_price{symbol="A"}']) == 85
+    assert float(rows['monpump_position_margin_usd{symbol="A"}']) == 100
+    assert float(rows["monpump_pnl_usd"]) == pytest.approx(equity(book) - 1000)
+    assert float(rows["monpump_realized_pnl_usd"]) == -5
+
+
+def test_tick_saves_tag_times(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "now_ms", lambda: HOUR + 500)
+    monkeypatch.setattr(app, "delists", lambda since: ({}, {}))
+    monkeypatch.setattr(app, "watch", lambda now, errors=None: {"AAA": 7})
+    monkeypatch.setattr(app, "api", lambda *a, **kw: [])
+    path = tmp_path / "paper.json"
+    app.Runner(path, initial(1000)).tick()
+    assert json.loads(path.read_text())["poll"]["tags"] == {"AAA": 7}
