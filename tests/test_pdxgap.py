@@ -645,7 +645,7 @@ def test_dashboard_and_alerts_use_existing_metrics():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots-research.json").read_text())
+    d = json.loads((root / "deploy/monitoring/grafana/dashboards/pdxgap.json").read_text())
     assert len({p["id"] for p in d["panels"]}) == len(d["panels"])
     exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
     exprs.append((root / "deploy/monitoring/prometheus/alerts.yml").read_text())

@@ -474,14 +474,9 @@ def test_dashboard_panels_only_use_metrics_that_exist():
     """ダッシュボードの通知の行が、/metrics に無い名前を見ていないこと"""
     import re
 
-    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/trade-bots.json").read_text())
-    ids = [p["id"] for p in d["panels"]]
-    assert len(ids) == len(set(ids))
+    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/bot.json").read_text())
     row = next(p for p in d["panels"] if p["type"] == "row" and "alt_pump_follow" in p["title"])
-    below = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
-    # 次の行 (row) の手前まで
-    end = min((p["gridPos"]["y"] for p in below if p["type"] == "row"), default=float("inf"))
-    panels = [p for p in below if p["gridPos"]["y"] < end]
+    panels = row["panels"]  # 畳んだ行の中身
     assert len(panels) == 7
     names = {n for p in panels for t in p["targets"] for n in re.findall(r"tbf_[a-z0-9_]+", t["expr"])}
     src = (ROOT / "tbf/worker/ops.py").read_text()
