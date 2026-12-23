@@ -1,12 +1,12 @@
 """
 ローカルバックテスト
-  python -m tbf.backtest --bot sma_cross --from 2025-01-01 --to 2025-07-01
-  python -m tbf.backtest --bot sma_cross,rsi_reversion --days 180                 # 同じ期間で並べて比較
-  python -m tbf.backtest --bot sma_cross --param fast=20 --param slow=100
-  python -m tbf.backtest --bot sma_cross --sweep fast=5,10,20 --sweep slow=50,100
-  python -m tbf.backtest --bot sma_cross --csv ./my-data.csv                       # 1 銘柄 bot のみ
-  python -m tbf.backtest --bot sma_cross --days 200 --sweep fast=5,10,20 \
-      --walk-forward 90:30 --objective sharpe                                     # ウォークフォワード検証
+  python -m tbf.backtest --bot btc_vol_breakout --from 2025-01-01 --to 2025-07-01
+  python -m tbf.backtest --bot btc_vol_breakout,btc_trend_funding_throttle --days 180   # 同じ期間で並べて比較
+  python -m tbf.backtest --bot btc_vol_breakout --param entry_n=55 --param exit_n=20
+  python -m tbf.backtest --bot btc_vol_breakout --sweep entry_n=20,40,55 --sweep exit_n=10,20
+  python -m tbf.backtest --bot btc_vol_breakout --csv ./my-data.csv                       # 1 銘柄 bot のみ
+  python -m tbf.backtest --bot btc_vol_breakout --days 1000 --sweep entry_n=20,40,55 \
+      --walk-forward 365:90 --objective sharpe                                     # ウォークフォワード検証
 --param / --sweep のキーは戦略の params か、bot の設定 (leverage, capital, rebalance_band,
 transfer_fee_usd, rebalance_threshold, cash_buffer) のどちらでもよい。
 銘柄の執行の前提も instruments.<別名>.<venue|order_type|unfilled> で差し替えられる:
