@@ -112,14 +112,14 @@ DB (sqlite) をバックアップから戻すと、その後の約定記録も�
 - 1 回ごとの値は上下にばらつくので、**30 日の平均** を見ます。0 付近なら遅れは効いていません。
   手数料 1 回分 (Binance 現物 10bps) に近い・超えるなら、毎分より速く動かす仕組みを検討する目安です
   (Prometheus のアラート `ExecutionGapHigh`)
-- 見る場所: `/api/bots` の `execution`、日次レポート、Grafana の「足の確定から発注まで」「約定価格 対 バックテストの想定」
+- 見る場所: `/api/bots` の `execution`、日次レポート、Grafana の「足の確定から発注まで」「約定価格とバックテストの想定の差」(「Bot 個別」のページ)
 
 ## Grafana (`deploy/monitoring/`)
 
 Prometheus (収集・保存) + Grafana (ダッシュボード) を bot と同じサーバーに docker compose で置きます。
 手順は [vps.md](vps.md) の「Grafana で見る」。どちらも `127.0.0.1` にだけ公開します。
 
-- Grafana: ダッシュボードが 3 ページ (本番 / paper / 検証) 自動で入る (`docs/vps.md`)。
+- Grafana: ダッシュボードが自動で入る (一覧・bot 個別・道具ごと・監視の状態。`docs/vps.md`)。
   資産・リターン・ドローダウン・持ち高・連敗数・停止中の bot・エラー・管理外の持ち高・tick の遅れ・動いている build
   - いちばん下の行「外からの通知で動く bot」: 届いた通知 (件数・最後からの経過・一覧)、見張り中の銘柄と見た日足の本数、
     買わなかった理由。出どころは `/metrics` の `tbf_bot_signals_24h`・`tbf_signal_timestamp_seconds`・

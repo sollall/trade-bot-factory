@@ -84,7 +84,7 @@ cd /opt/trade-bot-factory && sudo -u tradebot python3 -m tbf.wickladder report -
 
 ### Grafana で見る
 
-`127.0.0.1:8790/metrics` に数字を出し、ダッシュボードの「wickladder」の段に出ます。上の「wickladder の組」で組を絞れます。
+`127.0.0.1:8790/metrics` に数字を出し、Grafana の「wickladder」のページに出ます。上の「wickladder の組」で組を絞れます。
 
 - 動いているか、チェーンを最後に読んでからの経過、回収待ちの数、エラー
 - 置き方ごとの損益の累計 (プールに置く指値 / 残る型。ガス代の見積もりを引いた後)

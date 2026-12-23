@@ -1,8 +1,9 @@
 {
   "uid": "trade-bot-factory-monpump",
-  "title": "trade-bot-factory monpump (paper)",
+  "title": "monpump (paper)",
+  "description": "",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 4,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -13,10 +14,109 @@
   "tags": [
     "trade-bot-factory"
   ],
-  "templating": {
+  "graphTooltip": 1,
+  "annotations": {
     "list": []
   },
-  "annotations": {
+  "links": [
+    {
+      "type": "link",
+      "title": "一覧",
+      "url": "/d/trade-bot-factory",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "bot",
+      "url": "/d/trade-bot-factory-paper",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "monpump",
+      "url": "/d/trade-bot-factory-monpump",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "okxlimit",
+      "url": "/d/trade-bot-factory-okxlimit",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "wickladder",
+      "url": "/d/trade-bot-factory-research",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "dexspike",
+      "url": "/d/trade-bot-factory-dexspike",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "pdxgap",
+      "url": "/d/trade-bot-factory-pdxgap",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "監視の状態",
+      "url": "/d/trade-bot-services",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    }
+  ],
+  "templating": {
     "list": []
   },
   "panels": [
@@ -90,7 +190,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
@@ -152,7 +252,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
@@ -213,7 +313,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
@@ -271,7 +371,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       }
@@ -328,7 +428,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       }
@@ -386,7 +486,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       }
@@ -447,7 +547,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
@@ -513,7 +613,7 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "textMode": "value"
       },
@@ -1144,7 +1244,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "currencyUSD"
+          "unit": "currencyUSD",
+          "custom": {
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
@@ -1196,7 +1299,10 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
-          "max": 0
+          "max": 0,
+          "custom": {
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
@@ -1247,7 +1353,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
@@ -1290,7 +1399,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "currencyUSD"
+          "unit": "currencyUSD",
+          "custom": {
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
@@ -1341,7 +1453,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "custom": {
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
@@ -1401,7 +1516,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "custom": {
+            "lineWidth": 2
+          }
         },
         "overrides": []
       },
@@ -1483,20 +1601,6 @@
         "enableLogDetails": false,
         "dedupStrategy": "none"
       }
-    }
-  ],
-  "links": [
-    {
-      "type": "dashboards",
-      "tags": [
-        "trade-bot-factory"
-      ],
-      "asDropdown": false,
-      "includeVars": false,
-      "keepTime": true,
-      "title": "ページ",
-      "icon": "external link",
-      "targetBlank": false
     }
   ]
 }

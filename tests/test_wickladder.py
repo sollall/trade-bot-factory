@@ -395,11 +395,8 @@ def test_dashboard_uses_only_metrics_that_exist():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots-research.json").read_text())
-    row = next(p for p in d["panels"] if p["type"] == "row" and "wickladder" in p["title"])
-    below = [p for p in d["panels"] if p["gridPos"]["y"] > row["gridPos"]["y"]]
-    end = min((p["gridPos"]["y"] for p in below if p["type"] == "row"), default=float("inf"))
-    exprs = [t["expr"] for p in below if p["gridPos"]["y"] < end for t in p["targets"]]
+    d = json.loads((root / "deploy/monitoring/grafana/dashboards/wickladder.json").read_text())
+    exprs = [t["expr"] for p in d["panels"] for t in p["targets"]]
     exprs.append((root / "deploy/monitoring/prometheus/alerts.yml").read_text())
     names = {n for e in exprs for n in re.findall(r"wickladder_[a-z0-9_]+", e)}
     src = (root / "tbf/wickladder/metrics.py").read_text()
