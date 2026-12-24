@@ -164,7 +164,7 @@ kill -TERM <pid>      # 止める (状態を書いてから終わる)
   `PRIVATE_SN_PARACLEAR_MAINNET`) の上にあり、初回は `POST /v1/onboarding` が要る。サブキー (`/v1/account/keys/subkeys`) と
   トークンの IP 制限 (allowlist) がある。
 - **書き込みが 5xx・時間切れのとき**: 仕様に「通ったかどうか分からない。`client_id` で読み直してから出し直す」とある。
-  → 二重発注を避けるため、`client_id` を注文ごとに決めて**送る前に**状態に書く (okxlimit と同じ考え方)。
+  → 二重発注を避けるため、`client_id` を注文ごとに決めて**送る前に**状態に書く。
 - **入金**: 担保は USDC。`system/config` の `bridged_tokens` に Ethereum の USDC のブリッジがある。
 - **値幅制限**: 銘柄ごとに `price_bands_width` (BTC は 0.05 = マーク ± 5%) がある。入口はマークから約 5% 離れるので、
   入口の片側が値幅の外に出ることがある (2026-12-21 の check で BTC の売り側が +5.08%、80 秒の run で 45 回)。paper は置いて `entry_outside_band` を数える。

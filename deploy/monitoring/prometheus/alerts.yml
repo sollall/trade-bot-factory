@@ -46,72 +46,11 @@ groups:
   - name: services
     rules:
       - alert: ServiceDown
-        # 常駐の道具 (deploy/services/。okxlimit など) の /metrics が取れない = 止まっている
+        # 常駐の道具 (deploy/services/。wickladder など) の /metrics が取れない = 止まっている
         expr: up{service!=""} == 0
         for: 5m
         annotations:
           summary: "{{ $labels.service }} の /metrics が取得できません (止まっている)"
-
-  - name: okxlimit
-    rules:
-      - alert: OkxlimitNotConfigured
-        # 起動はしているが、API キーが無いので何もしていない (/etc/trade-bot/okxlimit.env。docs/okxlimit.md)
-        expr: okxlimit_configured == 0
-        for: 10m
-        annotations:
-          summary: "okxlimit は鍵待ちです (/etc/trade-bot/okxlimit.env に鍵を書いて再起動する)"
-
-      - alert: OkxlimitQuoteStale
-        # 見張り中なのに見積もりが 5 分取れていない (API キーの期限切れ・API の不調など)
-        expr: (time() - okxlimit_order_last_quote_timestamp_seconds) > 300 and on(order) okxlimit_order_state{state="watch"} == 1
-        for: 5m
-        annotations:
-          summary: "okxlimit の {{ $labels.order }} が 5 分以上見積もりを取れていません"
-
-      - alert: OkxlimitErrors
-        expr: increase(okxlimit_order_errors_total[15m]) >= 5
-        annotations:
-          summary: "okxlimit の {{ $labels.order }} で直近 15 分に {{ $value }} 回エラー"
-
-      - alert: OkxlimitOrderStopped
-        expr: okxlimit_order_state{state="stopped"} == 1
-        annotations:
-          summary: "okxlimit の {{ $labels.order }} が止まりました (残高・承認の不足か取り消し。直したら reset)"
-
-      - alert: OkxlimitFillBelowLimit
-        # Solana の指値: 約定したが、受け取った量が指値か最低受取量を下回った。あってはならない (docs/okxlimit.md の「Solana」)
-        expr: okxlimit_order_below_limit == 1
-        annotations:
-          summary: "okxlimit の {{ $labels.order }} が指値より悪く約定しました (ウォレットの履歴を確かめる。reset すると買い直す)"
-
-      - alert: OkxlimitOrderFilled
-        expr: okxlimit_order_state{state="filled"} == 1
-        for: 1m
-        annotations:
-          summary: "okxlimit の {{ $labels.order }} が約定しました"
-
-      # ---- [[books]] (相場に付いていく指値。docs/okxlimit.md の「ヒゲを拾い続ける」) ----
-      - alert: OkxlimitBookQuoteStale
-        # 注文が出ている間 (最長 300 秒) は見積もりを取らないので、15 分で見る
-        expr: (time() - okxlimit_book_last_quote_timestamp_seconds) > 900
-        for: 5m
-        annotations:
-          summary: "okxlimit の {{ $labels.book }} が 15 分以上見積もりを取れていません"
-
-      - alert: OkxlimitBookErrors
-        expr: increase(okxlimit_book_errors_total[15m]) >= 5
-        annotations:
-          summary: "okxlimit の {{ $labels.book }} で直近 15 分に {{ $value }} 回エラー"
-
-      - alert: OkxlimitBookFilled
-        expr: increase(okxlimit_book_fills_total[10m]) > 0
-        annotations:
-          summary: "okxlimit の {{ $labels.book }} が約定しました ({{ $labels.kind }})"
-
-      - alert: OkxlimitBookUnwinding
-        expr: okxlimit_book_unwinding == 1
-        annotations:
-          summary: "okxlimit の {{ $labels.book }} は持ち高が上限を超え、買いを止めて解消しています"
 
   - name: wickladder
     rules:
@@ -127,22 +66,6 @@ groups:
         expr: increase(wickladder_config_reload_errors_total[15m]) > 0
         annotations:
           summary: "wickladder が設定を読み直せませんでした (前の設定のまま。journalctl -u wickladder)"
-
-  - name: dexspike
-    rules:
-      - alert: DexspikeNotConfigured
-        # 起動はしているが、API キーが無いので何もしていない (/etc/trade-bot/dexspike.env。docs/dexspike.md)
-        expr: dexspike_configured == 0
-        for: 10m
-        annotations:
-          summary: "dexspike は鍵待ちです (/etc/trade-bot/dexspike.env に鍵を書いて再起動する)"
-
-      - alert: DexspikeDisconnected
-        # 鍵はあるのに 10 分 1 秒足が取れていない (鍵の間違い・無料枠の使い切り・OKX の不調など。journalctl -u dexspike)
-        expr: dexspike_connected == 0 and on() dexspike_configured == 1
-        for: 10m
-        annotations:
-          summary: "dexspike が 10 分以上 OKX DEX から 1 秒足を取れていません"
 
   - name: pdxgap
     rules:

@@ -1,5 +1,5 @@
 """
-常駐の道具 (okxlimit・wickladder など) が Grafana 用の数字を出すための共通部品。
+常駐の道具 (wickladder・pdxgap など) が Grafana 用の数字を出すための共通部品。
 Prometheus のテキスト形式を組み立てる道具と、127.0.0.1 で GET /metrics にだけ答える小さな HTTP サーバー (標準ライブラリだけ)
 """
 

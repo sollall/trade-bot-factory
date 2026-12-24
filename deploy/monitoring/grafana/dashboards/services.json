@@ -57,32 +57,8 @@
     },
     {
       "type": "link",
-      "title": "okxlimit",
-      "url": "/d/trade-bot-factory-okxlimit",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
       "title": "wickladder",
       "url": "/d/trade-bot-factory-research",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "dexspike",
-      "url": "/d/trade-bot-factory-dexspike",
       "icon": "bolt",
       "keepTime": true,
       "includeVars": false,
@@ -124,7 +100,7 @@
       "id": 1,
       "type": "table",
       "title": "サービス別の収集状況",
-      "description": "収集成功は /metrics が応答したことを示します。売買やデータ更新の状態は各ページで確認してください。設定欄は鍵の有無を公開するサービスだけに表示します。",
+      "description": "収集成功は /metrics が応答したことを示します。売買やデータ更新の状態は各ページで確認してください。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -171,18 +147,6 @@
           "format": "table",
           "instant": true,
           "range": false
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "max by (job, instance) (okxlimit_configured or dexspike_configured)",
-          "format": "table",
-          "instant": true,
-          "range": false
         }
       ],
       "transformations": [
@@ -199,18 +163,16 @@
             "indexByName": {
               "job": 0,
               "Value #A": 1,
-              "Value #D": 2,
-              "Value #B": 3,
-              "Value #C": 4,
-              "instance": 5
+              "Value #B": 2,
+              "Value #C": 3,
+              "instance": 4
             },
             "renameByName": {
               "job": "サービス",
               "instance": "収集先",
               "Value #A": "収集",
               "Value #B": "取得系列数",
-              "Value #C": "収集時間",
-              "Value #D": "設定"
+              "Value #C": "収集時間"
             }
           }
         }
@@ -239,40 +201,6 @@
                       },
                       "1": {
                         "text": "成功",
-                        "index": 1,
-                        "color": "green"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "設定"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "鍵待ち",
-                        "index": 0,
-                        "color": "red"
-                      },
-                      "1": {
-                        "text": "設定済み",
                         "index": 1,
                         "color": "green"
                       }
