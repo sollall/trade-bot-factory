@@ -1,0 +1,882 @@
+# ETH・BTC 系ラップトークンの割安の見張り (paper だけ) の設定。使い方は docs/lstdip.md
+# 売買の条件 (2% 安・0.3% 以内・24 秒・7 日) は、過去データで試したのと同じ値を tbf/lstdip/engine.py に固定してある。
+
+poll_interval_sec = 12
+# 1 回に買う金額 (USD)。金額ごとに別々に記録する
+sizes_usd = [5000, 20000]
+
+# rpcs: 上から順に試す。state override (eth_call の 3 つ目の引数) が通るもの。2026-12-25 に確認
+# archive_rpcs: 過去の状態を読めるもの (起動時の基準づくりと replay)
+# batch: 1 回にまとめて読む数。Arbitrum は 8 でガス上限に当たる
+# gas_units: スワップ 1 回に見込むガス (過去の試算と同じか、それより多め)
+# tip_gwei: ガス代の見積もりで、基本料に足す優先料金
+[[chains]]
+name = "ethereum"
+batch = 25
+gas_units = 400000
+tip_gwei = 2.0
+rpcs = ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.mevblocker.io"]
+archive_rpcs = ["https://eth.drpc.org", "https://rpc.mevblocker.io", "https://eth-mainnet.public.blastapi.io"]
+
+[[chains]]
+name = "arbitrum"
+batch = 5
+gas_units = 900000
+tip_gwei = 0.01
+rpcs = ["https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc", "https://arbitrum.drpc.org"]
+archive_rpcs = ["https://arbitrum-one.public.blastapi.io", "https://arb1.arbitrum.io/rpc"]
+
+[[chains]]
+name = "base"
+batch = 25
+gas_units = 400000
+tip_gwei = 0.01
+rpcs = ["https://base-rpc.publicnode.com", "https://base.drpc.org", "https://mainnet.base.org"]
+archive_rpcs = ["https://base.drpc.org", "https://mainnet.base.org", "https://base-mainnet.public.blastapi.io"]
+
+# pools: 研究で使ったプールのうち、2026-12-25 に少額の往復の損が 0.6% 以内だったもの (これを超えると、値段が戻っても 0.3% 以内で売れない)
+
+[[pools]]
+chain = "ethereum"
+pool = "0xdc24316b9ae028f1497c275eb9192a3ea0f67022"
+kind = "curve"
+asset = "stETH"
+quote = "ETH"
+asset_addr = "0xae7ab96520de3a18e5e111b5eaab095312d7fe84"
+quote_addr = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x21e27a5e5513d6e65c4f830167390997aa84843a"
+kind = "curve"
+asset = "stETH"
+quote = "ETH"
+asset_addr = "0xae7ab96520de3a18e5e111b5eaab095312d7fe84"
+quote_addr = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x109830a1aaad605bbf02a9dfa7b0b92ec2fb7daa"
+kind = "v3"
+asset = "wstETH"
+quote = "WETH"
+asset_addr = "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x13947303f63b363876868d070f14dc865c36463b"
+kind = "curve"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xdb74dfdd3bb46be8ce6c33dc9d82777bcfc3ded5"
+kind = "curve"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x7a415b19932c0105c82fdb6b720bb01b0cc2cae3"
+kind = "v3"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x202a6012894ae5c288ea824cbc8a9bfb26a49b93"
+kind = "v3"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xa4e0faa58465a2d369aa21b3e42d43374c6f9613"
+kind = "v3"
+asset = "rETH"
+quote = "WETH"
+asset_addr = "0xae78736cd615f374d3085123a210448e74fc6393"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x553e9c493678d8606d6a5ba284643db2110df823"
+kind = "v3"
+asset = "rETH"
+quote = "WETH"
+asset_addr = "0xae78736cd615f374d3085123a210448e74fc6393"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x5fae7e604fc3e24fd43a72867cebac94c65b404a"
+kind = "curve2"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0xbe9895146f7af43049ca1c1ae358b0541ea49704"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x840deeef2f115cf50da625f7368c24af6fe74410"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0xbe9895146f7af43049ca1c1ae358b0541ea49704"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x04708077eca6bb527a5bbbd6358ffb043a9c1c14"
+kind = "v3"
+asset = "mETH"
+quote = "WETH"
+asset_addr = "0xd5f7838f5c461feff7fe49ea5ebaf7728bb0adfa"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xe080027bd47353b5d1639772b4a75e9ed3658a0d"
+kind = "curve"
+asset = "osETH"
+quote = "rETH"
+asset_addr = "0xf1c9acdc66974dfb6decb12aa385b9cd01190e38"
+quote_addr = "0xae78736cd615f374d3085123a210448e74fc6393"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xe080027bd47353b5d1639772b4a75e9ed3658a0d"
+kind = "curve"
+asset = "rETH"
+quote = "osETH"
+asset_addr = "0xae78736cd615f374d3085123a210448e74fc6393"
+quote_addr = "0xf1c9acdc66974dfb6decb12aa385b9cd01190e38"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x59ab5a5b5d617e478a2479b0cad80da7e2831492"
+kind = "curve"
+asset = "ETHx"
+quote = "ETH"
+asset_addr = "0xa35b1b31ce002fbf2058d22f30f95d405200a15b"
+quote_addr = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xeeda34a377dd0ca676b9511ee1324974fa8d980d"
+kind = "curve"
+asset = "pufETH"
+quote = "wstETH"
+asset_addr = "0xd9a442856c234a39a81a089c06451ebaa4306a72"
+quote_addr = "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xeeda34a377dd0ca676b9511ee1324974fa8d980d"
+kind = "curve"
+asset = "wstETH"
+quote = "pufETH"
+asset_addr = "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0"
+quote_addr = "0xd9a442856c234a39a81a089c06451ebaa4306a72"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x9c3b46c0ceb5b9e304fcd6d88fc50f7dd24b31bc"
+kind = "curve"
+asset = "frxETH"
+quote = "WETH"
+asset_addr = "0x5e8422345238f34275888049021821e8e08caa1f"
+quote_addr = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x4d9f9d15101eec665f77210cb999639f760f831e"
+kind = "curve"
+asset = "stETH"
+quote = "frxETH"
+asset_addr = "0xae7ab96520de3a18e5e111b5eaab095312d7fe84"
+quote_addr = "0x5e8422345238f34275888049021821e8e08caa1f"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x4d9f9d15101eec665f77210cb999639f760f831e"
+kind = "curve"
+asset = "frxETH"
+quote = "stETH"
+asset_addr = "0x5e8422345238f34275888049021821e8e08caa1f"
+quote_addr = "0xae7ab96520de3a18e5e111b5eaab095312d7fe84"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xe8f7c89c5efa061e340f2d2f206ec78fd8f7e124"
+kind = "v3"
+asset = "WBTC"
+quote = "cbBTC"
+asset_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+quote_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+asset_dec = 8
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xe8f7c89c5efa061e340f2d2f206ec78fd8f7e124"
+kind = "v3"
+asset = "cbBTC"
+quote = "WBTC"
+asset_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 8
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xb7ecb2aa52aa64a717180e030241bc75cd946726"
+kind = "curve"
+asset = "tBTC"
+quote = "WBTC"
+asset_addr = "0x18084fba666a33d37592fa2633fd49a74dd93a88"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 18
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xae6ee608b297305abf3eb609b81febbb8f6a0bb3"
+kind = "curve"
+asset = "tBTC"
+quote = "cbBTC"
+asset_addr = "0x18084fba666a33d37592fa2633fd49a74dd93a88"
+quote_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+asset_dec = 18
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x87428a53e14d24ab19c6ca4939b4df93b8996ca9"
+kind = "v3"
+asset = "LBTC"
+quote = "WBTC"
+asset_addr = "0x8236a87084f8b84306f72007f36f2618a5634494"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 8
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x2f3bc4c27a4437aeca13de0e37cdf1028f3706f0"
+kind = "curve"
+asset = "LBTC"
+quote = "WBTC"
+asset_addr = "0x8236a87084f8b84306f72007f36f2618a5634494"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 8
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xbb0e3525d6d5e1a7ecc627a82a44019b48cf84b3"
+kind = "v3"
+asset = "LBTC"
+quote = "cbBTC"
+asset_addr = "0x8236a87084f8b84306f72007f36f2618a5634494"
+quote_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+asset_dec = 8
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x5738df8073ad05d0c0fcf60e358033268ebf16cc"
+kind = "v3"
+asset = "SolvBTC"
+quote = "WBTC"
+asset_addr = "0x7a56e1c57c7475ccf742a1832b028f0456652f97"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 18
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0x73a38006d23517a1d383c88929b2014f8835b38b"
+kind = "v3"
+asset = "tBTC"
+quote = "WBTC"
+asset_addr = "0x18084fba666a33d37592fa2633fd49a74dd93a88"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 18
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "ethereum"
+pool = "0xdbac78be00503d10ae0074e5e5873a61fc56647c"
+kind = "v3"
+asset = "tBTC"
+quote = "WBTC"
+asset_addr = "0x18084fba666a33d37592fa2633fd49a74dd93a88"
+quote_addr = "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+asset_dec = 18
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x889af944e95788f770983062b13b5a52e367029b"
+kind = "v3"
+asset = "TBTC"
+quote = "WBTC"
+asset_addr = "0x6c84a8f1c29108f47a79964b5fe888d4f4d0de40"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 18
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x9b42809aaae8d088ee01fe637e948784730f0386"
+kind = "v3"
+asset = "WBTC"
+quote = "CBBTC"
+asset_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+quote_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+asset_dec = 8
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x9b42809aaae8d088ee01fe637e948784730f0386"
+kind = "v3"
+asset = "CBBTC"
+quote = "WBTC"
+asset_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 8
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x35218a1cbac5bbc3e57fd9bd38219d37571b3537"
+kind = "v3"
+asset = "WSTETH"
+quote = "WETH"
+asset_addr = "0x5979d7b546e38e414f7e9822514be443a4800529"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x70db444986a997eb74e520f19d367e13d75ef97f"
+kind = "v3"
+asset = "WBTC"
+quote = "CBBTC"
+asset_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+quote_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+asset_dec = 8
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x70db444986a997eb74e520f19d367e13d75ef97f"
+kind = "v3"
+asset = "CBBTC"
+quote = "WBTC"
+asset_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 8
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0xdeb89de4bb6ecf5bfed581eb049308b52d9b2da7"
+kind = "v3"
+asset = "WSTETH"
+quote = "WETH"
+asset_addr = "0x5979d7b546e38e414f7e9822514be443a4800529"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x293dfd996d5cd72bed712b0eeab96dbe400c0416"
+kind = "v3"
+asset = "WEETH"
+quote = "WETH"
+asset_addr = "0x35751007a407ca6feffe80b3cb397736d2cf4dbe"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x09ba302a3f5ad2bf8853266e271b005a5b3716fe"
+kind = "v3"
+asset = "RETH"
+quote = "WETH"
+asset_addr = "0xec70dcb4a1efa46b8f2d97c310c9c4790ba5ffa8"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0xe9e6b9aaafaf6816c3364345f6ef745ccfc8660a"
+kind = "v3"
+asset = "TBTC"
+quote = "WBTC"
+asset_addr = "0x6c84a8f1c29108f47a79964b5fe888d4f4d0de40"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 18
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0xe9f9f89bf71548fefc9b70453b785515b3b98e45"
+kind = "v3"
+asset = "WBTC"
+quote = "CBBTC"
+asset_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+quote_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+asset_dec = 8
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0xe9f9f89bf71548fefc9b70453b785515b3b98e45"
+kind = "v3"
+asset = "CBBTC"
+quote = "WBTC"
+asset_addr = "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 8
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x40cc6f68400958bf7225e8a762d3ad41c1064086"
+kind = "v3"
+asset = "EZETH"
+quote = "WETH"
+asset_addr = "0x2416092f143378750bb29b79ed961ab195cceea5"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x14353445c8329df76e6f15e9ead18fa2d45a8bb6"
+kind = "v3"
+asset = "WEETH"
+quote = "WETH"
+asset_addr = "0x35751007a407ca6feffe80b3cb397736d2cf4dbe"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0xb355cce5cbaf411bd56e3b092f5aa10a894083ae"
+kind = "v3"
+asset = "RSETH"
+quote = "WETH"
+asset_addr = "0x4186bfc76e2e237523cbc30fd220fe055156b41f"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x186cf879186986a20aadfb7ead50e3c20cb26cec"
+kind = "curve"
+asset = "TBTC"
+quote = "WBTC"
+asset_addr = "0x6c84a8f1c29108f47a79964b5fe888d4f4d0de40"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 18
+quote_dec = 8
+asset_i = 1
+unit = "BTC"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x5201f6482eea49c90fe609ed9d8f69328bac8dda"
+kind = "sol"
+asset = "WSTETH"
+quote = "WETH"
+asset_addr = "0x5979d7b546e38e414f7e9822514be443a4800529"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x6eb2dc694eb516b16dc9fbc678c60052bbdd7d80"
+kind = "curve"
+asset = "WSTETH"
+quote = "ETH"
+asset_addr = "0x5979d7b546e38e414f7e9822514be443a4800529"
+quote_addr = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x7967fa58b9501600d96bd843173b9334983ee6e600020000000000000000056e"
+kind = "bal"
+asset = "WSTETH"
+quote = "WETH"
+asset_addr = "0x5979d7b546e38e414f7e9822514be443a4800529"
+quote_addr = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "arbitrum"
+pool = "0x542f16da0efb162d20bf4358efa095b70a100f9e000000000000000000000436"
+kind = "bal"
+asset = "TBTC"
+quote = "WBTC"
+asset_addr = "0x6c84a8f1c29108f47a79964b5fe888d4f4d0de40"
+quote_addr = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f"
+asset_dec = 18
+quote_dec = 8
+asset_i = 0
+unit = "BTC"
+
+[[pools]]
+chain = "base"
+pool = "0xb1419a7f9e8c6e434b1d05377e0dbc4154e3de78"
+kind = "v3"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0x04c0599ae5a44757c0af6f9ec3b93da8976c150a"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x91f0f34916ca4e2cce120116774b0e4fa0cdcaa8"
+kind = "sol"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0x04c0599ae5a44757c0af6f9ec3b93da8976c150a"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x9cd20a2e22106764fff15d8a62365416279d36a6"
+kind = "v3"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0x04c0599ae5a44757c0af6f9ec3b93da8976c150a"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x829ea8fef9f8777f1c8b88512e0066ff518c310c"
+kind = "v3"
+asset = "weETH"
+quote = "WETH"
+asset_addr = "0x04c0599ae5a44757c0af6f9ec3b93da8976c150a"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x7f5964d8130d4f0c2ed9e7a4d6516bddc218ce95"
+kind = "v3"
+asset = "wstETH"
+quote = "WETH"
+asset_addr = "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x20e068d76f9e90b90604500b84c7e19dcb923e7e"
+kind = "v3"
+asset = "wstETH"
+quote = "WETH"
+asset_addr = "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x03122fc0c902d6fe9cf019e16a406eac8efa7fdd"
+kind = "v3"
+asset = "wstETH"
+quote = "WETH"
+asset_addr = "0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 1
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0xa9dafa443a02fbc907cb0093276b3e6f4ef02a46"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x10648ba41b8565907cfa1496765fa4d95390aa0d"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x257fcbae4ac6b26a02e4fc5e1a11e4174b5ce395"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0xc715096eecc3f4a0fdbff055a3db2926adc83244"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x47ca96ea59c13f72745928887f84c9f52c3d7348"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x03bf20662f76312aec31ef28d4a024e1eca108af"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0x74a4bf2cad1b172cdc82a5da7130c7a59eb5460b"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
+
+[[pools]]
+chain = "base"
+pool = "0xb1383dc47d9971fc999c3a9088f79e744b376e97"
+kind = "v3"
+asset = "cbETH"
+quote = "WETH"
+asset_addr = "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22"
+quote_addr = "0x4200000000000000000000000000000000000006"
+asset_dec = 18
+quote_dec = 18
+asset_i = 0
+unit = "ETH"
