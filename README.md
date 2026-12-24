@@ -35,7 +35,7 @@ sudo systemctl restart trade-bot@paper
 sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # 任意: main が進むたびに自動で更新 (5 分おき)
 ```
 
-Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (wickladder など) も、
+Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (pdxgap など) も、
 main に入れば自動で起動して Grafana に出る)。
 
 **出先から Grafana を見る (Tailscale)** — 自分の端末同士だけがつながる網を作る。AWS のファイアウォールは SSH のみのままでよい:
@@ -117,7 +117,7 @@ bot = Bot(
 ```
 
 複数銘柄・先物を使う bot は `instruments` に別名をつけて並べ、別名ごとの比率を dict で返します
-(例: ETH 現物ロング + 先物ショートでファンディングを受け取る。実際の bot は `bots/btc_carry_breaker/bot.py`):
+(例: ETH 現物ロング + 先物ショートでファンディングを受け取る):
 
 ```python
 from tbf import Bot, Context, Decision, perp, spot
@@ -302,19 +302,6 @@ python -m tbf.arb report    # 集計
 ```
 
 設定は `arb.toml`、サーバー設置は `deploy/setup-server.sh`。詳細とセキュリティのチェックリストは [docs/arb.md](docs/arb.md)。
-
-## 薄い DEX プールの指値 (ペーパー)
-
-金トークンなどの薄いプールに、基準のプールから離して指値を置きっぱなしにしたら、ヒゲで刺さって儲かるかを、
-実際のスワップを見ながら記録します。チェーンを読むだけで売買はしません (秘密鍵不要)。
-
-```bash
-python -m tbf.wickladder check     # 設定確認
-python -m tbf.wickladder run       # 監視 (設定を書き換えると止めずに読み直す)
-python -m tbf.wickladder report    # 集計
-```
-
-設定は `wickladder.toml`、サーバーでの常駐は `deploy/services/wickladder.service` (main に入れば起動し、Grafana に出る)。詳細は [docs/wickladder.md](docs/wickladder.md)。
 
 ## Paradex の離した指値 + Binance のヘッジ (ペーパー)
 

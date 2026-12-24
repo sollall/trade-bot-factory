@@ -13,6 +13,8 @@ from tbf.worker.app import App, Settings
 from tbf.worker.db import SqliteDB
 from tbf.worker.runner import bots_for_mode
 
+import sample_bots
+
 # bot は bots/ から導出する (直書きすると bot を増やすたびに落ちる)。
 # deploy=[] で止めてある bot も、コードが腐らないようにここでは paper として動かす
 PAPER_BOTS = sorted(bot_ids())
@@ -71,10 +73,10 @@ class FakeExchanges:
         return 404, ""
 
 
-def make_app():
+def make_app(bots=None):
     db = SqliteDB()
     migrate(db)
-    bots = bots_for_mode([replace(load_bot(i), deploy=("paper",)) for i in bot_ids()], "paper")
+    bots = bots_for_mode([replace(b, deploy=("paper",)) for b in bots or map(load_bot, bot_ids())], "paper")
     return App(bots, Settings(mode="paper", admin_token="t"), db, FakeExchanges(), build="abc"), db
 
 
@@ -93,10 +95,6 @@ async def test_every_paper_bot_runs_one_tick_without_errors():
     fast_ids = [b.id for b in app.fast_bots]
     assert not [e for e in await db.query("SELECT * FROM events WHERE level='warn'") if e["bot_id"] in fast_ids]
     assert all(r["halt_reason"] is None for r in rows)
-    pf = {r["bot_id"]: json.loads(r["portfolio"]) for r in rows}
-    # ファンディング年率 26% なのでキャリーはヘッジ建て
-    pos = pf["btc_carry_breaker"]["positions"]
-    assert pos["spot"][0] > 0 > pos["perp"][0]  # 偽データは現物と先物で値段が違うので向きだけ見る
 
     hb = (await db.query("SELECT * FROM heartbeat"))[0]
     assert hb["build"] == "abc" and hb["bots"] == len(PAPER_BOTS)
@@ -104,3 +102,11 @@ async def test_every_paper_bot_runs_one_tick_without_errors():
     res = await app.handle("GET", "http://s/api/bots", {"authorization": "Bearer t"})
     assert res.status == 200 and {b["id"] for b in json.loads(res.body)} == set(PAPER_BOTS)
     assert (await app.handle("GET", "http://s/", {})).status == 401
+
+
+async def test_spot_and_perp_legs_are_opened_together_in_one_tick():
+    app, db = make_app([sample_bots.domestic_carry])
+    await app.scheduled(MINUTE_CRON, NOW)
+    assert not await db.query("SELECT * FROM events WHERE level='error'")
+    pos = json.loads((await db.query("SELECT portfolio FROM bot_state"))[0]["portfolio"])["positions"]
+    assert pos["spot"][0] > 0 > pos["perp"][0]  # 偽データは現物と先物で値段が違うので向きだけ見る

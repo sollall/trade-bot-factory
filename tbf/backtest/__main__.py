@@ -10,8 +10,8 @@
 --param / --sweep のキーは戦略の params か、bot の設定 (leverage, capital, rebalance_band,
 transfer_fee_usd, rebalance_threshold, cash_buffer) のどちらでもよい。
 銘柄の執行の前提も instruments.<別名>.<venue|order_type|unfilled> で差し替えられる:
-  python -m tbf.backtest --bot btc_carry_breaker --days 180 \
-      --sweep instruments.spot.venue=gmo,bitbank --sweep instruments.spot.order_type=limit,market
+  python -m tbf.backtest --bot btc_vol_breakout --days 180 \
+      --sweep instruments.BTCUSDT.venue=gmo,bitbank --sweep instruments.BTCUSDT.order_type=limit,market
 会場を変えると手数料はその会場の既定値に引き直される (bot が fees を固定している場合を除く)。
 """
 

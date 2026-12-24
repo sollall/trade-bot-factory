@@ -10,9 +10,9 @@
 # 更新のときは: 新しい版を取り込み → チェック → 再起動 → 新しい版の tick 完了を確認。だめなら直前の版に戻す。
 # bots/ だけの変更なら、再起動の代わりに止めずに読み直す (systemctl reload)。
 #   sudo RESTART=1 bash deploy/setup-bot-server.sh            # bots/ だけの変更でも再起動する
-# bot のほかに、deploy/services/*.service (wickladder など常駐の道具) を全部入れて起動し、Grafana の見張り先も作り直す。
+# bot のほかに、deploy/services/*.service (pdxgap など常駐の道具) を全部入れて起動し、Grafana の見張り先も作り直す。
 # なので「main に入れる」だけで、サーバーで起動して Grafana に出る (docs/vps.md の「常駐の道具」)。
-#   sudo SERVICES_OFF="wickladder" bash deploy/setup-bot-server.sh   # このサーバーでは動かさない道具 (覚える。戻すときは SERVICES_OFF="")
+#   sudo SERVICES_OFF="pdxgap" bash deploy/setup-bot-server.sh   # このサーバーでは動かさない道具 (覚える。戻すときは SERVICES_OFF="")
 # 事前に: VPS 作成時に SSH 公開鍵を登録しておくこと (パスワードログインは無効化する)
 set -euo pipefail
 
@@ -239,7 +239,7 @@ if [ -n "$FAILED" ]; then
   exit 1
 fi
 
-# ---- 常駐の道具 (deploy/services/*.service。wickladder など) ----
+# ---- 常駐の道具 (deploy/services/*.service。pdxgap など) ----
 # 置いてあるものは全部入れて起動する。足すのも外すのも main で決める (unit を足せば起動し、消せば止まる)。
 # このサーバーでだけ動かしたくないものは SERVICES_OFF。鍵は /etc/trade-bot/<名前>.env (ひな形が無ければ置く)。
 # bot とは独立なので、ここで失敗しても bot の更新は戻さない (警告だけ出す)

@@ -1,6 +1,7 @@
 """
 テスト用の見本 bot (bots/ には置かない = デプロイされない)。
 - carry / hedged: 現物ロング + 先物ショートのファンディング裁定。複数銘柄・ファンディング・--sweep / --walk-forward の検証に使う
+- domestic_carry: hedged の現物を国内業者 (GMOコイン) の指値にしたもの。国内業者のコストと価格の取得元の検証に使う
 - sma: 現物 1 銘柄 (価格は Coinbase)。価格の取得元のチェックの検証に使う
 """
 
@@ -59,6 +60,14 @@ hedged = Bot(
     leverage=3,
     risk=Risk(max_drawdown=0.1),
     strategy=hedged_strategy,
+)
+
+domestic_carry = hedged.with_settings(
+    id="sample_domestic_carry",
+    instruments={
+        "spot": spot("BTCUSDT", venue="gmo", price_source=("coinbase", "BTC-USD"), order_type="limit", unfilled="market"),
+        "perp": perp("BTC"),
+    },
 )
 
 
