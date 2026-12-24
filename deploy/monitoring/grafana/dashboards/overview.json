@@ -57,18 +57,6 @@
     },
     {
       "type": "link",
-      "title": "wickladder",
-      "url": "/d/trade-bot-factory-research",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
       "title": "pdxgap",
       "url": "/d/trade-bot-factory-pdxgap",
       "icon": "bolt",
@@ -245,7 +233,7 @@
           "values": false
         }
       },
-      "description": "今ある bot の「資産 − 割当資金」の合計。本番と paper は足さずに別々に出す。wickladder などの道具は入っていない",
+      "description": "今ある bot の「資産 − 割当資金」の合計。本番と paper は足さずに別々に出す。pdxgap などの道具は入っていない",
       "gridPos": {
         "x": 4,
         "y": 0,
@@ -1588,7 +1576,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(pdxgap)\"), \"page\", \"trade-bot-factory-research\", \"service\", \"wickladder\")",
+          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(pdxgap)\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1612,7 +1600,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(sum by (service) (increase(wickladder_pair_errors_total[1h])) or sum by (service) (increase(pdxgap_feed_decode_errors_total[1h])))",
+          "expr": "round(sum by (service) (increase(pdxgap_feed_decode_errors_total[1h])))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1624,7 +1612,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(sum by (service) (increase(wickladder_ladder_touches_total[24h])) or sum by (service) (increase(pdxgap_episodes_closed_total[24h])))",
+          "expr": "round(sum by (service) (increase(pdxgap_episodes_closed_total[24h])))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1854,7 +1842,7 @@
           }
         ]
       },
-      "description": "道具ごとに損益の単位が違うので、ここでは損益を比べない。「24 時間の動き」は、wickladder = 注文に触れた回数、pdxgap = 閉じた取得 の回数。mode の絞り込みは効かない",
+      "description": "道具ごとに損益の単位が違うので、ここでは損益を比べない。「24 時間の動き」は、pdxgap = 閉じた取得 の回数。mode の絞り込みは効かない",
       "gridPos": {
         "x": 0,
         "y": 25,

@@ -22,7 +22,7 @@ def header(unit: Path, key: str) -> str:
 
 
 def test_there_are_services():
-    assert any(u.stem == "wickladder" for u in UNITS)
+    assert any(u.stem == "pdxgap" for u in UNITS)
 
 
 @pytest.mark.parametrize("unit", UNITS, ids=lambda u: u.stem)

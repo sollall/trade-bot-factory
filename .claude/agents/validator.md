@@ -17,7 +17,6 @@ tools: Read, Grep, Glob, Bash
 ```bash
 python -m tbf.backtest --bot <id> --from <開始> --to <終了>
 python -m tbf.backtest --bot <id> --sweep key=v1,v2 --walk-forward 60:20 --objective sharpe
-python scripts/execution_study.py --days 180      # 現物レッグの会場 × 成行/指値、窓の感度、指値の約定率
 uv run python scripts/check_bots.py
 uv run pytest
 ```

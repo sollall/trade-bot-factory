@@ -46,26 +46,11 @@ groups:
   - name: services
     rules:
       - alert: ServiceDown
-        # 常駐の道具 (deploy/services/。wickladder など) の /metrics が取れない = 止まっている
+        # 常駐の道具 (deploy/services/。pdxgap など) の /metrics が取れない = 止まっている
         expr: up{service!=""} == 0
         for: 5m
         annotations:
           summary: "{{ $labels.service }} の /metrics が取得できません (止まっている)"
-
-  - name: wickladder
-    rules:
-      - alert: WickladderStale
-        # 動いているのに、組のチェーンを 10 分読めていない (RPC の不調など。journalctl -u wickladder)
-        expr: (time() - wickladder_pair_last_ok_timestamp_seconds) > 600
-        for: 5m
-        annotations:
-          summary: "wickladder の {{ $labels.pair }} が 10 分以上チェーンを読めていません"
-
-      - alert: WickladderConfigNotReloaded
-        # 設定 (/var/lib/trade-bot-wickladder/wickladder.toml) を書き換えたが読めず、前の設定のまま動いている
-        expr: increase(wickladder_config_reload_errors_total[15m]) > 0
-        annotations:
-          summary: "wickladder が設定を読み直せませんでした (前の設定のまま。journalctl -u wickladder)"
 
   - name: pdxgap
     rules:

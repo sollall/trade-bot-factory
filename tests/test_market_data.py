@@ -72,7 +72,7 @@ def test_every_bot_can_get_a_price_on_the_worker(bot_id):
 
 def test_build_refuses_a_bot_whose_price_venue_has_no_implementation():
     """国内業者で建てる bot が price_source を付け忘れたら、デプロイ前に落ちること"""
-    bot = load_bot("btc_carry_breaker")
+    bot = sample_bots.domestic_carry
     broken = bot.with_settings(instruments={**bot.instruments, "spot": spot("BTCUSDT", venue="gmo")})
     errors = build.price_errors(broken)
     assert len(errors) == 1 and "gmo" in errors[0] and "spot" in errors[0]

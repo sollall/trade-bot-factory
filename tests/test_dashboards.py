@@ -46,7 +46,7 @@ def test_every_page_links_to_every_page():
 def test_uids_of_the_former_pages_are_reused():
     # disableDeletion なので、uid を無くすと古いページが Grafana に残る
     assert {
-        "trade-bot-factory", "trade-bot-factory-paper", "trade-bot-factory-research",
+        "trade-bot-factory", "trade-bot-factory-paper",
         "trade-bot-factory-monpump", "trade-bot-services",
     } <= {d["uid"] for d in PAGES.values()}
     assert OVERVIEW["uid"] == "trade-bot-factory"
@@ -104,7 +104,7 @@ def test_bot_metrics_used_by_pages_exist():
 
 
 def test_tool_metrics_used_by_pages_exist():
-    for tool in ("wickladder", "pdxgap"):
+    for tool in ("pdxgap",):
         src = (ROOT / f"tbf/{tool}/metrics.py").read_text()
         names = {n for d in PAGES.values() for e in _exprs(d) for n in re.findall(rf"\b{tool}_[a-z0-9_]+", e)}
         assert len(names) > 5 and all(f'"{n}"' in src for n in names), names

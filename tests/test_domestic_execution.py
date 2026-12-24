@@ -16,11 +16,11 @@ from tbf.backtest.engine import backtest
 from tbf.core.instrument import DEFAULT_FEES, SYMBOL_FEES, Instrument, default_fees
 from tbf.core.portfolio import Portfolio, apply_fill, limit_filled, simulate_fill
 from tbf.core.types import Candle, FundingPoint
-from tbf.registry import load_bot
 from tbf.worker.brokers import LIVE_SUPPORTED, BinanceBroker, OrderRequest, PaperBroker
 
+import sample_bots
+
 H = 3_600_000
-CARRY_BOTS = ["btc_carry_breaker"]
 
 # TRA-50 §1-2 / §1-4 の実測表。(会場, 銘柄) -> (テイカー, メイカー, 片道スリッページ bps)
 MEASURED = {
@@ -192,27 +192,23 @@ def test_live_support_is_still_binance_spot_only():
     assert LIVE_SUPPORTED == {("binance", "spot")}
 
 
-@pytest.mark.parametrize("bot_id", CARRY_BOTS)
-def test_carry_bots_trade_spot_domestically_on_paper_only(bot_id):
-    bot = load_bot(bot_id)
+def test_domestic_spot_uses_coinbase_prices_and_domestic_fees():
+    bot = sample_bots.domestic_carry
     spot_leg = bot.instruments["spot"]
     assert spot_leg.venue in ("gmo", "bitbank")
     assert spot_leg.order_type == "limit" and spot_leg.unfilled == "market"
-    assert "live" not in bot.deploy
     # 価格データは Coinbase の USD 建て (国内業者の JPY 足は取り込んでいない)
     assert spot_leg.price_source == ("coinbase", spot_leg.symbol.replace("USDT", "-USD"))
     assert spot_leg.fees == default_fees(spot_leg.venue, "spot", spot_leg.symbol)
 
 
-@pytest.mark.parametrize("bot_id", CARRY_BOTS)
-def test_domestic_spot_cannot_be_deployed_live(bot_id):
-    live = load_bot(bot_id).with_settings(deploy=("paper", "live"))
+def test_domestic_spot_cannot_be_deployed_live():
+    live = sample_bots.domestic_carry.with_settings(deploy=("paper", "live"))
     assert any("spot" in e for e in build.live_errors(live))
 
 
-@pytest.mark.parametrize("bot_id", CARRY_BOTS)
-async def test_price_data_is_fetched_from_coinbase_not_the_domestic_venue(bot_id):
-    bot = load_bot(bot_id)
+async def test_price_data_is_fetched_from_coinbase_not_the_domestic_venue():
+    bot = sample_bots.domestic_carry
     asked: list[tuple[str, str]] = []
 
     class FakeMarket:
