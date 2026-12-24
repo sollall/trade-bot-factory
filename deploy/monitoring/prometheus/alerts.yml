@@ -52,6 +52,14 @@ groups:
         annotations:
           summary: "{{ $labels.service }} の /metrics が取得できません (止まっている)"
 
+  - name: lstdip
+    rules:
+      - alert: LstdipStale
+        # 動いているのに、そのチェーンのプールを 15 分読めていない (journalctl -u lstdip)
+        expr: (time() - lstdip_last_ok_timestamp_seconds) > 900
+        annotations:
+          summary: "lstdip: {{ $labels.chain }} を 15 分以上読めていません (その間の割安は記録されない)"
+
   - name: pdxgap
     rules:
       - alert: PdxgapFeedStale

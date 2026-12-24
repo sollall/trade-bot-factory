@@ -126,7 +126,7 @@ Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォ�
 
 bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
 Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
-送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`pdxgap`・`arb-shadow` の unit だけです。
+送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`pdxgap`・`lstdip`・`arb-shadow` の unit だけです。
 
 1. 左のメニューの Explore → 上のデータソースを「Loki」にする
 2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)

@@ -1,0 +1,304 @@
+"""割安の見張り (tbf/lstdip)。通信はしない"""
+
+import dataclasses
+import threading
+import time
+
+import pytest
+
+from tbf.lstdip import engine as e
+from tbf.lstdip.__main__ import load
+from tbf.lstdip.chain import Chain, Route, RpcError, Snapshot, decode_multicall, encode_multicall
+from tbf.lstdip.report import metrics, report
+from tbf.lstdip.store import Store
+from tbf.lstdip.watcher import Watcher
+
+R = e.Rules()
+D0 = 20000 * e.DAY
+ROUTE = Route("ethereum", "0x" + "11" * 20, "curve", "xETH", "WETH", "0x" + "22" * 20, "0x" + "33" * 20, 18, 18, 1, "ETH")
+OTHER = dataclasses.replace(ROUTE, pool="0x" + "44" * 20)
+
+
+def test_reference_ignores_today_and_needs_three_days():
+    day = D0 // e.DAY
+    daily = {day - 1: [1.0, 1.0, 9.0], day - 2: [1.02], day - 3: [1.01], day: [0.5], day - 8: [7.0]}
+    assert e.reference(daily, D0 + 100, R) == 1.01
+    del daily[day - 3]
+    assert e.reference(daily, D0 + 100, R) is None
+
+
+def test_buy_needs_full_size_discount_after_delay():
+    assert e.on_flat(1000, 0.019, 0.019, None, 0, R).action == "none"
+    assert e.on_flat(1000, 0.021, 0.001, None, 0, R).action == "signal"
+    assert e.on_flat(1000, 0.021, 0.021, None, 900, R).action == "none"  # 前の合図から 120 秒たっていない
+    sig = e.Signal(1000, 1.0, 5.0, 0.03)
+    assert e.on_flat(1023, 0.03, 0.03, sig, 1000, R).action == "wait"
+    assert e.on_flat(1024, 0.03, 0.02, sig, 1000, R).action == "open"
+    assert e.on_flat(1024, 0.03, 0.0199, sig, 1000, R).action == "missed"
+    assert e.on_flat(1024, 0.03, None, sig, 1000, R).action == "missed"
+
+
+def test_sell_waits_delay_and_resets():
+    p = e.Position(0, 1.0, 9.8, 10.0, 3000, 1.0)
+    assert e.on_position(10, 9.96, p, R).action == "hold"
+    assert e.on_position(20, 9.98, p, R).action == "exit_wait"
+    assert e.on_position(30, 9.96, p, R).action == "hold"  # 戻りが続かなければ数え直す
+    assert e.on_position(40, 9.98, p, R).action == "exit_wait"
+    assert e.on_position(64, 9.98, p, R).action == "close"
+    assert e.on_position(R.max_hold_sec, 5.0, p, R).action == "timeout"
+    assert e.on_position(R.max_hold_sec, None, p, R).action == "stuck"
+    assert e.pnl_usd(p, 9.98, 2.0) == pytest.approx(0.18 * 3000 - 3)
+
+
+def test_multicall_roundtrip():
+    data = encode_multicall([(ROUTE.pool, "0x12345678"), (ROUTE.pool, "0x" + "ab" * 40)])
+    assert (len(data) - 10) % 64 == 0 and data.startswith("0x82ad56cb")
+    w = lambda v: f"{v:064x}"  # noqa: E731
+    one = w(1) + w(0x40) + w(32) + w(7)
+    bad = w(0) + w(0x40) + w(0)
+    assert decode_multicall("0x" + w(0x20) + w(2) + w(0x40) + w(0x40 + len(one) // 2) + one + bad) == [(True, "0x" + w(7)), (False, "0x")]
+
+
+def test_v3_partial_fill_is_not_a_quote():
+    r = dataclasses.replace(ROUTE, kind="v3", asset_i=1)
+    w = lambda v: f"{v % (1 << 256):064x}"  # noqa: E731
+    assert r.decode("buy", 1.0, False, "0x" + w(10**18) + w(-2 * 10**18)) == 2.0
+    assert r.decode("buy", 1.0, False, "0x" + w(10**17) + w(-2 * 10**18)) is None  # 在庫切れで一部しか払えていない
+
+
+class FakeChain:
+    """price(ts, route) で値段が決まる。price None は売り買いできない"""
+
+    name = "ethereum"
+
+    def __init__(self):
+        self.ts, self.price, self.fail, self.fee = D0, {}, False, 0.0
+
+    def head(self):
+        return self.ts
+
+    def base_fee(self, block=None):
+        return 1.0
+
+    def block_at(self, ts, tolerance, near=None):
+        return int(ts)
+
+    def read(self, quotes, block=None):
+        if self.fail:
+            raise RpcError("down")
+        out = []
+        for r, side, amt in quotes:
+            if r.asset in ("WETH", "WBTC"):
+                out.append(amt * (3000 if r.asset == "WETH" else 90000))
+                continue
+            p = self.price.get(r.pool, 1.0) if block is None else 1.0
+            out.append(None if p is None else (amt / p if side == "buy" else amt * p) * (1 - self.fee))
+        return Snapshot(self.ts if block is None else block, out)
+
+
+@pytest.fixture
+def world():
+    ch, st = FakeChain(), Store(":memory:")
+    w = Watcher(ch, ch, [ROUTE, OTHER], st, [5000], 400_000, 1.0, say=lambda m: None)
+    assert w.backfill() == (42, True) and w.backfill() == (0, True)  # 2 回目は読み直さない
+    return ch, st, w
+
+
+def step(ch, w, sec, price):
+    ch.ts += sec
+    ch.price[ROUTE.pool] = price
+    w.tick()
+
+
+def test_round_trip_records_profit(world):
+    ch, st, w = world
+    step(ch, w, 12, 1.0)
+    assert not st.rows("SELECT * FROM signals")
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.96)
+    (t,) = st.rows("SELECT * FROM trades")
+    assert t["disc"] == pytest.approx(0.04) and t["paid"] == pytest.approx(5000 / 3000)
+    step(ch, w, 12, 0.999)
+    step(ch, w, 24, 0.998)
+    (t,) = st.rows("SELECT * FROM trades")
+    gas = 2 * 400_000 * 2e-9 * 3000
+    assert t["reason"] == "close" and t["pnl_usd"] == pytest.approx(5000 * (0.998 / 0.96 - 1) - gas)
+    assert t["best_other"] == pytest.approx(t["got"])  # もう一方のプールは 1.0 のまま
+    assert "決済 1 回" in report(st, [5000])
+
+
+def test_reference_is_free_of_pool_fee():
+    ch, st = FakeChain(), Store(":memory:")
+    ch.fee = 0.003
+    w = Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    w.backfill()
+    assert w.ref(ROUTE, D0) == pytest.approx(1.0)
+
+
+def test_position_survives_restart_and_dead_pool_counts_as_loss(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    w = Watcher(ch, ch, [ROUTE, OTHER], st, [5000], 400_000, 1.0, say=lambda m: None)
+    assert len(w.pos) == 1
+    ch.ts += int(R.max_hold_sec)
+    w.backfill()
+    step(ch, w, 0, None)
+    (t,) = st.rows("SELECT * FROM trades")
+    assert t["close_ts"] is None and t["reason"] == "stuck"
+    assert "いま売ると -5004.8 ドル (うち売り先なし 1 件)" in report(st, [5000])
+
+
+def test_rpc_failure_keeps_state(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    ch.fail = True
+    with pytest.raises(RpcError):
+        w.tick()
+    ch.fail = False
+    step(ch, w, 24, 0.97)
+    assert len(st.rows("SELECT * FROM trades")) == 1
+
+
+def test_block_at_with_changed_block_time():
+    class C(Chain):
+        def read(self, quotes, block=None):  # 1000 番から 1 ブロック 0.2 秒、その前は 2 秒
+            return Snapshot(int(5000 + (block - 5000) * (0.2 if block >= 5000 else 2)), [])
+
+    c = C("base", [])
+    assert abs(c.read([], c.block_at(1000, 5, near=20000)).ts - 1000) <= 5
+
+
+def test_config_loads():
+    cfg = load("lstdip.toml")
+    assert {r.unit for r in cfg["routes"]} == {"ETH", "BTC"}  # ドル系は入れない (docs/lstdip.md)
+
+
+def test_empty_side_price_is_not_a_reference():
+    """買う側の在庫が空の日は値段が何倍にも飛ぶ (2026-11 の weETH で実際にあった)。基準にしない"""
+    ch, st = FakeChain(), Store(":memory:")
+    w = Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    w._save_prices([ROUTE], D0 - 100, [0.05 / 2.96, 0.05 * 1.1068])
+    assert not st.rows("SELECT * FROM prices")
+    w._save_prices([ROUTE], D0 - 100, [0.05 / 1.1001, 0.05 * 1.0999])
+    assert st.rows("SELECT price FROM prices")[0]["price"] == pytest.approx(1.1)
+
+
+def test_no_reference_is_reported_as_failure():
+    ch, st = FakeChain(), Store(":memory:")
+    w = Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    with pytest.raises(RpcError):
+        w.tick()
+    assert "見張れていない 1 通り" in report(st, [5000])
+
+
+def test_open_position_survives_config_changes(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    new = dataclasses.replace(ROUTE, pool="0x" + "55" * 20)
+    w = Watcher(ch, ch, [OTHER, new], st, [20000], 400_000, 1.0, say=lambda m: None)
+    assert w.backfill() == (42, True)  # 足したプールだけ、過去の値段を読む
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    assert st.rows("SELECT reason FROM trades")[0]["reason"] == "close"
+    assert "== 1 回 $5000" in report(st, [20000])
+
+
+def test_signal_lost_by_restart_is_counted(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    assert "結果を見られなかった合図 1 回" in report(st, [5000])
+
+
+class PostChain(Chain):
+    limit = 3
+
+    def _post(self, urls, method, params):
+        w = lambda v: f"{v:064x}"  # noqa: E731
+        if method == "eth_blockNumber":
+            return "0x10"
+        n = int(params[0]["data"][10 + 64 : 10 + 128], 16)
+        if n > self.limit + 1:
+            raise RpcError("out of gas", refused=True)
+        body = [w(1) + w(0x40) + w(32) + w(self.ts if i == 0 else 10**18) for i in range(n)]
+        return "0x" + w(0x20) + w(n) + "".join(w(32 * n + 128 * i) for i in range(n)) + "".join(body)
+
+
+def test_read_splits_when_node_refuses_and_rejects_stale_block():
+    c = PostChain("arbitrum", ["a", "b"], batch=25)
+    c.ts = int(time.time())
+    assert c.read([(ROUTE, "buy", 1.0)] * 10).out == [1.0] * 10
+    c.ts -= 1000
+    with pytest.raises(RpcError):
+        c.read([(ROUTE, "buy", 1.0)])
+    assert c.rpcs == ["b", "a"]
+
+
+@pytest.mark.parametrize("raw", ["0x1234", "0xzz"])
+def test_garbage_response_is_rpc_error(raw):
+    class C(Chain):
+        def _post(self, urls, method, params):
+            return "0x10" if method == "eth_blockNumber" else raw
+
+    with pytest.raises(RpcError):
+        C("base", ["a"]).read([(ROUTE, "buy", 1.0)])
+
+
+def test_loop_keeps_watching_when_archive_is_down(tmp_path, monkeypatch):
+    from tbf.lstdip import __main__ as m
+
+    ticks, stop = [], threading.Event()
+
+    class W:
+        routes = [ROUTE]
+
+        def backfill(self, budget_sec):
+            raise RpcError("archive down")
+
+        def tick(self):
+            ticks.append(1)
+            stop.set()
+
+    monkeypatch.setattr(m, "watcher_of", lambda *a: W())
+    m.loop({"poll_interval_sec": 5}, "ethereum", str(tmp_path / "x.sqlite"), stop)
+    assert ticks == [1]
+
+
+def test_backfill_reads_today_from_live_rpc():
+    c = FakeChain()
+    read, seen = c.read, []
+    c.read = lambda q, block=None: (seen.append(block), read(q, block))[1]
+    w = Watcher(c, c, [ROUTE], Store(":memory:"), [5000], 400_000, 1.0, say=lambda m: None)
+    w.backfill()
+    assert seen[0] is None
+
+
+@pytest.mark.parametrize("raw", ["0xzz", [], {"baseFeePerGas": None}])
+def test_bad_head_and_base_fee_are_rpc_errors(raw):
+    class C(Chain):
+        def _post(self, urls, method, params):
+            return raw
+
+    for f in (C("base", ["a"]).head, C("base", ["a"]).base_fee):
+        with pytest.raises(RpcError):
+            f()
+
+
+def test_removed_route_leaves_status(world):
+    ch, st, w = world
+    step(ch, w, 12, None)
+    assert "見張れていない 1 通り" in report(st, [5000])
+    Watcher(ch, ch, [OTHER], st, [5000], 400_000, 1.0, say=lambda m: None)
+    assert "見張れていない" not in report(st, [5000])
+
+
+def test_metrics_count_open_loss(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    text = metrics(st, {"ethereum": 1.0})
+    assert 'lstdip_last_ok_timestamp_seconds{chain="ethereum"} 1.0' in text
+    assert 'lstdip_trades_open{size="5000"} 1' in text
+    assert 'lstdip_pnl_usd{size="5000"} -5004.8' in text  # まだ一度も売値を読めていないうちは全損で数える
