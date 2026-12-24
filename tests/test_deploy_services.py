@@ -22,7 +22,7 @@ def header(unit: Path, key: str) -> str:
 
 
 def test_there_are_services():
-    assert any(u.stem == "okxlimit" for u in UNITS)
+    assert any(u.stem == "wickladder" for u in UNITS)
 
 
 @pytest.mark.parametrize("unit", UNITS, ids=lambda u: u.stem)
@@ -66,12 +66,6 @@ def test_prometheus_reads_what_setup_writes():
         assert f"/etc/prometheus/{path}" in prom
     assert '$TARGETS/trade-bot-$m.json' in setup and '$TARGETS/services/$name.json' in setup
     assert "prometheus/targets/" in (ROOT / "deploy/monitoring/.gitignore").read_text()
-
-
-def test_old_unit_path_still_resolves():
-    """この仕組みが入る前の setup-bot-server.sh は deploy/okxlimit.service を入れようとする。
-    無いとその回の更新が途中で失敗するので、リンクを残してある"""
-    assert (ROOT / "deploy/okxlimit.service").resolve() == (SERVICES / "okxlimit.service").resolve()
 
 
 @pytest.mark.parametrize("script", ["deploy/setup-bot-server.sh", "deploy/auto-update.sh"])

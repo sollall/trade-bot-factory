@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 D = ROOT / "deploy/monitoring/grafana/dashboards"
 PAGES = {f.stem: json.loads(f.read_text()) for f in D.glob("*.json")}
-OVERVIEW, BOT, OKXLIMIT = (PAGES[n] for n in ("overview", "bot", "okxlimit"))
+OVERVIEW, BOT = (PAGES[n] for n in ("overview", "bot"))
 
 
 def _panels(d: dict) -> list[dict]:
@@ -103,17 +103,8 @@ def test_bot_metrics_used_by_pages_exist():
     assert len(names) > 15 and all(f'"{n}"' in src for n in names), names
 
 
-def test_okxlimit_page_filters_by_mode():
-    for e in _exprs(OKXLIMIT):
-        for name, sel in re.findall(r"\b(okxlimit_(?:order|book|submission)_[a-z0-9_]+)(\{[^}]*\})?", e):
-            assert 'mode=~"$mode"' in sel, (name, e)
-    # 本番と paper が並ぶので、どちらか分かるようにする
-    legends = [t.get("legendFormat", "") for p in OKXLIMIT["panels"] for t in p["targets"]]
-    assert all("{{mode}}" in x for x in legends if "{{order}}" in x or "{{book}}" in x)
-
-
 def test_tool_metrics_used_by_pages_exist():
-    for tool in ("okxlimit", "wickladder", "dexspike", "pdxgap"):
+    for tool in ("wickladder", "pdxgap"):
         src = (ROOT / f"tbf/{tool}/metrics.py").read_text()
         names = {n for d in PAGES.values() for e in _exprs(d) for n in re.findall(rf"\b{tool}_[a-z0-9_]+", e)}
         assert len(names) > 5 and all(f'"{n}"' in src for n in names), names

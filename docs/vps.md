@@ -110,8 +110,7 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 | Bot 一覧 | 動いている bot (本番・paper・monpump) の比較表とグラフ (リターン・ドローダウン)、常駐の道具の一覧。`mode` で本番だけに絞れる。本番と paper の金額は足さない |
 | Bot 個別 | bot 1 つの資産・ドローダウン・持ち高・約定の質・ログ。上の `mode` と `bot` で切り替える。新しい bot も自動で選べる |
 | monpump (paper) | 監視対象 (タグの日時・残り)、保有の明細 (建値・現在値・逆指値・含み損益)、資産、決済の成績、ログ |
-| okxlimit | 指値の状態・距離・履歴、ヒゲ拾い (books)。本番と paper が並ぶので `mode` で絞る |
-| wickladder / dexspike / pdxgap | 注文しない道具。1 つにつき 1 ページ |
+| wickladder / pdxgap | 注文しない道具。1 つにつき 1 ページ |
 | 監視の状態 | 数字の収集の成否、cron の所要時間と遅れ、動いている build、管理外の持ち高 |
 
 一覧の「リターンの比較」は、選んだ期間の始まりを 0% にそろえます。始めた時期が違う bot は「記録の日数」と合わせて見てください。
@@ -127,7 +126,7 @@ Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォ�
 
 bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
 Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
-送るのは `trade-bot*`・`okxlimit`・`delistwatch`・`wickladder`・`dexspike`・`monpump-paper`・`pdxgap`・`arb-shadow` の unit だけです。
+送るのは `trade-bot*`・`delistwatch`・`wickladder`・`monpump-paper`・`pdxgap`・`arb-shadow` の unit だけです。
 
 1. 左のメニューの Explore → 上のデータソースを「Loki」にする
 2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)
@@ -205,7 +204,7 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
 
 ## 常駐の道具 (`deploy/services/`)
 
-bot (`bots/`) のほかに、ずっと動かしておく道具 (OKX DEX の指値 `okxlimit`、DEX の指値のペーパー運用 `wickladder` など) も、**main に入れるだけでサーバーで起動し、
+bot (`bots/`) のほかに、ずっと動かしておく道具 (DEX の指値のペーパー運用 `wickladder` など) も、**main に入れるだけでサーバーで起動し、
 Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/services/*.service` を全部入れて起動するためです。
 
 - 足す: `deploy/services/<名前>.service` を置く。消す: そのファイルを消す (次の更新で止めて外します)

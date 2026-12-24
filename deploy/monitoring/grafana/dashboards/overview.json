@@ -57,32 +57,8 @@
     },
     {
       "type": "link",
-      "title": "okxlimit",
-      "url": "/d/trade-bot-factory-okxlimit",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
       "title": "wickladder",
       "url": "/d/trade-bot-factory-research",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "dexspike",
-      "url": "/d/trade-bot-factory-dexspike",
       "icon": "bolt",
       "keepTime": true,
       "includeVars": false,
@@ -269,7 +245,7 @@
           "values": false
         }
       },
-      "description": "今ある bot の「資産 − 割当資金」の合計。本番と paper は足さずに別々に出す。okxlimit などの道具は入っていない",
+      "description": "今ある bot の「資産 − 割当資金」の合計。本番と paper は足さずに別々に出す。wickladder などの道具は入っていない",
       "gridPos": {
         "x": 4,
         "y": 0,
@@ -1612,7 +1588,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(okxlimit|dexspike|pdxgap)\"), \"page\", \"trade-bot-factory-research\", \"service\", \"wickladder\")",
+          "expr": "label_replace(label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(pdxgap)\"), \"page\", \"trade-bot-factory-research\", \"service\", \"wickladder\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1624,19 +1600,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (service) (okxlimit_send_enabled) or max by (service) (pdxgap_up{mode=\"live\"}) or 0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\"} == 1)",
-          "format": "table",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "max by (service) (okxlimit_configured or dexspike_configured)",
+          "expr": "max by (service) (pdxgap_up{mode=\"live\"}) or 0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\"} == 1)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1648,7 +1612,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(sum by (service) (increase(okxlimit_order_errors_total[1h])) or sum by (service) (increase(wickladder_pair_errors_total[1h])) or sum by (service) (increase(dexspike_reconnects_total[1h])) or sum by (service) (increase(pdxgap_feed_decode_errors_total[1h])))",
+          "expr": "round(sum by (service) (increase(wickladder_pair_errors_total[1h])) or sum by (service) (increase(pdxgap_feed_decode_errors_total[1h])))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1660,7 +1624,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(sum by (service) (increase(okxlimit_order_submissions_total[24h])) or sum by (service) (increase(wickladder_ladder_touches_total[24h])) or sum by (service) (increase(dexspike_spikes_total[24h])) or sum by (service) (increase(pdxgap_episodes_closed_total[24h])))",
+          "expr": "round(sum by (service) (increase(wickladder_ladder_touches_total[24h])) or sum by (service) (increase(pdxgap_episodes_closed_total[24h])))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1681,16 +1645,14 @@
               "service": 0,
               "Value #A": 1,
               "Value #B": 2,
-              "Value #C": 3,
-              "Value #D": 4,
-              "Value #E": 5,
-              "page": 6
+              "Value #D": 3,
+              "Value #E": 4,
+              "page": 5
             },
             "renameByName": {
               "service": "道具",
               "Value #A": "状態",
               "Value #B": "注文",
-              "Value #C": "鍵",
               "Value #D": "エラー (1 時間)",
               "Value #E": "24 時間の動き",
               "page": "page"
@@ -1829,50 +1791,6 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "鍵"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "鍵待ち",
-                        "color": "red",
-                        "index": 0
-                      },
-                      "1": {
-                        "text": "設定済み",
-                        "color": "text",
-                        "index": 1
-                      }
-                    }
-                  },
-                  {
-                    "type": "special",
-                    "options": {
-                      "match": "null+nan",
-                      "result": {
-                        "text": "—",
-                        "color": "text"
-                      }
-                    }
-                  }
-                ]
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
               "options": "エラー (1 時間)"
             },
             "properties": [
@@ -1936,7 +1854,7 @@
           }
         ]
       },
-      "description": "道具ごとに損益の単位が違うので、ここでは損益を比べない。「24 時間の動き」は、okxlimit = 出した注文、wickladder = 注文に触れた回数、dexspike = 拾った動き、pdxgap = 閉じた取得 の回数。mode の絞り込みは効かない",
+      "description": "道具ごとに損益の単位が違うので、ここでは損益を比べない。「24 時間の動き」は、wickladder = 注文に触れた回数、pdxgap = 閉じた取得 の回数。mode の絞り込みは効かない",
       "gridPos": {
         "x": 0,
         "y": 25,

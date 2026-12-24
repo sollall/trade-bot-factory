@@ -57,32 +57,8 @@
     },
     {
       "type": "link",
-      "title": "okxlimit",
-      "url": "/d/trade-bot-factory-okxlimit",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
       "title": "wickladder",
       "url": "/d/trade-bot-factory-research",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "dexspike",
-      "url": "/d/trade-bot-factory-dexspike",
       "icon": "bolt",
       "keepTime": true,
       "includeVars": false,
