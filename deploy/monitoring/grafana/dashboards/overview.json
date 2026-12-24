@@ -724,7 +724,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max by (mode, bot) (max_over_time(tbf_bot_drawdown_ratio{mode=~\"$mode\"}[30d]))",
+          "expr": "-max by (mode, bot) (max_over_time(tbf_bot_drawdown_ratio{mode=~\"$mode\"}[30d])) and on (mode, bot) tbf_bot_errors_1h{mode=~\"$mode\"}",
           "format": "table",
           "instant": true,
           "range": false
@@ -748,7 +748,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (mode, bot) ((time() - min_over_time(timestamp(tbf_bot_equity_usd{mode=~\"$mode\"})[90d:1h])) / 86400)",
+          "expr": "max by (mode, bot) ((time() - min_over_time(timestamp(tbf_bot_equity_usd{mode=~\"$mode\"})[90d:1h])) / 86400) and on (mode, bot) tbf_bot_errors_1h{mode=~\"$mode\"}",
           "format": "table",
           "instant": true,
           "range": false

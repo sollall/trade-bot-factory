@@ -68,6 +68,9 @@ def test_overview_compares_all_bots_and_links_to_their_pages():
     # 初回 tick の前の bot も出す
     assert "tbf_bot_errors_1h" in panel["targets"][0]["expr"]
     assert all('mode=~"$mode"' in t["expr"] for t in panel["targets"])
+    # 過去にさかのぼる列は、いま動かしている bot に絞る (外した bot が「初回実行待ち」の行として残らないように)
+    past = [t["expr"] for t in panel["targets"] if "_over_time(" in t["expr"]]
+    assert past and all(e.endswith('and on (mode, bot) tbf_bot_errors_1h{mode=~"$mode"}') for e in past)
     merge, organize = panel["transformations"]
     assert merge["id"] == "merge"
     assert {"Value #" + t["refId"] for t in panel["targets"][1:]} <= set(organize["options"]["renameByName"])
