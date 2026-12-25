@@ -94,6 +94,11 @@ def blocked(ref: float, fair: Optional[float], paid: float, got: float, back: Op
     return None
 
 
+def expected_usd(ref: float, paid: float, got: float, usd: float, gas_usd: float, rules: Rules) -> float:
+    """売ってよい値段 (基準の exit_gap 下) まで戻ったとして、今のガス代で往復したときに残るドル"""
+    return (got * ref * (1 - rules.exit_gap) - paid) * usd - 2 * gas_usd
+
+
 def on_position(ts: float, sell_out: Optional[float], pos: Position, rules: Rules) -> Decision:
     """建玉があるとき。sell_out は全量をいま売って受け取る量。pos.exit_since を書き換える"""
     if ts - pos.ts >= rules.max_hold_sec:

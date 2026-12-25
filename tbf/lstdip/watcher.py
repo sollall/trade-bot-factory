@@ -290,17 +290,19 @@ class Watcher:
             if d.action == "open" and k in self.small:
                 result = "small"
             elif d.action == "open" and got:
-                venues, fair = self._venues(r), fair_price(r, self.rates)
+                venues, fair, gas = self._venues(r), fair_price(r, self.rates), self._gas(block)
                 # 買う前の状態で全量を売り戻した量。自分の買いで同じプールの値段は上がるので、厳しめの見方
                 back = max((o for o in self.chain.read([(x, "sell", got) for x in venues], block).out if o), default=None)
                 result = e.blocked(ref, fair, paid, got, back, self.rules) or "open"
+                if result == "open" and e.expected_usd(ref, paid, got, self.usd[r.unit], gas, self.rules) <= 0:
+                    result = "gas"
                 if result == "open":
-                    self._open(r, size, paid, got, ref, full or 0.0, ts, block, back, fair)
+                    self._open(r, size, paid, got, ref, full or 0.0, ts, back, fair, gas)
             del self.sigs[k]
             self.store.run("UPDATE signals SET fill_ts=?, fill_disc=?, result=? WHERE id=?", ts, full, result, sid)
 
-    def _open(self, r: Route, size: int, paid: float, got: float, ref: float, disc: float, ts: int, block: Optional[int], back: Optional[float], fair: Optional[float]) -> None:
-        p = e.Position(ts, ref, paid, got, self.usd[r.unit], self._gas(block))
+    def _open(self, r: Route, size: int, paid: float, got: float, ref: float, disc: float, ts: int, back: Optional[float], fair: Optional[float], gas: float) -> None:
+        p = e.Position(ts, ref, paid, got, self.usd[r.unit], gas)
         cur = self.store.run(
             "INSERT INTO trades(route,size,open_ts,ref,paid,got,usd,disc,exit_now,open_gas_usd,rules,fair) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             r.key, size, ts, ref, paid, got, p.usd, disc, back / (got * ref) if back else None, p.gas_usd, RULES, fair,

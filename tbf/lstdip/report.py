@@ -8,7 +8,7 @@ import time
 from tbf.lstdip.store import RULES, Store
 from tbf.promtext import Lines
 
-BLOCKED = {"small": "ふだんから薄くて対象外", "thin": "その時の出口が薄い", "stale": "ふだんから発行元の価値より安い", "rich": "発行元の価値より 2% 安くない", "norate": "交換比率が読めない"}
+BLOCKED = {"small": "ふだんから薄くて対象外", "thin": "その時の出口が薄い", "stale": "ふだんから発行元の価値より安い", "rich": "発行元の価値より 2% 安くない", "norate": "交換比率が読めない", "gas": "戻ってもガス代で負ける"}
 
 
 def _ago(ts: float) -> str:

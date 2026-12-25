@@ -75,13 +75,14 @@ class FakeChain:
 
     def __init__(self):
         self.ts, self.price, self.fail, self.fee = D0, {}, False, 0.0
+        self.gwei = 1.0
         self.rate, self.sell, self.past = 1.0, {}, {}  # past: (プール, 日) → 過去に全額を売ったときの損
 
     def head(self):
         return self.ts
 
     def base_fee(self, block=None):
-        return 1.0
+        return self.gwei
 
     def block_at(self, ts, tolerance, near=None):
         return int(ts)
@@ -563,3 +564,25 @@ def test_many_threads_can_upgrade_the_same_database(tmp_path):
     db.close()
     with ThreadPoolExecutor(8) as ex:
         list(ex.map(lambda _: Store(tmp_path / "x.sqlite").rows("SELECT rules FROM trades"), range(24)))
+
+
+@pytest.mark.parametrize("gwei, result", [(50.0, "open"), (60.0, "gas")])
+def test_not_bought_when_gas_eats_the_expected_profit(world, gwei, result):
+    ch, st, w = world
+    ch.gwei = gwei  # 3% 安の 5,000 ドルは、戻れば約 139 ドル。往復のガス代は (gwei + 1) x 2.4 ドル
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == result
+    assert ("ガス代で負ける 1 回" in report(st, [5000])) == (result == "gas")
+
+
+def test_sizes_per_chain_and_old_config(tmp_path):
+    cfg = load("lstdip.toml")
+    assert {c["name"]: c["sizes_usd"] for c in cfg["chains"]} == {"ethereum": [20000], "arbitrum": [5000], "base": [5000]}
+    assert cfg["sizes_usd"] == [5000, 20000]
+    old = "\n".join(x for x in open("lstdip.toml").read().splitlines() if not x.startswith("sizes_usd"))
+    (tmp_path / "old.toml").write_text("sizes_usd = [5000, 20000]\n" + old)  # サーバーに写してある前の形
+    assert all(c["sizes_usd"] == [5000, 20000] for c in load(str(tmp_path / "old.toml"))["chains"])
+    (tmp_path / "bad.toml").write_text(old)
+    with pytest.raises(SystemExit):
+        load(str(tmp_path / "bad.toml"))
