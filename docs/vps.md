@@ -94,6 +94,7 @@ sudo docker compose -f docker-compose.vps.yml up -d
 - bot の数字を読むトークン (`prometheus/secrets/`): `/etc/trade-bot/<mode>.env` の `ADMIN_TOKEN` から写します。
   `ADMIN_TOKEN` を変えたら、bot を再起動したあと `setup-bot-server.sh` を流してください (次の更新でも追従します)
 - アラートと設定 (`prometheus/*.yml`) の変更: Prometheus に合図を送って読み直させます (止めません)
+- ログ送り (`alloy/config.alloy`) の変更: 動いていれば Alloy を起動し直します
 - ダッシュボード (`grafana/dashboards/`): Grafana が自分で読み直します。新しい bot は、数字が出始めれば同じダッシュボードに並びます
 
 手元から:
@@ -111,6 +112,7 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 | Bot 個別 | bot 1 つの資産・ドローダウン・持ち高・約定の質・ログ。上の `mode` と `bot` で切り替える。新しい bot も自動で選べる |
 | monpump (paper) | 監視対象 (タグの日時・残り)、保有の明細 (建値・現在値・逆指値・含み損益)、資産、決済の成績、ログ |
 | pdxgap | 注文しない道具 (paper) |
+| lstdip | チェーンごとの 3 つの bot (paper) の状態・保有・損益の比較とログ |
 | 監視の状態 | 数字の収集の成否、cron の所要時間と遅れ、動いている build、管理外の持ち高 |
 
 一覧の「リターンの比較」は、選んだ期間の始まりを 0% にそろえます。始めた時期が違う bot は「記録の日数」と合わせて見てください。
@@ -126,7 +128,7 @@ Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォ�
 
 bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
 Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
-送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`pdxgap`・`lstdip`・`arb-shadow` の unit だけです。
+送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`pdxgap`・`lstdip-*`・`arb-shadow` の unit だけです。
 
 1. 左のメニューの Explore → 上のデータソースを「Loki」にする
 2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)
@@ -214,6 +216,8 @@ Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/s
 - Grafana に出す: 道具が `127.0.0.1:<番号>/metrics` に数字を出し、unit の先頭に `# tbf-metrics-port: <番号>` と書く。
   それだけで Prometheus の見張り先に入ります (`job` と `service` のラベルが道具の名前になる)。止まれば `ServiceDown` のアラートが出ます。
   グラフは `deploy/monitoring/grafana/dashboards/` に、アラートは `prometheus/alerts.yml` に足す
+- 名前を変える・分ける: 新しい unit の先頭に `# tbf-replaces: <前の名前>` と書くと、サーバーの `/etc/trade-bot/<前の名前>.env` を写し、
+  前の名前が `SERVICES_OFF` にあれば新しいほうも動かしません。記録の引き継ぎは道具ごとに用意します (例: `lstdip-*`)
 - 入れ替える前のチェック: unit の先頭に `# tbf-precheck: <python の引数>` と書くと、通らない版では入れ替えません (動いているものは前の版のまま)
 - このサーバーでだけ動かさない: `sudo SERVICES_OFF="<名前> <名前>" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`
   (サーバーが覚えます。戻すときは `SERVICES_OFF=""`)

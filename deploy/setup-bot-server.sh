@@ -252,10 +252,14 @@ write_target() { install -m 0644 /dev/null "$1"; printf '%s\n' "$2" > "$1"; }
 install -d -m 0755 "$TARGETS" "$TARGETS/services"
 rm -f "$TARGETS"/services/*.json
 INSTALLED=""
+KEEP=""      # 新しいほうがチェックに通らず、まだ止めてはいけない前の名前
+REPLACED=""  # 新しいほうに入れ替えた前の名前
 for unit in "$APP_DIR"/deploy/services/*.service; do
   [ -f "$unit" ] || continue
   name="$(basename "$unit" .service)"
-  if is_off "$name"; then
+  # 名前を変えた・分けた道具 (# tbf-replaces: <前の名前>) は、前の名前の SERVICES_OFF と鍵のファイルを引き継ぐ
+  was="$(unit_header "$unit" tbf-replaces)"
+  if is_off "$name" || { [ -n "$was" ] && is_off "$was"; }; then
     echo "== $name: このサーバーでは動かしません (SERVICES_OFF)"
     systemctl disable --now "$name" 2>/dev/null || true
     continue
@@ -263,22 +267,29 @@ for unit in "$APP_DIR"/deploy/services/*.service; do
   echo "== $name"
   INSTALLED="$INSTALLED $name"
   if [ -f "$APP_DIR/deploy/services/$name.env" ]; then
-    [ -f "/etc/trade-bot/$name.env" ] || install -m 0600 "$APP_DIR/deploy/services/$name.env" "/etc/trade-bot/$name.env"
+    if [ ! -f "/etc/trade-bot/$name.env" ]; then
+      template="$APP_DIR/deploy/services/$name.env"
+      if [ -n "$was" ] && [ -f "/etc/trade-bot/$was.env" ]; then template="/etc/trade-bot/$was.env"; fi
+      install -m 0600 "$template" "/etc/trade-bot/$name.env"
+      [ -z "$was" ] || sed -i "s/systemctl restart $was\$/systemctl restart $name/" "/etc/trade-bot/$name.env"
+    fi
     chown root:root "/etc/trade-bot/$name.env"; chmod 0600 "/etc/trade-bot/$name.env"
   fi
   port="$(unit_header "$unit" tbf-metrics-port)"
   [ -z "$port" ] || write_target "$TARGETS/services/$name.json" "[{\"targets\": [\"127.0.0.1:$port\"], \"labels\": {\"service\": \"$name\"}}]"
-  install -m 0644 "$unit" "/etc/systemd/system/$name.service"
-  systemctl daemon-reload
-  systemctl enable "$name" >/dev/null
   # 入れ替える前のチェック (設定が読めるか等) に通らない版では入れ替えない (動いていれば前の版のまま)
   precheck="$(unit_header "$unit" tbf-precheck)"
   # shellcheck disable=SC2086  # 引数として分けて渡す (unit の中に書くのは空白を含まない語だけ)
   if [ -n "$precheck" ] && ! as_bot $precheck; then
     echo "warning: $name のチェックに通らないので入れ替えません (動いていれば前の版のまま)"
+    KEEP="$KEEP $was"
     continue
   fi
-  systemctl restart "$name"
+  install -m 0644 "$unit" "/etc/systemd/system/$name.service"
+  systemctl daemon-reload
+  systemctl enable "$name" >/dev/null
+  REPLACED="$REPLACED $was"
+  systemctl restart "$name" || true  # 1 つ起動できなくても、残りの道具は入れる (下で警告する)
   sleep 5
   if systemctl is-active --quiet "$name"; then
     echo "$name: ${NEW:0:12} で動いています"
@@ -289,8 +300,11 @@ done
 # main から消えた道具は止めて外す (前回までにこのスクリプトが入れたものだけ)
 for name in $(cat "$SVC_LIST" 2>/dev/null || true); do
   case " $INSTALLED " in *" $name "*) continue ;; esac
-  is_off "$name" && continue
   [ -f "$APP_DIR/deploy/services/$name.service" ] && continue
+  case " $REPLACED " in
+    *" $name "*) ;;
+    *) case " $KEEP " in *" $name "*) INSTALLED="$INSTALLED $name"; echo "== $name: 新しいほうを入れられなかったので、そのまま動かします"; continue ;; esac ;;
+  esac
   echo "== $name: リポジトリから消えたので止めて外します"
   systemctl disable --now "$name" 2>/dev/null || true
   rm -f "/etc/systemd/system/$name.service"

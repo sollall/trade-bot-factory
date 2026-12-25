@@ -69,6 +69,18 @@
     },
     {
       "type": "link",
+      "title": "lstdip",
+      "url": "/d/trade-bot-factory-lstdip",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
       "title": "監視の状態",
       "url": "/d/trade-bot-services",
       "icon": "bolt",

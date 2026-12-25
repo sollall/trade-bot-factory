@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
+import shutil
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -60,3 +65,39 @@ class Store:
         self.run("INSERT OR IGNORE INTO polls(chain, hour) VALUES (?,?)", chain, int(ts // 3600))
         col = "failed = failed + 1, last_error = ?" if error else "ok = ok + 1, last_error = COALESCE(?, last_error)"
         self.run(f"UPDATE polls SET {col} WHERE chain = ? AND hour = ?", error, chain, int(ts // 3600))
+
+
+def adopt(old: str | Path, new: str | Path, chain: str) -> bool:
+    """チェーンごとに分ける前の記録 old から、chain の分だけを new に写す。new がもうあれば何もしない。
+
+    old は読むだけ (フォルダに書き込めなくてもよい)。まだ動いているプロセスがあると、その後の記録が抜けるので写さずに落ちる。
+    途中で落ちても、作りかけは new の名前にならない
+    """
+    old, new = Path(old), Path(new)
+    if new.exists() or not old.exists():
+        return False
+    lock = Path(f"{old}.lock")
+    with open(lock if lock.exists() else old) as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            raise SystemExit(f"{old} はまだ使われている。前の lstdip を止めてから動かす")
+        with tempfile.TemporaryDirectory(dir=new.parent, prefix="adopt-") as d:
+            tmp = Path(d) / "db"
+            for end in ("", "-wal"):  # -wal には、まだ本体に入っていない記録が残っていることがある
+                if Path(f"{old}{end}").exists():
+                    shutil.copyfile(f"{old}{end}", f"{tmp}{end}")
+            s = Store(tmp)
+            with closing(s.db):
+                if (bad := s.rows("PRAGMA quick_check")[0][0]) != "ok":
+                    raise SystemExit(f"{old} が壊れている: {bad}")
+                for (table,) in s.rows("SELECT name FROM sqlite_master WHERE type = 'table'"):
+                    cols = {x["name"] for x in s.rows(f"PRAGMA table_info({table})")}
+                    if "route" in cols:
+                        s.run(f"DELETE FROM {table} WHERE substr(route, 1, ?) != ?", len(chain) + 1, chain + ":")
+                    elif "chain" in cols:
+                        s.run(f"DELETE FROM {table} WHERE chain != ?", chain)
+                s.db.execute("VACUUM")
+                s.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            os.replace(tmp, new)
+    return True
