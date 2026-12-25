@@ -150,7 +150,7 @@ class Watcher:
         if self.sized == today or not self.routes or time.monotonic() < self.sizes_try:
             return
         days, ok = range(today - self.rules.size_days, today), True
-        for d in days:
+        for d in reversed(days):  # 途中で失敗しても、一番新しい日は読めているように
             have = {(x["route"], x["size"]) for x in self.store.rows("SELECT route, size FROM sizes WHERE day = ? AND loss < 1", d)}
             if all((r.key, s) in have for r in self.routes for s in self.sizes):
                 continue

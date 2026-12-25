@@ -586,3 +586,11 @@ def test_sizes_per_chain_and_old_config(tmp_path):
     (tmp_path / "bad.toml").write_text(old)
     with pytest.raises(SystemExit):
         load(str(tmp_path / "bad.toml"))
+
+
+def test_newest_day_is_measured_first(world):
+    ch, st, w = world
+    days = []
+    w._measure = days.append
+    step(ch, w, 12, 1.0)
+    assert days == [DAY0 - 1, DAY0 - 2, DAY0 - 3]
