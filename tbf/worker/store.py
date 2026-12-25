@@ -57,7 +57,7 @@ class BotRow:
         px = {**self.prices(), **(prices or {})}
         total = pf.total_cash
         for alias, pos in pf.holdings.items():
-            inst = bot.instruments.get(alias)
+            inst = bot.instrument(alias)
             if inst is not None:
                 total += holding_value(inst, pos, px.get(alias, pos.avg_price))
         return total

@@ -31,12 +31,20 @@ class FakeMarket:
     def __init__(self):
         self.px: dict[str, float] = {}
         self.closes: dict[str, dict[int, float]] = {}
+        self.gone: set[str] = {sym("NOSUCHCOIN")}  # 取引所に無い (値段が返らない) 銘柄
+        self.no_candles: set[str] = set()  # 足とファンディングの取得が失敗する銘柄
+        self.funding_calls: list[str] = []
+        self.on_prices = None  # 値段を取っている最中に起こすこと
         self.lag_until = 0  # この時刻までは、確定したばかりの足をまだ返さない
 
     async def prices(self, symbols):
-        return {s: self.px.get(s, 1.0) for s in symbols}
+        if self.on_prices:
+            await self.on_prices()
+        return {s: self.px.get(s, 1.0) for s in symbols if s not in self.gone}
 
     async def recent(self, symbol, timeframe, count, now):
+        if symbol in self.no_candles:
+            raise RuntimeError("okx candles down")
         cur = now // DAY * DAY - (DAY if now < self.lag_until else 0)
         out = []
         for i in range(count, 0, -1):
@@ -48,6 +56,9 @@ class FakeMarket:
         return []
 
     async def funding(self, symbol, start, end):
+        self.funding_calls.append(symbol)
+        if symbol in self.no_candles:
+            raise RuntimeError("okx funding down")
         return []
 
 
@@ -113,9 +124,9 @@ async def test_endpoint_stores_signal_and_checks_token():
     assert (await app.handle("POST", URL + "?token=nope", {}, now=NOW, body='{"symbol":"DOGE"}')).status == 401
     res = await app.handle("POST", URL + "?token=sig", {}, now=NOW, body='{"symbol":"DOGEUSDT.P","price":1.0}')
     assert res.status == 200 and json.loads(res.body) == {"ok": True, "symbol": "DOGE", "tradable": True}
-    # 管理用のトークンでも通る。bot が扱わない銘柄も記録は残す
+    # 管理用のトークンでも通る。OKX に無い銘柄も記録は残す
     res = await app.handle("POST", URL, {"Authorization": "Bearer adm"}, now=NOW + 1, body="NOSUCHCOINUSDT")
-    assert json.loads(res.body)["tradable"] is False
+    assert json.loads(res.body)["tradable"] is True  # OKX にあるかどうかは、受けた時点では調べない
     rows = await db.query("SELECT symbol, consumed_at FROM signals ORDER BY id")
     assert rows == [{"symbol": "DOGE", "consumed_at": None}, {"symbol": "NOSUCHCOIN", "consumed_at": None}]
     # 通知用のトークンでは、ほかの API は開かない
@@ -369,6 +380,101 @@ async def test_halted_bot_keeps_alerts_and_starts_watching_after_resume():
     assert list(await holdings(db)) == ["DOGE"]
 
 
+# ---- 銘柄を絞らない (Bot.any_instrument) ----
+
+
+async def test_any_listed_coin_is_watched_bought_and_closed():
+    m = FakeMarket()
+    app, db = make_app(m)
+    assert "WIF" not in app.bots[0].instruments
+    await run(app, NOW)
+    res = await app.handle("POST", URL, {}, now=NOW + 1000, body="WIFUSDT.P")
+    assert json.loads(res.body)["tradable"] is True
+    await run(app, NOW + MIN)
+    day_close(m, "WIF", D0 + DAY, 1.08)
+    t = D0 + 2 * DAY + MIN
+    await run(app, t)
+    assert list(await holdings(db)) == ["WIF"]
+    # 画面・API・メトリクスも、一覧に無い銘柄の持ち高を数える
+    m.px[sym("WIF")] = 1.08 * 1.1
+    await run(app, t + MIN)
+    api = json.loads((await app.handle("GET", f"https://w/api/bots/{BOT_ID}", {}, now=t + MIN)).body)
+    assert api["any_symbol"] and api["equity"] > 1015
+    assert "WIF-USDT-SWAP" in (await app.handle("GET", f"https://w/bots/{BOT_ID}", {}, now=t + MIN)).body
+    assert 'instrument="WIF-USDT-SWAP:perp@okx"' in (await app.handle("GET", "https://w/metrics", {}, now=t + MIN)).body
+    # 手動の停止でも手仕舞える
+    await app.handle("POST", f"https://w/api/bots/{BOT_ID}/halt?flatten=true", {}, now=t + 2 * MIN)
+    assert await holdings(db) == {}
+    assert not await db.query("SELECT * FROM events WHERE level='error'")
+
+
+async def _hold(m, coins):
+    """coins を買った状態の app。最後に動かした時刻も返す"""
+    app, db = make_app(m)
+    await run(app, NOW)
+    for c in coins:
+        await app.handle("POST", URL, {}, now=NOW + 1000, body=c)
+    await run(app, NOW + MIN)
+    for c in coins:
+        day_close(m, c, D0 + DAY, 1.08)
+    await run(app, D0 + 2 * DAY + MIN)
+    assert sorted(await holdings(db)) == sorted(coins)
+    return app, db, D0 + 2 * DAY + MIN
+
+
+async def test_a_delisted_holding_does_not_block_the_stops_of_the_others():
+    m = FakeMarket()
+    app, db, t = await _hold(m, ["WIF", "BONK"])
+    m.gone.add(sym("WIF"))
+    m.px[sym("BONK")] = 1.08 * 0.8
+    await run(app, t + MIN)
+    await run(app, t + 2 * MIN)
+    assert list(await holdings(db)) == ["WIF"]
+    warns = await db.query("SELECT message FROM events WHERE level='warn'")
+    assert len(warns) == 1 and "WIF" in warns[0]["message"]  # 毎分は知らせない
+    assert not await db.query("SELECT * FROM events WHERE level='error'")
+
+
+async def test_broken_candles_of_one_coin_do_not_block_stops_even_after_a_restart():
+    m = FakeMarket()
+    app, db, t = await _hold(m, ["WIF", "BONK"])
+    m.no_candles.add(sym("WIF"))
+    app.fast_cache.clear()  # 再起動と同じ (足を持っていない)
+    t += 10 * MIN
+    m.px[sym("BONK")] = 1.08 * 0.8
+    await run(app, t)
+    assert list(await holdings(db)) == ["WIF"]
+    assert not await db.query("SELECT * FROM events WHERE level='error'")
+
+
+async def test_alert_arriving_while_prices_are_fetched_is_kept_for_the_next_round():
+    m = FakeMarket()
+    app, db = make_app(m)
+    await run(app, NOW)
+
+    async def alert():
+        m.on_prices = None
+        await app.handle("POST", URL, {}, now=NOW + MIN, body="WIF")
+
+    m.on_prices = alert
+    await run(app, NOW + MIN)
+    assert await skipped(db) == []
+    await run(app, NOW + 2 * MIN)
+    st = json.loads((await db.query("SELECT strategy_state FROM bot_state"))[0]["strategy_state"])
+    assert list(st["watch"]) == ["WIF"] and await skipped(db) == []
+
+
+async def test_only_relevant_coins_are_fetched():
+    m = FakeMarket()
+    app, db, t = await _hold(m, ["WIF"])
+    await app.handle("POST", URL, {}, now=t + 1000, body="BONK")
+    await run(app, t + MIN)
+    m.funding_calls.clear()
+    await run(app, D0 + 3 * DAY + MIN)
+    # 主銘柄 (SOL) と持っている銘柄だけ。見張っているだけの BONK は取らない
+    assert m.funding_calls == [sym("SOL"), sym("WIF")]
+
+
 # ---- OKX の価格取得 ----
 
 
@@ -459,7 +565,7 @@ async def test_metrics_show_signals_watches_and_skip_reasons():
     sig = [ln for ln in text.splitlines() if ln.startswith("tbf_signal_timestamp_seconds{")]
     assert len(sig) == 2
     assert any('symbol="DOGE"' in s and 'price="0.123"' in s and 'tradable="yes"' in s and 'delivered="yes"' in s for s in sig)
-    assert any('symbol="NOSUCHCOIN"' in s and 'tradable="no"' in s for s in sig)
+    assert any('symbol="NOSUCHCOIN"' in s for s in sig)
     assert f'tbf_bot_watch_started_timestamp_seconds{{mode="paper",bot="alt_pump_follow",symbol="DOGE",bars="0"}} {(NOW + 1000) / 1000:.10g}' in text
     assert re.search(r'tbf_bot_skip_timestamp_seconds\{mode="paper",bot="alt_pump_follow",symbol="NOSUCHCOIN",why="unknown"\} ', text)
 
