@@ -20,6 +20,14 @@ class Rules:
     min_ref_days: int = 3
     max_back_loss: float = 0.02  # 買った直後に全量を売り戻すとこれより損するなら、出口が薄いので買わない
     max_ref_gap: float = 0.01  # 基準そのものが発行元の価値よりこれより安いなら、下がったままのトークンなので買わない
+    size_days: int = 3  # 対象に入れるかを決めるために、ふだんの厚みを見る日数 (当日は使わない)
+    min_size_days: int = 2
+
+
+def big_enough(losses: list[float], rules: Rules) -> bool:
+    """ふだん、全額を基準の近く (exit_gap 以内) で売れているプールか。losses は前日までの、日ごとの売りの損。
+    暴落の最中は一時的に薄くなるので、当日の厚みでは決めない (買う直前の厚みは blocked が見る)"""
+    return len(losses) >= rules.min_size_days and median(losses) <= rules.exit_gap
 
 
 def reference(daily: dict[int, list[float]], ts: float, rules: Rules) -> Optional[float]:

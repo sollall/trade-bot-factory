@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS gaps(route TEXT, size INTEGER, ts INTEGER, spot_disc 
 CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY, route TEXT, size INTEGER, open_ts INTEGER, ref REAL, paid REAL, got REAL, usd REAL,
   disc REAL, exit_now REAL, open_gas_usd REAL, close_ts INTEGER, sold REAL, best_other REAL, close_gas_usd REAL, pnl_usd REAL, reason TEXT, last_mark REAL);
 CREATE TABLE IF NOT EXISTS filled(route TEXT, day INTEGER, n INTEGER, PRIMARY KEY(route, day)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS sizes(route TEXT, size INTEGER, day INTEGER, loss REAL, PRIMARY KEY(route, size, day)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS routes(route TEXT PRIMARY KEY, body TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS excluded(route TEXT, size INTEGER, PRIMARY KEY(route, size)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS status(route TEXT PRIMARY KEY, ts INTEGER, has_ref INTEGER, has_quote INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS polls(chain TEXT, hour INTEGER, ok INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, last_error TEXT, PRIMARY KEY(chain, hour)) WITHOUT ROWID;
 """

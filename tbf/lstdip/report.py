@@ -8,7 +8,7 @@ import time
 from tbf.lstdip.store import RULES, Store
 from tbf.promtext import Lines
 
-BLOCKED = {"thin": "出口が薄い", "stale": "ふだんから発行元の価値より安い", "rich": "発行元の価値より 2% 安くない", "norate": "交換比率が読めない"}
+BLOCKED = {"small": "ふだんから薄くて対象外", "thin": "その時の出口が薄い", "stale": "ふだんから発行元の価値より安い", "rich": "発行元の価値より 2% 安くない", "norate": "交換比率が読めない"}
 
 
 def _ago(ts: float) -> str:
@@ -21,6 +21,8 @@ def metrics(store: Store, last_ok: dict[str, float]) -> str:
     out.metric("lstdip_last_ok_timestamp_seconds", "最後に全プールを読めた時刻", "gauge", [({"chain": c}, t) for c, t in sorted(last_ok.items())])
     n = store.rows("SELECT COUNT(*) n FROM status WHERE NOT has_ref OR NOT has_quote")[0]["n"]
     out.metric("lstdip_unwatched_routes", "基準か値段が無く、見張れていない数", "gauge", [({}, n)])
+    small = store.rows("SELECT size, COUNT(*) n FROM excluded GROUP BY size")
+    out.metric("lstdip_excluded_routes", "ふだんの厚みが足りず、いま対象から外している数", "gauge", [({"size": x["size"]}, x["n"]) for x in small])
     trades: dict[int, list[sqlite3.Row]] = {}
     for t in store.rows("SELECT * FROM trades WHERE rules = ?", RULES):
         trades.setdefault(t["size"], []).append(t)
@@ -64,6 +66,9 @@ def report(store: Store, sizes: list[int]) -> str:
         filled = sum(1 for x in s if x["result"] == "open")
         out += ["", f"== 1 回 ${size}"]
         out.append(f"合図 {len(s)} 回 → その瞬間なら全量買えた {first} 回 → 約 24 秒後でも買えた {filled} 回" + (f" (ほかに、停止で結果を見られなかった合図 {lost} 回)" if lost else ""))
+        cut = store.rows("SELECT route FROM excluded WHERE size = ? ORDER BY route", size)
+        if cut:
+            out.append(f"ふだんの厚みが足りず、いま対象外 {len(cut)} 通り: " + ", ".join(f"{x['route'].split(':', 2)[2]} {x['route'].split(':')[1][:10]}" for x in cut))
         no = {k: n for k in BLOCKED if (n := sum(x["result"] == k for x in s))}
         if no:
             out.append("値段は足りたが見送った: " + "、".join(f"{BLOCKED[k]} {n} 回" for k, n in no.items()))

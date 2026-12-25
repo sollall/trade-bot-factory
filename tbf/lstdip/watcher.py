@@ -63,6 +63,8 @@ class Watcher:
         self.last_try: dict[tuple[str, int], float] = {}
         self.refs: dict[str, tuple[int, Optional[float]]] = {}
         self.sampled = 0.0
+        self.sized: Optional[int] = None  # 対象のプールを決め終えた日
+        self.small: set[tuple[str, int]] = {(r.key, s) for r in routes for s in sizes}  # 厚みを確かめるまでは対象外
         self.pos: dict[tuple[str, int], tuple[int, e.Position]] = {}
         self.by_key = {r.key: r for r in routes}
         mine = f"{chain.name}:%"
@@ -73,6 +75,7 @@ class Watcher:
         for x in store.rows("SELECT route FROM status WHERE route LIKE ?", mine):
             if x["route"] not in {r.key for r in routes}:
                 store.run("DELETE FROM status WHERE route = ?", x["route"])
+        store.run("DELETE FROM excluded WHERE route LIKE ?", mine)
         # 前回の停止で、結果を見られなかった合図
         store.run("UPDATE signals SET result = 'lost' WHERE result IS NULL AND route LIKE ?", mine)
         for t in store.rows("SELECT * FROM trades WHERE close_ts IS NULL AND route LIKE ?", mine):
@@ -135,6 +138,52 @@ class Watcher:
             self.refs[route.key] = (d, e.reference(daily, ts, self.rules))
         return self.refs[route.key][1]
 
+    # ---- 対象にするプール ----
+    def _update_sizes(self, ts: int) -> None:
+        """1 日 1 回、ふだんの厚みで対象のプールを決め直す。読めなければ、前の日の対象のまま次の機会に読み直す"""
+        today = ts // e.DAY
+        if self.sized == today or not self.routes:
+            return
+        days, ok = range(today - self.rules.size_days, today), True
+        for d in days:
+            have = {(x["route"], x["size"]) for x in self.store.rows("SELECT route, size FROM sizes WHERE day = ?", d)}
+            if all((r.key, s) in have for r in self.routes for s in self.sizes):
+                continue
+            try:
+                self._measure(d)
+            except RpcError as err:
+                self.say(f"{self.chain.name}: 過去の厚みが読めない ({err})")
+                ok = False
+        small = set()
+        for r in self.routes:
+            for s in self.sizes:
+                rows = self.store.rows("SELECT loss FROM sizes WHERE route = ? AND size = ? AND day >= ? AND day < ?", r.key, s, days.start, today)
+                if not e.big_enough([x["loss"] for x in rows], self.rules):
+                    small.add((r.key, s))
+        if not ok and self.sized is not None:
+            return
+        for (key, s), word in [(k, "外す") for k in sorted(small - self.small)] + [(k, "戻す") for k in sorted(self.small - small) if self.sized is not None]:
+            self.say(f"{key} ${s}: ふだんの厚みを見て対象{'から' if word == '外す' else 'に'}{word}")
+        self.small = small
+        self.store.run("DELETE FROM excluded WHERE route LIKE ?", f"{self.chain.name}:%")
+        for key, s in small:
+            self.store.run("INSERT INTO excluded VALUES (?,?)", key, s)
+        if ok:
+            self.sized = today
+
+    def _measure(self, day: int) -> None:
+        """その日の昼 (UTC) に、全額を一番高く売れるプールで売ったときの、中間の値段からの損"""
+        block, n = self.chain.block_at((day + 0.5) * e.DAY, 3600), len(self.routes)
+        out = self.chain.read(self._ref_quotes(self.routes), block).out
+        mid = {r.key: (sold / got) ** 0.5 for r, got, sold in zip(self.routes, out[:n], out[n:]) if got and sold}
+        ask = [(r, s, s / self.usd[r.unit] / mid[r.key]) for r in self.routes if r.key in mid for s in self.sizes]
+        price = {(r.key, s): (o or 0.0) / amt for (r, s, amt), o in zip(ask, self.chain.read([(r, "sell", amt) for r, _, amt in ask], block).out)}
+        for r in self.routes:
+            for s in self.sizes:
+                best = max(price.get((x.key, s), 0.0) for x in self._venues(r))
+                loss = 1 - best / mid[r.key] if r.key in mid else 1.0
+                self.store.run("INSERT OR REPLACE INTO sizes VALUES (?,?,?,?)", r.key, s, day, loss)
+
     # ---- 1 回ぶん ----
     def _update_usd(self, block: Optional[int]) -> None:
         if self.usd and (block is not None or time.time() - self.usd_at < USD_SEC):
@@ -183,6 +232,7 @@ class Watcher:
             self._save_prices(self.routes, ref.ts, ref.out)
             for r, got in zip(self.routes, snap.out[:n]):
                 self.store.run("INSERT OR REPLACE INTO status VALUES (?,?,?,?)", r.key, ts, self.ref(r, ts) is not None, got is not None)
+            self._update_sizes(ts)
             self.sampled = ts
         at = n
         for k, venues, p in held:
@@ -223,7 +273,9 @@ class Watcher:
             self.last_try[k] = ts
         elif d.action in ("open", "missed"):
             result = d.action
-            if d.action == "open" and got:
+            if d.action == "open" and k in self.small:
+                result = "small"
+            elif d.action == "open" and got:
                 venues, fair = self._venues(r), fair_price(r, self.rates)
                 # 買う前の状態で全量を売り戻した量。自分の買いで同じプールの値段は上がるので、厳しめの見方
                 back = max((o for o in self.chain.read([(x, "sell", got) for x in venues], block).out if o), default=None)

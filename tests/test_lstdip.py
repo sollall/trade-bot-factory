@@ -75,7 +75,7 @@ class FakeChain:
 
     def __init__(self):
         self.ts, self.price, self.fail, self.fee = D0, {}, False, 0.0
-        self.rate, self.sell = 1.0, {}
+        self.rate, self.sell, self.past = 1.0, {}, {}  # past: (プール, 日) → 過去に全額を売ったときの損
 
     def head(self):
         return self.ts
@@ -102,6 +102,8 @@ class FakeChain:
             p = self.price.get(r.pool, 1.0) if block is None else 1.0
             if side == "sell" and block is None:
                 p = self.sell.get(r.pool, p)
+            if side == "sell" and block is not None and amt > 0.1:
+                p = 1 - self.past.get((r.pool, block // e.DAY), 0.0)
             out.append(None if p is None else (amt / p if side == "buy" else amt * p) * (1 - self.fee))
         return Snapshot(self.ts if block is None else block, out)
 
@@ -406,3 +408,71 @@ def test_every_configured_token_has_a_redemption_value():
     assert names <= fair.PAR | set(fair.RATES)
     assert fair.fair_price(dataclasses.replace(ROUTE, asset="rETH", quote="osETH"), {"RETH": 1.2, "OSETH": 1.0}) == pytest.approx(1.2)
     assert fair.fair_price(dataclasses.replace(ROUTE, asset="rETH"), {}) is None
+
+
+DAY0 = D0 // e.DAY
+
+
+def test_big_enough_uses_median_of_past_days():
+    assert e.big_enough([0.001, 0.003, 0.5], R)  # 1 日だけ薄いのは許す
+    assert not e.big_enough([0.001, 0.004, 0.5], R)
+    assert not e.big_enough([0.001], R)
+
+
+@pytest.mark.parametrize("thin_days, result", [(1, "open"), (2, "small")])
+def test_pool_that_is_usually_thin_is_excluded(world, thin_days, result):
+    ch, st, w = world
+    ch.past = {(ROUTE.pool, DAY0 - k): 0.05 for k in range(1, thin_days + 1)}
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == result
+    assert ("いま対象外 1 通り" in report(st, [5000])) == (result == "small")
+    assert ('lstdip_excluded_routes{size="5000"} 1' in metrics(st, {})) == (result == "small")
+
+
+def test_pool_returns_when_depth_recovers(world):
+    ch, st, w = world
+    ch.past = {(ROUTE.pool, DAY0 - k): 0.05 for k in (1, 2)}
+    step(ch, w, 12, 1.0)
+    assert (ROUTE.key, 5000) in w.small
+    step(ch, w, 2 * e.DAY, 1.0)  # 前の 3 日のうち 2 日は厚い
+    assert (ROUTE.key, 5000) not in w.small and not st.rows("SELECT * FROM excluded")
+
+
+def test_thin_pool_is_kept_when_its_twin_is_deep():
+    ch, st, w = twin_world()
+    ch.past = {(ROUTE.pool, DAY0 - k): 0.05 for k in (1, 2, 3)}
+    step(ch, w, 12, 1.0)
+    assert not w.small
+
+
+def test_size_read_failure_keeps_yesterdays_choice_and_retries(world):
+    ch, st, w = world
+    step(ch, w, 12, 1.0)
+    assert not w.small
+    good, w._measure = w._measure, lambda d: (_ for _ in ()).throw(RpcError("down"))
+    step(ch, w, e.DAY, 1.0)
+    assert not w.small and w.sized == DAY0
+    w._measure = good
+    step(ch, w, 601, 1.0)
+    assert w.sized == DAY0 + 1
+
+
+def test_unmeasured_pools_are_not_bought(world):
+    ch, st, w = world
+    w._measure = lambda d: (_ for _ in ()).throw(RpcError("down"))
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == "small"
+
+
+def test_excluded_pool_with_open_position_is_still_sold(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    ch.past = {(ROUTE.pool, DAY0 + k): 0.05 for k in (0, 1, 2)}
+    step(ch, w, 3 * e.DAY, 0.97)
+    assert (ROUTE.key, 5000) in w.small and len(w.pos) == 1
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    assert st.rows("SELECT reason FROM trades")[0]["reason"] == "close"
