@@ -213,6 +213,18 @@ class Chain:
             raise RpcError(f"{self.name}: 最新のブロックが {time.time() - ts:.0f} 秒前のまま")
         return Snapshot(ts, out)
 
+    def call_many(self, calls: list[tuple[str, str]], block: Optional[int] = None) -> list[tuple[bool, str]]:
+        """見積もり以外の読み取りをまとめて行う"""
+        urls = self.rpcs if block is None else (self.archive_rpcs or self.rpcs)
+        raw = self._post(urls, "eth_call", [{"to": MC3, "data": encode_multicall(calls)}, "latest" if block is None else hex(block)])
+        try:
+            res = decode_multicall(str(raw))
+        except (ValueError, IndexError) as err:
+            raise RpcError(f"{self.name}: 応答が読めない ({err})") from err
+        if len(res) != len(calls):
+            raise RpcError(f"{self.name}: 応答の件数が合わない")
+        return res
+
     def _part(self, urls: list[str], tag: str, part: list[tuple[Route, str, float]]) -> tuple[int, list[Optional[float]]]:
         calls = [(MC3, encode_call("getCurrentBlockTimestamp()", [], []))] + [r.encode(side, amt) for r, side, amt in part]
         try:

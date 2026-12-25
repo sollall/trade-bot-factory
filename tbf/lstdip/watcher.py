@@ -9,7 +9,8 @@ from typing import Callable, Optional
 
 from tbf.lstdip import engine as e
 from tbf.lstdip.chain import Chain, Route, RpcError
-from tbf.lstdip.store import Store
+from tbf.lstdip.fair import fair_price, read_rates
+from tbf.lstdip.store import RULES, Store
 
 SPOT = {"ETH": 0.05, "BTC": 0.002}  # 値段を見るための少額
 SAMPLE_SEC = 600  # 基準用に値段を残す間隔
@@ -25,6 +26,18 @@ USD_ROUTES = [
     Route("ethereum", "0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640", "v3", "WETH", "USDC", WETH, USDC, 18, 6, 1, "ETH"),
     Route("ethereum", "0x99ac8ca7087fa4a2a1fb6357269965a2014abc35", "v3", "WBTC", "USDC", WBTC, USDC, 8, 6, 0, "BTC"),
 ]
+
+NATIVE = {  # ETH と WETH は 1:1 でいつでも替えられるので、同じものとして扱う
+    "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    WETH,
+    "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+    "0x4200000000000000000000000000000000000006",
+}
+
+
+def pair(r: Route) -> tuple[str, str]:
+    a, q = ("eth" if x.lower() in NATIVE else x.lower() for x in (r.asset_addr, r.quote_addr))
+    return a, q
 
 
 class Watcher:
@@ -44,6 +57,8 @@ class Watcher:
         self.sizes, self.gas_units, self.tip, self.rules, self.say = sizes, gas_units, tip_gwei, rules, say
         self.usd: dict[str, float] = {}
         self.usd_at = 0.0
+        self.rates: dict[str, float] = {}
+        self.rates_at = 0.0
         self.sigs: dict[tuple[str, int], tuple[int, e.Signal]] = {}
         self.last_try: dict[tuple[str, int], float] = {}
         self.refs: dict[str, tuple[int, Optional[float]]] = {}
@@ -132,6 +147,24 @@ class Watcher:
             raise RpcError("ETH / BTC のドル価格が読めない")
         self.usd, self.usd_at = {"ETH": out[0], "BTC": out[1] / 0.01}, time.time()
 
+    def _update_rates(self, block: Optional[int]) -> None:
+        """発行元の交換比率。古い値で買わないよう、1 時間読めなければ捨てる (その間は買わない。売りには使わない)"""
+        if self.rates and (block is not None or time.time() - self.rates_at < USD_SEC):
+            return
+        try:
+            at = block
+            if block is not None and self.chain.name != "ethereum":
+                at = self.usd_chain.block_at(self.chain.read([], block).ts, 60)
+            self.rates, self.rates_at = read_rates(self.usd_chain, at), time.time()
+        except RpcError as err:
+            if self.rates and time.time() - self.rates_at > 3600:
+                self.rates = {}
+            self.say(f"{self.chain.name}: 交換比率が読めない ({err})")
+
+    def _venues(self, r: Route) -> list[Route]:
+        """r で買ったものを売れるプール。買ったプールが先頭"""
+        return [r] + [x for x in self.routes if x.key != r.key and pair(x) == pair(r)]
+
     def _gas(self, block: Optional[int]) -> float:
         return self.gas_units * (self.chain.base_fee(block) + self.tip) * 1e-9 * self.usd["ETH"]
 
@@ -141,8 +174,9 @@ class Watcher:
         except RpcError:
             if not self.usd:  # 一度でも読めていれば前の値で続ける (ドル換算にしか使わない)
                 raise
-        held = [(k, self.by_key[k[0]], p) for k, (_, p) in self.pos.items()]
-        snap = self.chain.read(self._spot_quotes() + [(r, "sell", p.got) for _, r, p in held], block)
+        self._update_rates(block)
+        held = [(k, self._venues(self.by_key[k[0]]), p) for k, (_, p) in self.pos.items()]
+        snap = self.chain.read(self._spot_quotes() + [(x, "sell", p.got) for _, v, p in held for x in v], block)
         ts, n = snap.ts, len(self.routes)
         if ts - self.sampled >= SAMPLE_SEC:
             ref = self.chain.read(self._ref_quotes(self.routes), block)
@@ -150,8 +184,10 @@ class Watcher:
             for r, got in zip(self.routes, snap.out[:n]):
                 self.store.run("INSERT OR REPLACE INTO status VALUES (?,?,?,?)", r.key, ts, self.ref(r, ts) is not None, got is not None)
             self.sampled = ts
-        for (k, r, p), out in zip(held, snap.out[n:]):
-            self._on_position(k, r, p, ts, out, block)
+        at = n
+        for k, venues, p in held:
+            self._on_position(k, venues, p, ts, snap.out[at : at + len(venues)], block)
+            at += len(venues)
 
         ask = []  # (route, 大きさ, 払う量, 基準, 少額の割引)
         for r, got in zip(self.routes, snap.out[:n]):
@@ -186,44 +222,42 @@ class Watcher:
             self.sigs[k] = (int(cur.lastrowid or 0), e.Signal(ts, ref, paid, full))
             self.last_try[k] = ts
         elif d.action in ("open", "missed"):
+            result = d.action
             if d.action == "open" and got:
-                self._open(r, size, paid, got, ref, full or 0.0, ts, block)
+                venues, fair = self._venues(r), fair_price(r, self.rates)
+                # 買う前の状態で全量を売り戻した量。自分の買いで同じプールの値段は上がるので、厳しめの見方
+                back = max((o for o in self.chain.read([(x, "sell", got) for x in venues], block).out if o), default=None)
+                result = e.blocked(ref, fair, paid, got, back, self.rules) or "open"
+                if result == "open":
+                    self._open(r, size, paid, got, ref, full or 0.0, ts, block, back, fair)
             del self.sigs[k]
-            self.store.run("UPDATE signals SET fill_ts=?, fill_disc=?, result=? WHERE id=?", ts, full, d.action, sid)
+            self.store.run("UPDATE signals SET fill_ts=?, fill_disc=?, result=? WHERE id=?", ts, full, result, sid)
 
-    def _open(self, r: Route, size: int, paid: float, got: float, ref: float, disc: float, ts: int, block: Optional[int]) -> None:
-        # 参考: 同じ瞬間に全量を売るといくらか (基準に対する割合)。出口の厚みの目安で、判断には使わない
-        try:
-            now = self.chain.read([(r, "sell", got)], block).out[0]
-        except RpcError:
-            now = None
+    def _open(self, r: Route, size: int, paid: float, got: float, ref: float, disc: float, ts: int, block: Optional[int], back: Optional[float], fair: Optional[float]) -> None:
         p = e.Position(ts, ref, paid, got, self.usd[r.unit], self._gas(block))
         cur = self.store.run(
-            "INSERT INTO trades(route,size,open_ts,ref,paid,got,usd,disc,exit_now,open_gas_usd) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            r.key, size, ts, ref, paid, got, p.usd, disc, now / (got * ref) if now else None, p.gas_usd,
+            "INSERT INTO trades(route,size,open_ts,ref,paid,got,usd,disc,exit_now,open_gas_usd,rules,fair) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            r.key, size, ts, ref, paid, got, p.usd, disc, back / (got * ref) if back else None, p.gas_usd, RULES, fair,
         )
         self.store.run("INSERT OR REPLACE INTO routes VALUES (?,?)", r.key, json.dumps(asdict(r)))
         self.pos[r.key, size] = (int(cur.lastrowid or 0), p)
         self.say(f"[paper] 買い {r.chain} {r.asset}/{r.quote} {r.pool[:10]} ${size} 割引 {disc:.2%}")
 
-    def _on_position(self, k: tuple[str, int], r: Route, p: e.Position, ts: int, out: Optional[float], block: Optional[int]) -> None:
-        tid = self.pos[k][0]
-        d = e.on_position(ts, out, p, self.rules)
+    def _on_position(self, k: tuple[str, int], venues: list[Route], p: e.Position, ts: int, outs: list[Optional[float]], block: Optional[int]) -> None:
+        """同じ組のプールのうち、全量を一番高く売れる所で売る"""
+        tid, r, usd = self.pos[k][0], venues[0], self.usd[venues[0].unit]
+        out, where = max(((o or 0.0, x) for o, x in zip(outs, venues)), key=lambda v: v[0])
+        d = e.on_position(ts, out or None, p, self.rules)
         if d.action not in ("close", "timeout"):
-            self.store.run("UPDATE trades SET last_mark=?, reason=? WHERE id=?", out, "stuck" if d.action == "stuck" else None, tid)
+            self.store.run("UPDATE trades SET last_mark=?, usd_now=?, reason=? WHERE id=?", out or None, usd, "stuck" if d.action == "stuck" else None, tid)
             return
-        assert out is not None
-        other = [x for x in self.routes if (x.asset_addr, x.quote_addr) == (r.asset_addr, r.quote_addr) and x.pool != r.pool]
-        try:
-            best = max((o for o in self.chain.read([(x, "sell", p.got) for x in other], block).out if o), default=None) if other else None
-        except RpcError:
-            best = None
         gas = self._gas(block)
-        pnl = e.pnl_usd(p, out, gas)
+        pnl, spot = e.pnl_usd(p, out, gas), e.spot_pnl_usd(p, out, usd, gas)
         self.store.run(
-            "UPDATE trades SET close_ts=?, sold=?, best_other=?, close_gas_usd=?, pnl_usd=?, reason=?, last_mark=? WHERE id=?",
-            ts, out, best, gas, pnl, d.action, out, tid,
+            "UPDATE trades SET close_ts=?, sold=?, sold_pool=?, own_out=?, close_gas_usd=?, pnl_usd=?, spot_pnl_usd=?, usd_now=?, reason=?, last_mark=? WHERE id=?",
+            ts, out, where.pool, outs[0], gas, pnl, spot, usd, d.action, out, tid,
         )
         del self.pos[k]
         self.last_try[k] = ts
-        self.say(f"[paper] 売り {r.chain} {r.asset}/{r.quote} {r.pool[:10]} ${k[1]} 損益 {pnl:+.1f} ドル ({d.action}, {(ts - p.ts) / 3600:.1f} 時間)")
+        at = "" if where.key == r.key else f" 売り先 {where.pool[:10]}"
+        self.say(f"[paper] 売り {r.chain} {r.asset}/{r.quote} {r.pool[:10]} ${k[1]}{at} 損益 {pnl:+.1f} ドル、値動き込み {spot:+.1f} ドル ({d.action}, {(ts - p.ts) / 3600:.1f} 時間)")
