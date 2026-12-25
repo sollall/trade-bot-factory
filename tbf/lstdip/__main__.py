@@ -5,10 +5,12 @@ ETH・BTC 系ラップトークンの割安の見張り (paper だけ。発注�
     python3 -m tbf.lstdip once                 # 全チェーンを 1 回読んで、いまの割引を表示
     python3 -m tbf.lstdip run                  # 見張り続ける
     python3 -m tbf.lstdip report               # 集計 (run の最中でもよい)
+    (run / once / report / config に --chain arbitrum などを付けると、そのチェーンだけ。記録も別のファイルになる)
     python3 -m tbf.lstdip replay --chain ethereum --start "2026-04-19 16:15" --minutes 15   # 過去の時間帯を同じコードで再生
 
-環境変数: LSTDIP_CONFIG (既定 lstdip.toml), LSTDIP_DB (既定 data/lstdip.sqlite), WEBHOOK_URL (無ければ通知なし),
+環境変数: LSTDIP_CONFIG (既定 lstdip.toml), LSTDIP_DB (既定 data/lstdip.sqlite、--chain を付けたら data/lstdip-<チェーン>.sqlite), WEBHOOK_URL (無ければ通知なし),
 LSTDIP_METRICS_PORT (Grafana 用の数字の番号。無ければ出さない),
+LSTDIP_ADOPT (チェーンごとに分ける前の記録。--chain で初めて動かすときに、自分のチェーンの分だけ写す),
 LSTDIP_RPC_<チェーン名の大文字> (RPC の差し替え。カンマ区切り)。
 """
 
@@ -28,7 +30,7 @@ from pathlib import Path
 from tbf.http import UrllibHttp
 from tbf.lstdip.chain import KINDS, Chain, Route, RpcError
 from tbf.lstdip.report import metrics, report
-from tbf.lstdip.store import Store
+from tbf.lstdip.store import Store, adopt
 from tbf.lstdip.watcher import SPOT, Watcher
 from tbf.lstdip.engine import discount
 from tbf.promtext import serve
@@ -39,7 +41,8 @@ BACKFILL_SEC = 3600
 LAST_OK: dict[str, float] = {}  # チェーンごとの、最後に読めた時刻 (/metrics 用)
 
 
-def load(path: str) -> dict:
+def load(path: str, only: str | None = None) -> dict:
+    """only を渡すと、そのチェーンだけを見張る (cfg["watch"])。ethereum の接続先は、ドル価格と交換比率を読むのでいつも使う"""
     cfg = tomllib.loads(Path(path).read_text())
     if not 5 <= cfg["poll_interval_sec"] <= 60:
         raise SystemExit("poll_interval_sec は 5〜60 秒")
@@ -47,8 +50,12 @@ def load(path: str) -> dict:
         c.setdefault("sizes_usd", cfg.get("sizes_usd"))
         if not c["sizes_usd"] or any(s <= 0 for s in c["sizes_usd"]):
             raise SystemExit(f"{c['name']}: sizes_usd は正の金額を 1 つ以上")
-    cfg["sizes_usd"] = sorted({s for c in cfg["chains"] for s in c["sizes_usd"]})
     names = {c["name"] for c in cfg["chains"]}
+    if only and only not in names:
+        raise SystemExit(f"{only} は設定に無い (あるのは {', '.join(sorted(names))})")
+    cfg["watch"] = [c["name"] for c in cfg["chains"] if only in (None, c["name"])]
+    cfg["bot"] = f"lstdip-{only}" if only else "lstdip"
+    cfg["sizes_usd"] = sorted({s for c in cfg["chains"] if c["name"] in cfg["watch"] for s in c["sizes_usd"]})
     if "ethereum" not in names:
         raise SystemExit("ドル価格を読むため ethereum は必ず要る")
     routes = [Route(**p) for p in cfg["pools"]]
@@ -57,7 +64,7 @@ def load(path: str) -> dict:
             raise SystemExit(f"pools の書き方がおかしい: {r}")
     if len({r.key for r in routes}) != len(routes):
         raise SystemExit("pools に重複がある")
-    cfg["routes"] = routes
+    cfg["routes"] = [r for r in routes if r.chain in cfg["watch"]]
     return cfg
 
 
@@ -76,7 +83,7 @@ def log(msg: str) -> None:
 
 
 def loop(cfg: dict, name: str, db: str, stop: threading.Event) -> None:
-    notifier = Notifier(UrllibHttp(timeout=10), os.environ.get("WEBHOOK_URL"), "lstdip")
+    notifier = Notifier(UrllibHttp(timeout=10), os.environ.get("WEBHOOK_URL"), cfg["bot"])
 
     def say(msg: str) -> None:
         log(msg)
@@ -127,6 +134,9 @@ def run(cfg: dict, db: str) -> None:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         raise SystemExit(f"{db} は別のプロセスが使っている")
+    old = os.environ.get("LSTDIP_ADOPT")
+    if old and len(cfg["watch"]) == 1 and adopt(old, db, cfg["watch"][0]):
+        log(f"{cfg['bot']}: 分ける前の記録 {old} から、自分のチェーンの分を写した")
     stop, crashed = threading.Event(), []
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
@@ -139,8 +149,8 @@ def run(cfg: dict, db: str) -> None:
             stop.set()
 
     Store(db)
-    threads = [threading.Thread(target=guarded, args=(c["name"],)) for c in cfg["chains"]]
-    LAST_OK.update({c["name"]: time.time() for c in cfg["chains"]})  # 起動直後から、読めない時間を数え始める
+    threads = [threading.Thread(target=guarded, args=(name,)) for name in cfg["watch"]]
+    LAST_OK.update({name: time.time() for name in cfg["watch"]})  # 起動直後から、読めない時間を数え始める
     port = int(os.environ.get("LSTDIP_METRICS_PORT") or 0)
     if port:
         threading.Thread(target=serve_metrics, args=(db, port), daemon=True).start()
@@ -153,11 +163,11 @@ def run(cfg: dict, db: str) -> None:
 
 
 def once(cfg: dict) -> None:
-    for c in cfg["chains"]:
-        w = watcher_of(cfg, c["name"], Store(":memory:"), log)
+    for name in cfg["watch"]:
+        w = watcher_of(cfg, name, Store(":memory:"), log)
         w.backfill(per_day=1)
         snap = w.chain.read(w._spot_quotes())
-        print(f"== {c['name']}  ガスの基本料 {w.chain.base_fee():.3f} gwei")
+        print(f"== {name}  ガスの基本料 {w.chain.base_fee():.3f} gwei")
         for r, got in zip(w.routes, snap.out):
             ref = w.ref(r, snap.ts)
             d = discount(SPOT[r.unit], got, ref) if got and ref else None
@@ -184,24 +194,27 @@ def replay(cfg: dict, name: str, start: str, minutes: float) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["config", "once", "run", "report", "replay"])
-    ap.add_argument("--chain", default="ethereum")
+    ap.add_argument("--chain", help="このチェーンだけ (replay は無ければ ethereum)")
     ap.add_argument("--start", help="UTC。例: 2026-04-19 16:15")
     ap.add_argument("--minutes", type=float, default=15)
     a = ap.parse_args()
-    cfg = load(os.environ.get("LSTDIP_CONFIG", "lstdip.toml"))
-    db = os.environ.get("LSTDIP_DB", "data/lstdip.sqlite")
+    only = a.chain or ("ethereum" if a.cmd == "replay" else None)
+    cfg = load(os.environ.get("LSTDIP_CONFIG", "lstdip.toml"), only)
+    db = os.environ.get("LSTDIP_DB", f"data/{cfg['bot']}.sqlite")
     if a.cmd == "config":
-        print(f"設定は読めた: {len(cfg['routes'])} 通り")
+        print(f"設定は読めた: {', '.join(cfg['watch'])} の {len(cfg['routes'])} 通り")
     elif a.cmd == "run":
         run(cfg, db)
     elif a.cmd == "report":
+        if not Path(db).exists():  # 空のファイルを作ると、分ける前の記録を写さなくなる
+            raise SystemExit(f"{db} がまだ無い")
         print(report(Store(db), cfg["sizes_usd"]))
     elif a.cmd == "once":
         once(cfg)
     elif not a.start:
         ap.error("replay には --start が要る")
     else:
-        replay(cfg, a.chain, a.start, a.minutes)
+        replay(cfg, only, a.start, a.minutes)
 
 
 if __name__ == "__main__":

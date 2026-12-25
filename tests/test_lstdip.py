@@ -275,7 +275,7 @@ def test_loop_keeps_watching_when_archive_is_down(tmp_path, monkeypatch):
             stop.set()
 
     monkeypatch.setattr(m, "watcher_of", lambda *a: W())
-    m.loop({"poll_interval_sec": 5}, "ethereum", str(tmp_path / "x.sqlite"), stop)
+    m.loop({"poll_interval_sec": 5, "bot": "lstdip-ethereum"}, "ethereum", str(tmp_path / "x.sqlite"), stop)
     assert ticks == [1]
 
 
@@ -594,3 +594,134 @@ def test_newest_day_is_measured_first(world):
     w._measure = days.append
     step(ch, w, 12, 1.0)
     assert days == [DAY0 - 1, DAY0 - 2, DAY0 - 3]
+
+
+# ---- チェーンごとに別の bot として動かす ----
+
+
+def test_one_chain_config_watches_only_that_chain():
+    every = load("lstdip.toml")
+    parts = [load("lstdip.toml", c) for c in ("ethereum", "arbitrum", "base")]
+    assert [p["bot"] for p in parts] == ["lstdip-ethereum", "lstdip-arbitrum", "lstdip-base"] and every["bot"] == "lstdip"
+    assert [p["sizes_usd"] for p in parts] == [[20000], [5000], [5000]]
+    assert sum(len(p["routes"]) for p in parts) == len(every["routes"])
+    assert all({r.chain for r in p["routes"]} == set(p["watch"]) for p in parts)
+    # ドル価格と交換比率を読むため、ethereum の接続先は残る
+    assert all("ethereum" in {c["name"] for c in p["chains"]} for p in parts)
+    with pytest.raises(SystemExit, match="設定に無い"):
+        load("lstdip.toml", "solana")
+
+
+def _old_records(path):
+    """前の lstdip の記録。Ethereum と Base に 1 件ずつ建玉がある"""
+    st = Store(path)
+    base = dataclasses.replace(ROUTE, chain="base")
+    for i, r in enumerate((ROUTE, base)):
+        st.add_price(r.key, D0, 1.1 + i)
+        st.run("INSERT INTO trades(route,size,open_ts,ref,paid,got,usd,disc,open_gas_usd,rules,last_mark,usd_now) VALUES (?,5000,?,1.1,1,1,3000,.03,1,2,1,3000)", r.key, D0)
+        st.run("INSERT INTO signals(route,size,ts) VALUES (?,5000,?)", r.key, D0)
+        st.run("INSERT INTO gaps VALUES (?,5000,?,.03,.03)", r.key, D0)
+        st.run("INSERT INTO filled VALUES (?,1,6)", r.key)
+        st.run("INSERT INTO sizes VALUES (?,5000,1,.001)", r.key)
+        st.run("INSERT INTO routes VALUES (?,?)", r.key, __import__("json").dumps(dataclasses.asdict(r)))
+        st.run("INSERT INTO excluded VALUES (?,5000)", r.key)
+        st.run("INSERT INTO status VALUES (?,1,1,1)", r.key)
+        st.poll(r.chain, D0)
+    return st
+
+
+def test_split_bot_takes_over_only_its_own_chain(tmp_path):
+    from tbf.lstdip.store import adopt
+
+    old, new = tmp_path / "old.sqlite", tmp_path / "new" / "x.sqlite"
+    new.parent.mkdir()
+    alive = _old_records(old)  # 開いたまま = まだ -wal にしか無い記録がある
+    assert (tmp_path / "old.sqlite-wal").stat().st_size > 0
+    before = old.read_bytes()
+    assert adopt(old, new, "base") is True
+    assert old.read_bytes() == before and [f.name for f in new.parent.iterdir()] == ["x.sqlite"]
+    st = Store(new)
+    tables = [x[0] for x in st.rows("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    assert len(tables) == 10
+    for t in tables:
+        col = "chain" if t == "polls" else "route"
+        assert [x[0].split(":")[0] for x in st.rows(f"SELECT {col} FROM {t}")] == ["base"], t
+        assert alive.rows(f"SELECT COUNT(*) FROM {t}")[0][0] == 2  # 元は減らない
+    assert "lstdip_trades_open{size=\"5000\"} 1" in metrics(st, {})
+    # 建玉は続きから見る
+    ch = FakeChain()
+    ch.name = "base"
+    w = Watcher(ch, ch, [dataclasses.replace(ROUTE, chain="base")], st, [5000], 400_000, 1.0, say=lambda m: None)
+    assert len(w.pos) == 1
+    # 2 回目からは写さない (新しい記録を古いもので上書きしない)
+    st.run("DELETE FROM trades")
+    assert adopt(old, new, "base") is False and not Store(new).rows("SELECT * FROM trades")
+    assert adopt(tmp_path / "none.sqlite", tmp_path / "y.sqlite", "base") is False and not (tmp_path / "y.sqlite").exists()
+
+
+def test_split_bot_refuses_while_the_old_one_is_running(tmp_path):
+    import fcntl
+
+    from tbf.lstdip.store import adopt
+
+    old, new = tmp_path / "old.sqlite", tmp_path / "new.sqlite"
+    _old_records(old)
+    with open(f"{old}.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match="まだ使われている"):
+            adopt(old, new, "base")
+        assert not new.exists()
+    assert adopt(old, new, "base") is True
+
+
+def test_adopt_reads_a_folder_it_cannot_write(tmp_path):
+    """サーバーでは前の記録のフォルダに書けない (ProtectSystem=strict)"""
+    import os
+
+    from tbf.lstdip.store import adopt
+
+    if os.geteuid() == 0:
+        pytest.skip("root は何にでも書ける")
+    d = tmp_path / "old"
+    _old_records(d / "x.sqlite").db.close()
+    d.chmod(0o500)
+    try:
+        assert adopt(d / "x.sqlite", tmp_path / "new.sqlite", "ethereum") is True
+    finally:
+        d.chmod(0o700)
+
+
+def test_run_watches_one_chain_and_adopts(tmp_path, monkeypatch):
+    from tbf.lstdip import __main__ as m
+
+    _old_records(tmp_path / "old.sqlite").db.close()
+    monkeypatch.setenv("LSTDIP_ADOPT", str(tmp_path / "old.sqlite"))
+    monkeypatch.delenv("LSTDIP_METRICS_PORT", raising=False)
+    monkeypatch.setattr(m.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(m, "LAST_OK", {})
+    seen = []
+    monkeypatch.setattr(m, "loop", lambda cfg, name, db, stop: seen.append(name))
+    m.run(load("lstdip.toml", "base"), str(tmp_path / "b" / "x.sqlite"))
+    assert seen == ["base"] and set(m.LAST_OK) == {"base"}
+    assert [x["route"].split(":")[0] for x in Store(tmp_path / "b" / "x.sqlite").rows("SELECT route FROM trades")] == ["base"]
+
+
+def test_report_does_not_create_an_empty_database(tmp_path, monkeypatch):
+    from tbf.lstdip import __main__ as m
+
+    monkeypatch.setenv("LSTDIP_DB", str(tmp_path / "x.sqlite"))
+    monkeypatch.setattr("sys.argv", ["lstdip", "report", "--chain", "base"])
+    with pytest.raises(SystemExit, match="まだ無い"):
+        m.main()
+    assert not (tmp_path / "x.sqlite").exists()
+
+
+def test_dashboard_uses_metrics_that_exist(tmp_path):
+    import json
+    import re
+    from pathlib import Path
+
+    page = json.loads(Path("deploy/monitoring/grafana/dashboards/lstdip.json").read_text())
+    names = {n for p in page["panels"] for t in p["targets"] for n in re.findall(r"\blstdip_[a-z_]+", t["expr"])}
+    text = metrics(_old_records(tmp_path / "x.sqlite"), {"base": 1.0})
+    assert len(names) == 7 and all(f"\n{n}{{" in text or f"\n{n} " in text for n in names), names

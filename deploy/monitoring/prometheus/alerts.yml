@@ -55,10 +55,10 @@ groups:
   - name: lstdip
     rules:
       - alert: LstdipStale
-        # 動いているのに、そのチェーンのプールを 15 分読めていない (journalctl -u lstdip)
+        # 動いているのに、そのチェーンのプールを 15 分読めていない (journalctl -u lstdip-<チェーン>)
         expr: (time() - lstdip_last_ok_timestamp_seconds) > 900
         annotations:
-          summary: "lstdip: {{ $labels.chain }} を 15 分以上読めていません (その間の割安は記録されない)"
+          summary: "lstdip-{{ $labels.chain }}: プールを 15 分以上読めていません (その間の割安は記録されない)"
 
   - name: pdxgap
     rules:

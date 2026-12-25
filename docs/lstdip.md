@@ -106,6 +106,7 @@ Arbitrum の 5,000 ドルは、口座 1 つで 10 回 +1,563 ドル。口座を�
 ```bash
 python3 -m tbf.lstdip once      # 今の割引を表示 (約 25 秒)
 python3 -m tbf.lstdip run       # 見張り続ける。記録は data/lstdip.sqlite
+python3 -m tbf.lstdip run --chain base    # Base だけ。記録は data/lstdip-base.sqlite (once・report も同じ)
 python3 -m tbf.lstdip report    # 集計。run の最中でもよい
 python3 -m tbf.lstdip replay --chain ethereum --start "2026-04-19 16:15" --minutes 13   # 過去の時間帯を同じコードで再生
 ```
@@ -119,22 +120,45 @@ python3 -m tbf.lstdip replay --chain ethereum --start "2026-04-19 16:15" --minut
 
 ## VPS
 
-`deploy/services/lstdip.service` があるので、**main に入れば自動で起動する** (自動更新が有効なとき。`docs/vps.md` の「常駐の道具」)。
+**チェーンごとに別の bot として動く。** 売買の決まりは同じで、止める・再開する・成績を見るのが 1 つずつできる。1 つ落ちても、ほかは動き続ける。
+
+| bot | 1 回の金額 | 記録と設定 | 数字 |
+|---|---|---|---|
+| `lstdip-ethereum` | 20,000 ドル | `/var/lib/trade-bot-lstdip-ethereum/` | 8794 |
+| `lstdip-arbitrum` | 5,000 ドル | `/var/lib/trade-bot-lstdip-arbitrum/` | 8795 |
+| `lstdip-base` | 5,000 ドル | `/var/lib/trade-bot-lstdip-base/` | 8796 |
+
+ただし、ドル価格と交換比率は 3 つとも Ethereum から読む。Ethereum の接続先が全部だめなら、Arbitrum と Base も新しくは買えない。
+
+`deploy/services/lstdip-*.service` があるので、**main に入れば自動で起動する** (自動更新が有効なとき。`docs/vps.md` の「常駐の道具」)。
 
 ```bash
-journalctl -u lstdip -f          # ログ
-cd /opt/trade-bot-factory && sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.lstdip once     # VPS から読めるか
-cd /opt/trade-bot-factory && sudo -u tradebot env LSTDIP_DB=/var/lib/trade-bot-lstdip/lstdip.sqlite \
-  /opt/trade-bot-venv/bin/python -m tbf.lstdip report
-sudo SERVICES_OFF="lstdip" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # このサーバーでは動かさない
+journalctl -u 'lstdip-*' -f              # 3 つのログ
+sudo systemctl stop lstdip-base          # 1 つだけ止める (次の更新でまた動く)
+sudo systemctl start lstdip-base         # 再開
+sudo SERVICES_OFF="lstdip-base" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # このサーバーではずっと動かさない
+cd /opt/trade-bot-factory && for c in ethereum arbitrum base; do     # 集計
+  sudo -u tradebot env LSTDIP_DB=/var/lib/trade-bot-lstdip-$c/lstdip.sqlite /opt/trade-bot-venv/bin/python -m tbf.lstdip report --chain $c
+done
+cd /opt/trade-bot-factory && sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.lstdip once --chain base     # VPS から読めるか
 ```
 
-- 売買の通知を受けるなら `/etc/trade-bot/lstdip.env` に `WEBHOOK_URL=` を書いて `sudo systemctl restart lstdip`
-- 設定と記録は `/var/lib/trade-bot-lstdip/`。初回だけ repo の `lstdip.toml` が写される。その後に repo 側を直しても上書きされない。
-  設定を新しくするときは `sudo cp /opt/trade-bot-factory/lstdip.toml /var/lib/trade-bot-lstdip/lstdip.toml && sudo systemctl restart lstdip` (手で直した分は消える)。
-  前の形 (全体に `sizes_usd = [5000, 20000]`) のままでも動き、全チェーンで両方の金額を記録する
-- 再起動しても、持っているつもりの分と基準の値段は残る。お金は動いていないので、止めるときの手仕舞いは要らない
-- 数字は `127.0.0.1:8794/metrics`。15 分読めないチェーンがあると `LstdipStale` のアラートが出る
+- `SERVICES_OFF` は、動かさないものを全部並べて書く (前の指定は上書きされる)
+- 売買の通知を受けるなら `/etc/trade-bot/lstdip-<チェーン>.env` に `WEBHOOK_URL=` を書いて `sudo systemctl restart lstdip-<チェーン>`
+- 設定は初回だけ repo の `lstdip.toml` が写される。その後に repo 側を直しても上書きされない。新しくするときは
+  `sudo cp /opt/trade-bot-factory/lstdip.toml /var/lib/trade-bot-lstdip-<チェーン>/lstdip.toml && sudo systemctl restart lstdip-<チェーン>` (手で直した分は消える)
+- 再起動しても、持っているつもりの分と基準の値段は残る。お金は動いていないので、止めるときの手仕舞いは要らない。止めている間の割安は記録されない
+- 15 分読めないと `LstdipStale` のアラートが出る
+
+### 1 つの `lstdip` から 3 つへの切り替え (更新のときに自動で行う)
+
+1. 新しい bot が起動するとき、前の `lstdip` が先に止まる (二重に記録しない)
+2. それぞれが初回だけ、前の記録から自分のチェーンの分 (基準の値段・建玉・成績) を写して続きから動く
+3. `/etc/trade-bot/lstdip.env` (通知先・接続先) も写す
+
+- **前の設定 `/var/lib/trade-bot-lstdip/lstdip.toml` は引き継がない。** 手で直していたら、新しい 3 つにも同じ直しが要る。
+  1 回の金額は上の表のとおりになる。前の設定で両方の金額 (5,000 と 20,000) の建玉があれば、どちらも決済まで見続ける
+- 前のフォルダ `/var/lib/trade-bot-lstdip/` は消さずに残す。3 つに分ける前の版へ戻すと、切り替えた時点の記録から `lstdip` が動く (その間の分は 3 つのほうに残る)
 
 Grafana の `lstdip_trades_*`・`lstdip_pnl_usd` は、2026-12-25 の決まりで買った分だけを数える。更新のときに前の決まりの建玉があると、数字がそこで変わる
 (前の分は `report` に別に出る)。値動き込みの損益に使うドル価格は最大 5 分前のもので、`replay` では値動きを入れない。

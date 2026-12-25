@@ -59,6 +59,76 @@ def test_precheck_passes_without_keys(unit):
     subprocess.run([sys.executable, *argv], cwd=ROOT, env=env, check=True, capture_output=True, timeout=60)
 
 
+@pytest.mark.parametrize("chain", ["ethereum", "arbitrum", "base"])
+def test_lstdip_bots_are_separate_and_never_run_with_the_old_one(chain):
+    name = f"lstdip-{chain}"
+    text = (SERVICES / f"{name}.service").read_text()
+    port = header(SERVICES / f"{name}.service", "tbf-metrics-port")
+    lines = text.splitlines()
+    for line in (
+        f"ExecStart=/opt/trade-bot-venv/bin/python -m tbf.lstdip run --chain {chain}",
+        f"StateDirectory=trade-bot-{name}",
+        f"Environment=LSTDIP_DB=/var/lib/trade-bot-{name}/lstdip.sqlite",
+        f"Environment=LSTDIP_CONFIG=/var/lib/trade-bot-{name}/lstdip.toml",
+        f"ExecStartPre=/bin/cp -n /opt/trade-bot-factory/lstdip.toml /var/lib/trade-bot-{name}/lstdip.toml",
+        f"Environment=LSTDIP_METRICS_PORT={port}",
+        "Environment=LSTDIP_ADOPT=/var/lib/trade-bot-lstdip/lstdip.sqlite",
+        "Conflicts=lstdip.service",  # 前の 1 つの lstdip が止まってから
+        "After=network-online.target lstdip.service",
+    ):
+        assert line in lines, line
+    # 前の名前の鍵のファイルと SERVICES_OFF を引き継ぐ
+    assert header(SERVICES / f"{name}.service", "tbf-replaces") == "lstdip"
+    assert not (SERVICES / "lstdip.service").exists()
+
+
+def _setup_services(tmp_path, off=""):
+    """setup-bot-server.sh の道具の部分だけを、手元のフォルダと偽の systemctl で動かす"""
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash が無い")
+    text = (ROOT / "deploy/setup-bot-server.sh").read_text()
+    part = text[text.index('MON="$APP_DIR/deploy/monitoring"'):text.index("# ---- 監視 (Prometheus / Grafana")]
+    app, etc, units = tmp_path / "app", tmp_path / "etc", tmp_path / "units"
+    if not app.exists():
+        shutil.copytree(SERVICES, app / "deploy/services")
+    etc.mkdir(exist_ok=True)
+    units.mkdir(exist_ok=True)
+    part = part.replace("/etc/trade-bot", str(etc)).replace("/etc/systemd/system", str(units))
+    head = f"""set -euo pipefail
+APP_DIR={app}; NEW=0123456789abcdef; SERVICES_OFF="{off}"
+systemctl() {{ echo "systemctl $*"; }}
+chown() {{ :; }}; sleep() {{ :; }}; as_bot() {{ :; }}
+"""
+    return subprocess.run([bash, "-c", head + part], check=True, capture_output=True, text=True).stdout
+
+
+def test_setup_moves_from_one_lstdip_to_three(tmp_path):
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "units").mkdir()
+    (tmp_path / "etc/lstdip.env").write_text("WEBHOOK_URL=x\n")
+    (tmp_path / "etc/services").write_text(" lstdip pdxgap\n")
+    (tmp_path / "units/lstdip.service").write_text("old")
+    out = _setup_services(tmp_path)
+    for c in ("ethereum", "arbitrum", "base"):
+        env = tmp_path / f"etc/lstdip-{c}.env"
+        assert env.read_text() == "WEBHOOK_URL=x\n" and env.stat().st_mode & 0o777 == 0o600
+        assert f"systemctl restart lstdip-{c}\n" in out
+    assert "systemctl disable --now lstdip\n" in out and not (tmp_path / "units/lstdip.service").exists()
+    # 前の名前の無い道具は、ひな形のまま
+    assert (tmp_path / "etc/pdxgap.env").read_text() == (SERVICES / "pdxgap.env").read_text()
+    # 次の更新で、サーバーで書き換えた鍵のファイルを上書きしない
+    (tmp_path / "etc/lstdip-base.env").write_text("WEBHOOK_URL=y\n")
+    _setup_services(tmp_path)
+    assert (tmp_path / "etc/lstdip-base.env").read_text() == "WEBHOOK_URL=y\n"
+
+
+@pytest.mark.parametrize("off,started", [("lstdip", set()), ("lstdip-base", {"ethereum", "arbitrum"})])
+def test_setup_keeps_off_what_was_off(tmp_path, off, started):
+    out = _setup_services(tmp_path, off)
+    assert {c for c in ("ethereum", "arbitrum", "base") if f"systemctl restart lstdip-{c}\n" in out} == started
+
+
 def test_prometheus_reads_what_setup_writes():
     prom = (ROOT / "deploy/monitoring/prometheus/prometheus.vps.yml").read_text()
     setup = (ROOT / "deploy/setup-bot-server.sh").read_text()

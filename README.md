@@ -327,7 +327,7 @@ uv run python -m tbf.lstdip run       # 見張り続ける
 uv run python -m tbf.lstdip report    # 集計
 ```
 
-設定は `lstdip.toml`、サーバーでの常駐は `deploy/services/lstdip.service` (main に入れば起動する)。詳細は [docs/lstdip.md](docs/lstdip.md)。
+設定は `lstdip.toml`、サーバーでの常駐は チェーンごとに `deploy/services/lstdip-*.service` の 3 つ (main に入れば起動する)。詳細は [docs/lstdip.md](docs/lstdip.md)。
 
 ## 開発
 

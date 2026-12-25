@@ -69,6 +69,18 @@
     },
     {
       "type": "link",
+      "title": "lstdip",
+      "url": "/d/trade-bot-factory-lstdip",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
       "title": "監視の状態",
       "url": "/d/trade-bot-services",
       "icon": "bolt",
@@ -1576,7 +1588,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(pdxgap)\")",
+          "expr": "label_replace(label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(pdxgap)\"), \"page\", \"trade-bot-factory-lstdip\", \"service\", \"lstdip-.+\")",
           "format": "table",
           "instant": true,
           "range": false

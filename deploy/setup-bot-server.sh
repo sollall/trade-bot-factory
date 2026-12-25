@@ -255,7 +255,9 @@ INSTALLED=""
 for unit in "$APP_DIR"/deploy/services/*.service; do
   [ -f "$unit" ] || continue
   name="$(basename "$unit" .service)"
-  if is_off "$name"; then
+  # 名前を変えた・分けた道具 (# tbf-replaces: <前の名前>) は、前の名前の SERVICES_OFF と鍵のファイルを引き継ぐ
+  was="$(unit_header "$unit" tbf-replaces)"
+  if is_off "$name" || { [ -n "$was" ] && is_off "$was"; }; then
     echo "== $name: このサーバーでは動かしません (SERVICES_OFF)"
     systemctl disable --now "$name" 2>/dev/null || true
     continue
@@ -263,7 +265,11 @@ for unit in "$APP_DIR"/deploy/services/*.service; do
   echo "== $name"
   INSTALLED="$INSTALLED $name"
   if [ -f "$APP_DIR/deploy/services/$name.env" ]; then
-    [ -f "/etc/trade-bot/$name.env" ] || install -m 0600 "$APP_DIR/deploy/services/$name.env" "/etc/trade-bot/$name.env"
+    if [ ! -f "/etc/trade-bot/$name.env" ]; then
+      template="$APP_DIR/deploy/services/$name.env"
+      if [ -n "$was" ] && [ -f "/etc/trade-bot/$was.env" ]; then template="/etc/trade-bot/$was.env"; fi
+      install -m 0600 "$template" "/etc/trade-bot/$name.env"
+    fi
     chown root:root "/etc/trade-bot/$name.env"; chmod 0600 "/etc/trade-bot/$name.env"
   fi
   port="$(unit_header "$unit" tbf-metrics-port)"
