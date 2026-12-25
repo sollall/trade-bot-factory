@@ -1487,7 +1487,7 @@
         {
           "id": 30,
           "type": "table",
-          "title": "見張り中 (点灯した順)",
+          "title": "見張り中 (残り時間が短い順)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1509,9 +1509,24 @@
               "refId": "A",
               "instant": true,
               "format": "table"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "clamp_min(tbf_bot_watch_ends_timestamp_seconds{mode=\"$mode\", bot=\"$bot\"} - time(), 0)",
+              "legendFormat": "",
+              "refId": "B",
+              "instant": true,
+              "format": "table"
             }
           ],
           "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
             {
               "id": "organize",
               "options": {
@@ -1521,19 +1536,20 @@
                   "instance": true,
                   "job": true,
                   "mode": true,
-                  "id": true
+                  "id": true,
+                  "bot": true
                 },
                 "indexByName": {
-                  "Value": 0,
-                  "bot": 1,
-                  "symbol": 2,
-                  "bars": 3
+                  "symbol": 0,
+                  "Value #B": 1,
+                  "bars": 2,
+                  "Value #A": 3
                 },
                 "renameByName": {
-                  "Value": "点灯した時刻",
-                  "bot": "bot",
                   "symbol": "銘柄",
-                  "bars": "見た日足の本数"
+                  "Value #B": "残り時間",
+                  "bars": "見た日足の本数",
+                  "Value #A": "点灯した時刻"
                 }
               }
             },
@@ -1543,8 +1559,8 @@
                 "fields": {},
                 "sort": [
                   {
-                    "field": "点灯した時刻",
-                    "desc": true
+                    "field": "残り時間",
+                    "desc": false
                   }
                 ]
               }
@@ -1552,7 +1568,8 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "mappings": []
+              "mappings": [],
+              "noValue": "見張り中の銘柄なし"
             },
             "overrides": [
               {
@@ -1566,10 +1583,22 @@
                     "value": "dateTimeAsIso"
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "残り時間"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dtdhms"
+                  }
+                ]
               }
             ]
           },
-          "description": "見た日足の本数が watch_days (既定 5) に達すると、買わずに見張りを終える"
+          "description": "残り時間は、このまま買わなければ見張りが終わるまで (日足を watch_days 本見終える時刻。日本時間の朝 9 時)。途中の日足で上げれば、その時点で買って見張りは終わる"
         },
         {
           "id": 31,
