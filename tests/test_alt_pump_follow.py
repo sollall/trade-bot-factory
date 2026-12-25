@@ -470,6 +470,33 @@ async def test_metrics_show_signals_watches_and_skip_reasons():
     assert 'symbol="DOGE",bars="1"' in text
 
 
+async def test_metrics_watch_end_matches_when_the_bot_really_stops_watching():
+    """/metrics の「見張りの終わり」(Grafana の残り時間) が、bot が実際にやめる時刻と、どの日に見ても同じ"""
+
+    async def end(app, t):
+        text = (await app.handle("GET", "https://w/metrics", {}, now=t)).body
+        got = [ln for ln in text.splitlines() if ln.startswith("tbf_bot_watch_ends_timestamp_seconds{")]
+        assert len(got) <= 1
+        return float(got[0].rsplit(" ", 1)[1]) * 1000 if got else None
+
+    for alert_at in (D0 + 5000, D0 + 2 * 3_600_000, NOW):
+        app, db = make_app(FakeMarket())
+        n = app.bots[0].params["watch_days"]
+        await run(app, alert_at - 1000)
+        await app.handle("POST", URL, {}, now=alert_at, body="DOGE")
+        await run(app, alert_at + MIN)
+        want = (D0 if alert_at < D0 + 3_600_000 else D0 + DAY) + n * DAY
+        t = alert_at + MIN
+        while t < want:
+            await run(app, t)
+            assert await end(app, t) == want, (alert_at, t)
+            t = t // DAY * DAY + DAY + MIN  # 次の日足が確定した直後
+        await run(app, want - MIN)
+        assert await skipped(db) == [] and await end(app, want - MIN) == want
+        await run(app, want + MIN)
+        assert await skipped(db) == [("DOGE", "no rise")] and await end(app, want + MIN) is None
+
+
 def test_dashboard_panels_only_use_metrics_that_exist():
     """ダッシュボードの通知の行が、/metrics に無い名前を見ていないこと"""
     import re
