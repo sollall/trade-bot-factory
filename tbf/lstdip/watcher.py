@@ -16,6 +16,8 @@ SPOT = {"ETH": 0.05, "BTC": 0.002}  # 値段を見るための少額
 SAMPLE_SEC = 600  # 基準用に値段を残す間隔
 LOG_GAP = 0.01  # これ以上安い間は、毎回の割引を gaps に残す
 USD_SEC = 300
+RATES_RETRY_SEC = 60
+SIZES_RETRY_SEC = 3600
 MAX_SPREAD = 0.01  # 少額の往復の損がこれを超えるときの値段は、基準に使わない
 WETH, USDC, WBTC = (
     "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
@@ -58,7 +60,8 @@ class Watcher:
         self.usd: dict[str, float] = {}
         self.usd_at = 0.0
         self.rates: dict[str, float] = {}
-        self.rates_at = 0.0
+        self.rates_at = self.rates_try = 0.0
+        self.sizes_try = 0.0
         self.sigs: dict[tuple[str, int], tuple[int, e.Signal]] = {}
         self.last_try: dict[tuple[str, int], float] = {}
         self.refs: dict[str, tuple[int, Optional[float]]] = {}
@@ -76,6 +79,8 @@ class Watcher:
             if x["route"] not in {r.key for r in routes}:
                 store.run("DELETE FROM status WHERE route = ?", x["route"])
         store.run("DELETE FROM excluded WHERE route LIKE ?", mine)
+        for key, size in self.small:
+            store.run("INSERT INTO excluded VALUES (?,?)", key, size)
         # 前回の停止で、結果を見られなかった合図
         store.run("UPDATE signals SET result = 'lost' WHERE result IS NULL AND route LIKE ?", mine)
         for t in store.rows("SELECT * FROM trades WHERE close_ts IS NULL AND route LIKE ?", mine):
@@ -142,11 +147,11 @@ class Watcher:
     def _update_sizes(self, ts: int) -> None:
         """1 日 1 回、ふだんの厚みで対象のプールを決め直す。読めなければ、前の日の対象のまま次の機会に読み直す"""
         today = ts // e.DAY
-        if self.sized == today or not self.routes:
+        if self.sized == today or not self.routes or time.monotonic() < self.sizes_try:
             return
         days, ok = range(today - self.rules.size_days, today), True
         for d in days:
-            have = {(x["route"], x["size"]) for x in self.store.rows("SELECT route, size FROM sizes WHERE day = ?", d)}
+            have = {(x["route"], x["size"]) for x in self.store.rows("SELECT route, size FROM sizes WHERE day = ? AND loss < 1", d)}
             if all((r.key, s) in have for r in self.routes for s in self.sizes):
                 continue
             try:
@@ -154,6 +159,8 @@ class Watcher:
             except RpcError as err:
                 self.say(f"{self.chain.name}: 過去の厚みが読めない ({err})")
                 ok = False
+                self.sizes_try = time.monotonic() + SIZES_RETRY_SEC  # 見張りを何度も止めないよう、間をあける
+                break
         small = set()
         for r in self.routes:
             for s in self.sizes:
@@ -172,7 +179,8 @@ class Watcher:
             self.sized = today
 
     def _measure(self, day: int) -> None:
-        """その日の昼 (UTC) に、全額を一番高く売れるプールで売ったときの、中間の値段からの損"""
+        """その日の昼 (UTC) に、全額を一番高く売れるプールで売ったときの、中間の値段からの損。
+        値段が無いときは 1 (全損)。一時的に読めなかっただけかもしれないので、1 の日は翌日以降に読み直す"""
         block, n = self.chain.block_at((day + 0.5) * e.DAY, 3600), len(self.routes)
         out = self.chain.read(self._ref_quotes(self.routes), block).out
         mid = {r.key: (sold / got) ** 0.5 for r, got, sold in zip(self.routes, out[:n], out[n:]) if got and sold}
@@ -182,7 +190,7 @@ class Watcher:
             for s in self.sizes:
                 best = max(price.get((x.key, s), 0.0) for x in self._venues(r))
                 loss = 1 - best / mid[r.key] if r.key in mid else 1.0
-                self.store.run("INSERT OR REPLACE INTO sizes VALUES (?,?,?,?)", r.key, s, day, loss)
+                self.store.run("INSERT INTO sizes VALUES (?,?,?,?) ON CONFLICT(route, size, day) DO UPDATE SET loss = min(loss, excluded.loss)", r.key, s, day, loss)
 
     # ---- 1 回ぶん ----
     def _update_usd(self, block: Optional[int]) -> None:
@@ -198,8 +206,13 @@ class Watcher:
 
     def _update_rates(self, block: Optional[int]) -> None:
         """発行元の交換比率。古い値で買わないよう、1 時間読めなければ捨てる (その間は買わない。売りには使わない)"""
-        if self.rates and (block is not None or time.time() - self.rates_at < USD_SEC):
+        now = time.time()
+        if self.rates and (block is not None or now - self.rates_at < USD_SEC):
             return
+        failing = self.rates_try > self.rates_at  # 前回の読み取りに失敗したまま
+        if block is None and failing and now - self.rates_try < RATES_RETRY_SEC:
+            return
+        self.rates_try = now
         try:
             at = block
             if block is not None and self.chain.name != "ethereum":
@@ -208,7 +221,8 @@ class Watcher:
         except RpcError as err:
             if self.rates and time.time() - self.rates_at > 3600:
                 self.rates = {}
-            self.say(f"{self.chain.name}: 交換比率が読めない ({err})")
+            if not failing:
+                self.say(f"{self.chain.name}: 交換比率が読めない ({err})")
 
     def _venues(self, r: Route) -> list[Route]:
         """r で買ったものを売れるプール。買ったプールが先頭"""

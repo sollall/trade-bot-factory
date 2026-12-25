@@ -455,6 +455,9 @@ def test_size_read_failure_keeps_yesterdays_choice_and_retries(world):
     assert not w.small and w.sized == DAY0
     w._measure = good
     step(ch, w, 601, 1.0)
+    assert w.sized == DAY0  # 1 時間は読み直さない
+    w.sizes_try = 0.0
+    step(ch, w, 601, 1.0)
     assert w.sized == DAY0 + 1
 
 
@@ -476,3 +479,87 @@ def test_excluded_pool_with_open_position_is_still_sold(world):
     step(ch, w, 12, 1.0)
     step(ch, w, 24, 1.0)
     assert st.rows("SELECT reason FROM trades")[0]["reason"] == "close"
+
+
+def test_size_failure_stops_at_first_day(world):
+    ch, st, w = world
+    days = []
+    w._measure = lambda d: (days.append(d), (_ for _ in ()).throw(RpcError("down")))
+    step(ch, w, 12, 1.0)
+    step(ch, w, 601, 1.0)
+    assert len(days) == 1
+
+
+def test_missing_quote_is_measured_again(world):
+    ch, st, w = world
+    ch.past = {(ROUTE.pool, DAY0 - k): 1.0 for k in (1, 2, 3)}  # 全額の売り見積もりが取れなかった
+    step(ch, w, 12, 1.0)
+    assert (ROUTE.key, 5000) in w.small
+    ch.past = {}
+    step(ch, w, e.DAY, 1.0)
+    assert (ROUTE.key, 5000) not in w.small
+
+
+def test_everything_is_excluded_until_measured(world):
+    assert 'lstdip_excluded_routes{size="5000"} 2' in metrics(world[1], {})
+
+
+def test_rate_failure_is_retried_slowly_and_logged_once(world):
+    ch, st, w = world
+    says, calls, real = [], [], ch.call_many
+    w.say = says.append
+    ch.rate = None
+    ch.call_many = lambda *a: (calls.append(1), real(*a))[1]
+    for _ in range(5):
+        w._update_rates(None)
+    assert len(calls) == 1 and len(says) == 1
+    w.rates_try -= 61
+    w._update_rates(None)
+    assert len(calls) == 2 and len(says) == 1
+    ch.rate = 1.0
+    w.rates_try -= 61
+    w._update_rates(None)
+    assert w.rates
+
+
+def test_stale_rates_are_dropped_after_an_hour(world):
+    ch, st, w = world
+    w._update_rates(None)
+    ch.rate = None
+    w.rates_at -= 3601
+    w.rates_try = w.rates_at
+    w._update_rates(None)
+    assert not w.rates
+
+
+def test_dead_archive_endpoint_moves_to_the_back(monkeypatch):
+    import io
+    import urllib.request
+
+    seen = []
+
+    def fake(req, timeout):
+        seen.append(req.full_url)
+        if "dead" in req.full_url:
+            raise TimeoutError("timeout")
+        return io.BytesIO(b'{"result":"0x10"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    c = Chain("base", ["http://live"], ["http://dead", "http://ok"])
+    for _ in range(3):
+        assert c._post(c.archive_rpcs, "eth_x", []) == "0x10"
+    assert seen == ["http://dead", "http://ok", "http://ok", "http://ok"]
+
+
+def test_many_threads_can_upgrade_the_same_database(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tbf.lstdip import store
+
+    db = sqlite3.connect(tmp_path / "x.sqlite")
+    db.execute("PRAGMA journal_mode=WAL")  # 動いている DB は前の版が WAL にしてある
+    db.executescript(store.SCHEMA)
+    db.close()
+    with ThreadPoolExecutor(8) as ex:
+        list(ex.map(lambda _: Store(tmp_path / "x.sqlite").rows("SELECT rules FROM trades"), range(24)))

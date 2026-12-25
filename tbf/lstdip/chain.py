@@ -147,7 +147,7 @@ class Chain:
     def _post(self, urls: list[str], method: str, params: list) -> object:
         err, refused = "no rpc", False
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        for url in urls:
+        for url in list(urls):
             try:
                 req = urllib.request.Request(url, body, {"content-type": "application/json", "user-agent": "trade-bot-factory"})
                 with urllib.request.urlopen(req, timeout=self.timeout) as res:
@@ -159,6 +159,8 @@ class Chain:
                 err, refused = str(r.get("error"))[:200], True
             except (OSError, ValueError, http.client.HTTPException) as e:  # HTTPError / URLError / timeout / 途中切れ / 壊れた JSON
                 err = repr(e)[:200]
+                if urls is self.archive_rpcs and len(urls) > 1:  # 応答しない接続先を毎回待たないよう、後ろへ回す
+                    self.archive_rpcs = urls = [u for u in urls if u != url] + [url]
             self.errors += 1
         raise RpcError(f"{self.name}: {err}", refused)
 

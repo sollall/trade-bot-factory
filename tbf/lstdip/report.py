@@ -80,7 +80,7 @@ def report(store: Store, sizes: list[int]) -> str:
             out.append(f"ETH・BTC の値動きも入れると {sum(_spot(x) for x in done):+.1f} ドル。買ったのと別のプールで売った {moved} 回")
         if old:
             gone = [x for x in old if x["close_ts"]]
-            out.append(f"(前の決まりで買った {len(old)} 件は上に入れていない。決済 {len(gone)} 回 {sum(x['pnl_usd'] for x in gone):+.1f} ドル)")
+            out.append(f"(前の決まりで買った {len(old)} 件は上に入れていない。決済 {len(gone)} 回 {sum(x['pnl_usd'] for x in gone):+.1f} ドル、保有中 {len(old) - len(gone)} 件 {sum(_now(x) for x in old if not x['close_ts']):+.1f} ドル)")
         held = [x for x in t if not x["close_ts"]]
         if held:  # 売り先が無いものは、価値 0 (全損) として数える
             out.append(f"保有中 {len(held)} 件 いま売ると {sum(_now(x) for x in held):+.1f} ドル (うち売り先なし {sum(not x['last_mark'] for x in held)} 件)")
