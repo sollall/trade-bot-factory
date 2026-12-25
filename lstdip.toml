@@ -1,9 +1,9 @@
 # ETH・BTC 系ラップトークンの割安の見張り (paper だけ) の設定。使い方は docs/lstdip.md
-# 売買の条件 (2% 安・0.3% 以内・24 秒・7 日) は、過去データで試したのと同じ値を tbf/lstdip/engine.py に固定してある。
+# 売買の条件 (2% 安・0.3% 以内・24 秒・7 日・出口の厚み・発行元の価値) は、過去データで試したのと同じ値を tbf/lstdip/engine.py に固定してある。
 
 poll_interval_sec = 12
-# 1 回に買う金額 (USD)。金額ごとに別々に記録する
-sizes_usd = [5000, 20000]
+# 1 回に買う金額 (USD) は、下の chains ごとの sizes_usd。複数書くと、金額ごとに別々に記録する。
+# Ethereum はガス代が高いので大きく、Arbitrum・Base はプールが薄いので小さく (docs/lstdip.md)
 
 # rpcs: 上から順に試す。state override (eth_call の 3 つ目の引数) が通るもの。2026-12-25 に確認
 # archive_rpcs: 過去の状態を読めるもの (起動時の基準づくりと replay)
@@ -12,6 +12,7 @@ sizes_usd = [5000, 20000]
 # tip_gwei: ガス代の見積もりで、基本料に足す優先料金
 [[chains]]
 name = "ethereum"
+sizes_usd = [20000]
 batch = 25
 gas_units = 400000
 tip_gwei = 2.0
@@ -20,6 +21,7 @@ archive_rpcs = ["https://eth.drpc.org", "https://rpc.mevblocker.io", "https://et
 
 [[chains]]
 name = "arbitrum"
+sizes_usd = [5000]
 batch = 5
 gas_units = 900000
 tip_gwei = 0.01
@@ -28,6 +30,7 @@ archive_rpcs = ["https://arbitrum-one.public.blastapi.io", "https://arb1.arbitru
 
 [[chains]]
 name = "base"
+sizes_usd = [5000]
 batch = 25
 gas_units = 400000
 tip_gwei = 0.01

@@ -8,6 +8,7 @@ import pytest
 
 from tbf.lstdip import engine as e
 from tbf.lstdip.__main__ import load
+from tbf.lstdip import fair
 from tbf.lstdip.chain import Chain, Route, RpcError, Snapshot, decode_multicall, encode_multicall
 from tbf.lstdip.report import metrics, report
 from tbf.lstdip.store import Store
@@ -15,8 +16,9 @@ from tbf.lstdip.watcher import Watcher
 
 R = e.Rules()
 D0 = 20000 * e.DAY
-ROUTE = Route("ethereum", "0x" + "11" * 20, "curve", "xETH", "WETH", "0x" + "22" * 20, "0x" + "33" * 20, 18, 18, 1, "ETH")
-OTHER = dataclasses.replace(ROUTE, pool="0x" + "44" * 20)
+ROUTE = Route("ethereum", "0x" + "11" * 20, "curve", "cbETH", "WETH", "0x" + "22" * 20, "0x" + "33" * 20, 18, 18, 1, "ETH")
+OTHER = dataclasses.replace(ROUTE, pool="0x" + "44" * 20, asset="wstETH", asset_addr="0x" + "66" * 20)
+TWIN = dataclasses.replace(ROUTE, pool="0x" + "77" * 20)  # 同じ組の別のプール
 
 
 def test_reference_ignores_today_and_needs_three_days():
@@ -73,15 +75,22 @@ class FakeChain:
 
     def __init__(self):
         self.ts, self.price, self.fail, self.fee = D0, {}, False, 0.0
+        self.gwei = 1.0
+        self.rate, self.sell, self.past = 1.0, {}, {}  # past: (プール, 日) → 過去に全額を売ったときの損
 
     def head(self):
         return self.ts
 
     def base_fee(self, block=None):
-        return 1.0
+        return self.gwei
 
     def block_at(self, ts, tolerance, near=None):
         return int(ts)
+
+    def call_many(self, calls, block=None):
+        if self.rate is None:
+            raise RpcError("down")
+        return [(True, f"0x{int(self.rate * 10**18):064x}")] * len(calls)
 
     def read(self, quotes, block=None):
         if self.fail:
@@ -92,6 +101,10 @@ class FakeChain:
                 out.append(amt * (3000 if r.asset == "WETH" else 90000))
                 continue
             p = self.price.get(r.pool, 1.0) if block is None else 1.0
+            if side == "sell" and block is None:
+                p = self.sell.get(r.pool, p)
+            if side == "sell" and block is not None and amt > 0.1:
+                p = 1 - self.past.get((r.pool, block // e.DAY), 0.0)
             out.append(None if p is None else (amt / p if side == "buy" else amt * p) * (1 - self.fee))
         return Snapshot(self.ts if block is None else block, out)
 
@@ -123,7 +136,7 @@ def test_round_trip_records_profit(world):
     (t,) = st.rows("SELECT * FROM trades")
     gas = 2 * 400_000 * 2e-9 * 3000
     assert t["reason"] == "close" and t["pnl_usd"] == pytest.approx(5000 * (0.998 / 0.96 - 1) - gas)
-    assert t["best_other"] == pytest.approx(t["got"])  # もう一方のプールは 1.0 のまま
+    assert t["sold_pool"] == ROUTE.pool and t["spot_pnl_usd"] == pytest.approx(t["pnl_usd"])  # ドル価格は動いていない
     assert "決済 1 回" in report(st, [5000])
 
 
@@ -302,3 +315,282 @@ def test_metrics_count_open_loss(world):
     assert 'lstdip_last_ok_timestamp_seconds{chain="ethereum"} 1.0' in text
     assert 'lstdip_trades_open{size="5000"} 1' in text
     assert 'lstdip_pnl_usd{size="5000"} -5004.8' in text  # まだ一度も売値を読めていないうちは全損で数える
+
+
+def twin_world():
+    ch, st = FakeChain(), Store(":memory:")
+    w = Watcher(ch, ch, [ROUTE, TWIN], st, [5000], 400_000, 1.0, say=lambda m: None)
+    w.backfill()
+    return ch, st, w
+
+
+def test_sells_in_the_best_pool_of_the_same_pair():
+    ch, st, w = twin_world()
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)  # 買ったプールは安いまま。もう一方は 1.0
+    step(ch, w, 12, 0.80)
+    step(ch, w, 24, 0.80)
+    (t,) = st.rows("SELECT * FROM trades")
+    assert t["reason"] == "close" and t["sold_pool"] == TWIN.pool
+    assert t["sold"] == pytest.approx(t["got"]) and t["own_out"] == pytest.approx(t["got"] * 0.80)
+    assert "別のプールで売った 1 回" in report(st, [5000])
+
+
+def test_other_pair_is_not_a_venue(world):
+    assert world[2]._venues(ROUTE) == [ROUTE]
+
+
+def test_native_and_wrapped_eth_are_the_same_pair():
+    from tbf.lstdip.watcher import WETH, pair
+
+    a = dataclasses.replace(ROUTE, quote_addr="0x" + "ee" * 20)
+    assert pair(a) == pair(dataclasses.replace(ROUTE, quote_addr=WETH))
+
+
+@pytest.mark.parametrize("back, action", [(0.951, "open"), (0.949, "thin"), (None, "thin")])
+def test_thin_exit_is_not_bought(world, back, action):
+    ch, st, w = world
+    ch.sell[ROUTE.pool] = back  # 0.97 で買うので、0.9506 より安くしか売れないなら見送る
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == action
+    assert len(st.rows("SELECT * FROM trades")) == (action == "open")
+
+
+@pytest.mark.parametrize("rate, action", [(1.0, "open"), (1.009, "open"), (1.02, "stale"), (0.98, "rich"), (None, "norate"), (9.0, "norate")])
+def test_redemption_value_gate(world, rate, action):
+    ch, st, w = world
+    ch.rate = rate
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == action
+    assert ("見送った" in report(st, [5000])) == (action != "open")
+
+
+def test_spot_pnl_includes_eth_price_move():
+    p = e.Position(0, 1.0, 9.8, 10.0, 3000, 1.0)
+    assert e.pnl_usd(p, 10.0, 2.0) == pytest.approx(597)
+    assert e.spot_pnl_usd(p, 10.0, 2700, 2.0) == pytest.approx(27000 - 29400 - 3)
+
+
+def test_open_loss_uses_current_usd(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    w.usd = {"ETH": 1500.0, "BTC": 90000.0}  # 建玉のあいだに半値になった
+    step(ch, w, 12, 0.97)
+    text = metrics(st, {})
+    assert 'lstdip_pnl_usd{size="5000"} -4.8' in text
+    assert float(text.split('lstdip_spot_pnl_usd{size="5000"} ')[1].split()[0]) == pytest.approx(-2504.8, abs=0.1)
+
+
+def test_old_database_is_upgraded_and_old_trades_are_kept_apart(tmp_path):
+    import sqlite3
+
+    from tbf.lstdip import store
+
+    db = sqlite3.connect(tmp_path / "x.sqlite")
+    db.executescript(store.SCHEMA)
+    db.execute("INSERT INTO trades(route,size,open_ts,ref,paid,got,usd,disc,open_gas_usd) VALUES (?,5000,?,1,1.6,1.65,3000,.03,1)", (ROUTE.key, D0))
+    db.execute("INSERT INTO routes VALUES (?,?)", (ROUTE.key, __import__("json").dumps(dataclasses.asdict(ROUTE))))
+    db.commit()
+    st, ch = Store(tmp_path / "x.sqlite"), FakeChain()
+    Store(tmp_path / "x.sqlite")  # 2 回目は何も足さない
+    w = Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    w.backfill()
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    text = report(st, [5000])
+    assert "前の決まりで買った 1 件" in text and "決済 0 回 合計 +0.0" in text
+
+
+def test_every_configured_token_has_a_redemption_value():
+    names = {x.upper() for r in load("lstdip.toml")["routes"] for x in (r.asset, r.quote)}
+    assert names <= fair.PAR | set(fair.RATES)
+    assert fair.fair_price(dataclasses.replace(ROUTE, asset="rETH", quote="osETH"), {"RETH": 1.2, "OSETH": 1.0}) == pytest.approx(1.2)
+    assert fair.fair_price(dataclasses.replace(ROUTE, asset="rETH"), {}) is None
+
+
+DAY0 = D0 // e.DAY
+
+
+def test_big_enough_uses_median_of_past_days():
+    assert e.big_enough([0.001, 0.003, 0.5], R)  # 1 日だけ薄いのは許す
+    assert not e.big_enough([0.001, 0.004, 0.5], R)
+    assert not e.big_enough([0.001], R)
+
+
+@pytest.mark.parametrize("thin_days, result", [(1, "open"), (2, "small")])
+def test_pool_that_is_usually_thin_is_excluded(world, thin_days, result):
+    ch, st, w = world
+    ch.past = {(ROUTE.pool, DAY0 - k): 0.05 for k in range(1, thin_days + 1)}
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == result
+    assert ("いま対象外 1 通り" in report(st, [5000])) == (result == "small")
+    assert ('lstdip_excluded_routes{size="5000"} 1' in metrics(st, {})) == (result == "small")
+
+
+def test_pool_returns_when_depth_recovers(world):
+    ch, st, w = world
+    ch.past = {(ROUTE.pool, DAY0 - k): 0.05 for k in (1, 2)}
+    step(ch, w, 12, 1.0)
+    assert (ROUTE.key, 5000) in w.small
+    step(ch, w, 2 * e.DAY, 1.0)  # 前の 3 日のうち 2 日は厚い
+    assert (ROUTE.key, 5000) not in w.small and not st.rows("SELECT * FROM excluded")
+
+
+def test_thin_pool_is_kept_when_its_twin_is_deep():
+    ch, st, w = twin_world()
+    ch.past = {(ROUTE.pool, DAY0 - k): 0.05 for k in (1, 2, 3)}
+    step(ch, w, 12, 1.0)
+    assert not w.small
+
+
+def test_size_read_failure_keeps_yesterdays_choice_and_retries(world):
+    ch, st, w = world
+    step(ch, w, 12, 1.0)
+    assert not w.small
+    good, w._measure = w._measure, lambda d: (_ for _ in ()).throw(RpcError("down"))
+    step(ch, w, e.DAY, 1.0)
+    assert not w.small and w.sized == DAY0
+    w._measure = good
+    step(ch, w, 601, 1.0)
+    assert w.sized == DAY0  # 1 時間は読み直さない
+    w.sizes_try = 0.0
+    step(ch, w, 601, 1.0)
+    assert w.sized == DAY0 + 1
+
+
+def test_unmeasured_pools_are_not_bought(world):
+    ch, st, w = world
+    w._measure = lambda d: (_ for _ in ()).throw(RpcError("down"))
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == "small"
+
+
+def test_excluded_pool_with_open_position_is_still_sold(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    ch.past = {(ROUTE.pool, DAY0 + k): 0.05 for k in (0, 1, 2)}
+    step(ch, w, 3 * e.DAY, 0.97)
+    assert (ROUTE.key, 5000) in w.small and len(w.pos) == 1
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    assert st.rows("SELECT reason FROM trades")[0]["reason"] == "close"
+
+
+def test_size_failure_stops_at_first_day(world):
+    ch, st, w = world
+    days = []
+    w._measure = lambda d: (days.append(d), (_ for _ in ()).throw(RpcError("down")))
+    step(ch, w, 12, 1.0)
+    step(ch, w, 601, 1.0)
+    assert len(days) == 1
+
+
+def test_missing_quote_is_measured_again(world):
+    ch, st, w = world
+    ch.past = {(ROUTE.pool, DAY0 - k): 1.0 for k in (1, 2, 3)}  # 全額の売り見積もりが取れなかった
+    step(ch, w, 12, 1.0)
+    assert (ROUTE.key, 5000) in w.small
+    ch.past = {}
+    step(ch, w, e.DAY, 1.0)
+    assert (ROUTE.key, 5000) not in w.small
+
+
+def test_everything_is_excluded_until_measured(world):
+    assert 'lstdip_excluded_routes{size="5000"} 2' in metrics(world[1], {})
+
+
+def test_rate_failure_is_retried_slowly_and_logged_once(world):
+    ch, st, w = world
+    says, calls, real = [], [], ch.call_many
+    w.say = says.append
+    ch.rate = None
+    ch.call_many = lambda *a: (calls.append(1), real(*a))[1]
+    for _ in range(5):
+        w._update_rates(None)
+    assert len(calls) == 1 and len(says) == 1
+    w.rates_try -= 61
+    w._update_rates(None)
+    assert len(calls) == 2 and len(says) == 1
+    ch.rate = 1.0
+    w.rates_try -= 61
+    w._update_rates(None)
+    assert w.rates
+
+
+def test_stale_rates_are_dropped_after_an_hour(world):
+    ch, st, w = world
+    w._update_rates(None)
+    ch.rate = None
+    w.rates_at -= 3601
+    w.rates_try = w.rates_at
+    w._update_rates(None)
+    assert not w.rates
+
+
+def test_dead_archive_endpoint_moves_to_the_back(monkeypatch):
+    import io
+    import urllib.request
+
+    seen = []
+
+    def fake(req, timeout):
+        seen.append(req.full_url)
+        if "dead" in req.full_url:
+            raise TimeoutError("timeout")
+        return io.BytesIO(b'{"result":"0x10"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    c = Chain("base", ["http://live"], ["http://dead", "http://ok"])
+    for _ in range(3):
+        assert c._post(c.archive_rpcs, "eth_x", []) == "0x10"
+    assert seen == ["http://dead", "http://ok", "http://ok", "http://ok"]
+
+
+def test_many_threads_can_upgrade_the_same_database(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tbf.lstdip import store
+
+    db = sqlite3.connect(tmp_path / "x.sqlite")
+    db.execute("PRAGMA journal_mode=WAL")  # 動いている DB は前の版が WAL にしてある
+    db.executescript(store.SCHEMA)
+    db.close()
+    with ThreadPoolExecutor(8) as ex:
+        list(ex.map(lambda _: Store(tmp_path / "x.sqlite").rows("SELECT rules FROM trades"), range(24)))
+
+
+@pytest.mark.parametrize("gwei, result", [(50.0, "open"), (60.0, "gas")])
+def test_not_bought_when_gas_eats_the_expected_profit(world, gwei, result):
+    ch, st, w = world
+    ch.gwei = gwei  # 3% 安の 5,000 ドルは、戻れば約 139 ドル。往復のガス代は (gwei + 1) x 2.4 ドル
+    step(ch, w, 12, 0.97)
+    step(ch, w, 24, 0.97)
+    assert st.rows("SELECT result FROM signals")[0]["result"] == result
+    assert ("ガス代で負ける 1 回" in report(st, [5000])) == (result == "gas")
+
+
+def test_sizes_per_chain_and_old_config(tmp_path):
+    cfg = load("lstdip.toml")
+    assert {c["name"]: c["sizes_usd"] for c in cfg["chains"]} == {"ethereum": [20000], "arbitrum": [5000], "base": [5000]}
+    assert cfg["sizes_usd"] == [5000, 20000]
+    old = "\n".join(x for x in open("lstdip.toml").read().splitlines() if not x.startswith("sizes_usd"))
+    (tmp_path / "old.toml").write_text("sizes_usd = [5000, 20000]\n" + old)  # サーバーに写してある前の形
+    assert all(c["sizes_usd"] == [5000, 20000] for c in load(str(tmp_path / "old.toml"))["chains"])
+    (tmp_path / "bad.toml").write_text(old)
+    with pytest.raises(SystemExit):
+        load(str(tmp_path / "bad.toml"))
+
+
+def test_newest_day_is_measured_first(world):
+    ch, st, w = world
+    days = []
+    w._measure = days.append
+    step(ch, w, 12, 1.0)
+    assert days == [DAY0 - 1, DAY0 - 2, DAY0 - 3]

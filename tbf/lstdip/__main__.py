@@ -43,8 +43,11 @@ def load(path: str) -> dict:
     cfg = tomllib.loads(Path(path).read_text())
     if not 5 <= cfg["poll_interval_sec"] <= 60:
         raise SystemExit("poll_interval_sec は 5〜60 秒")
-    if not cfg["sizes_usd"] or any(s <= 0 for s in cfg["sizes_usd"]):
-        raise SystemExit("sizes_usd は正の金額を 1 つ以上")
+    for c in cfg["chains"]:  # チェーンに書いてあればそれを、無ければ全体の sizes_usd を使う
+        c.setdefault("sizes_usd", cfg.get("sizes_usd"))
+        if not c["sizes_usd"] or any(s <= 0 for s in c["sizes_usd"]):
+            raise SystemExit(f"{c['name']}: sizes_usd は正の金額を 1 つ以上")
+    cfg["sizes_usd"] = sorted({s for c in cfg["chains"] for s in c["sizes_usd"]})
     names = {c["name"] for c in cfg["chains"]}
     if "ethereum" not in names:
         raise SystemExit("ドル価格を読むため ethereum は必ず要る")
@@ -65,7 +68,7 @@ def chain_of(c: dict) -> Chain:
 
 def watcher_of(cfg: dict, name: str, store: Store, say) -> Watcher:
     c = {x["name"]: x for x in cfg["chains"]}
-    return Watcher(chain_of(c[name]), chain_of(c["ethereum"]), [r for r in cfg["routes"] if r.chain == name], store, cfg["sizes_usd"], c[name]["gas_units"], c[name]["tip_gwei"], say=say)
+    return Watcher(chain_of(c[name]), chain_of(c["ethereum"]), [r for r in cfg["routes"] if r.chain == name], store, c[name]["sizes_usd"], c[name]["gas_units"], c[name]["tip_gwei"], say=say)
 
 
 def log(msg: str) -> None:
