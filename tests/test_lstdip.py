@@ -725,3 +725,9 @@ def test_dashboard_uses_metrics_that_exist(tmp_path):
     names = {n for p in page["panels"] for t in p["targets"] for n in re.findall(r"\blstdip_[a-z_]+", t["expr"])}
     text = metrics(_old_records(tmp_path / "x.sqlite"), {"base": 1.0})
     assert len(names) == 7 and all(f"\n{n}{{" in text or f"\n{n} " in text for n in names), names
+
+
+def test_metrics_show_zero_before_the_first_trade():
+    text = metrics(Store(":memory:"), {}, [5000])
+    for n in ("excluded_routes", "trades_open", "trades_closed", "pnl_usd", "spot_pnl_usd"):
+        assert f'\nlstdip_{n}{{size="5000"}} 0' in text, n

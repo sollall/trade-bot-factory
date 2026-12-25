@@ -94,6 +94,7 @@ sudo docker compose -f docker-compose.vps.yml up -d
 - bot の数字を読むトークン (`prometheus/secrets/`): `/etc/trade-bot/<mode>.env` の `ADMIN_TOKEN` から写します。
   `ADMIN_TOKEN` を変えたら、bot を再起動したあと `setup-bot-server.sh` を流してください (次の更新でも追従します)
 - アラートと設定 (`prometheus/*.yml`) の変更: Prometheus に合図を送って読み直させます (止めません)
+- ログ送り (`alloy/config.alloy`) の変更: 動いていれば Alloy を起動し直します
 - ダッシュボード (`grafana/dashboards/`): Grafana が自分で読み直します。新しい bot は、数字が出始めれば同じダッシュボードに並びます
 
 手元から:

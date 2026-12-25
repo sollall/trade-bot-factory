@@ -134,7 +134,7 @@ python3 -m tbf.lstdip replay --chain ethereum --start "2026-04-19 16:15" --minut
 
 ```bash
 journalctl -u 'lstdip-*' -f              # 3 つのログ
-sudo systemctl stop lstdip-base          # 1 つだけ止める (次の更新でまた動く)
+sudo systemctl stop lstdip-base          # 1 つだけ止める (次の更新か OS の再起動でまた動く。5 分で ServiceDown が出る)
 sudo systemctl start lstdip-base         # 再開
 sudo SERVICES_OFF="lstdip-base" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # このサーバーではずっと動かさない
 cd /opt/trade-bot-factory && for c in ethereum arbitrum base; do     # 集計
@@ -158,7 +158,10 @@ cd /opt/trade-bot-factory && sudo -u tradebot /opt/trade-bot-venv/bin/python -m 
 
 - **前の設定 `/var/lib/trade-bot-lstdip/lstdip.toml` は引き継がない。** 手で直していたら、新しい 3 つにも同じ直しが要る。
   1 回の金額は上の表のとおりになる。前の設定で両方の金額 (5,000 と 20,000) の建玉があれば、どちらも決済まで見続ける
-- 前のフォルダ `/var/lib/trade-bot-lstdip/` は消さずに残す。3 つに分ける前の版へ戻すと、切り替えた時点の記録から `lstdip` が動く (その間の分は 3 つのほうに残る)
+- 前のフォルダ `/var/lib/trade-bot-lstdip/` は消さずに残す。3 つに分ける前の版へ戻すと、切り替えた時点の記録から `lstdip` が動く (その間の分は 3 つのほうに残る)。
+  もう一度 3 つに進めると、戻していた間の `lstdip` の記録は入らない
+- `/etc/trade-bot/lstdip.env` に `LSTDIP_DB`・`LSTDIP_CONFIG`・`LSTDIP_METRICS_PORT` を手で足していたら、更新の前に消す
+  (3 つとも同じ値になり、1 つしか動けない。ひな形には無い)
 
 Grafana の `lstdip_trades_*`・`lstdip_pnl_usd` は、2026-12-25 の決まりで買った分だけを数える。更新のときに前の決まりの建玉があると、数字がそこで変わる
 (前の分は `report` に別に出る)。値動き込みの損益に使うドル価格は最大 5 分前のもので、`replay` では値動きを入れない。

@@ -118,10 +118,10 @@ def loop(cfg: dict, name: str, db: str, stop: threading.Event) -> None:
         stop.wait(max(1.0, min(120, cfg["poll_interval_sec"] * (1 + min(fails, 10))) - (time.time() - t0)))
 
 
-def serve_metrics(db: str, port: int) -> None:
+def serve_metrics(db: str, port: int, sizes: list[int]) -> None:
     async def main() -> None:
         store = Store(db)
-        async with await serve(port, lambda: metrics(store, LAST_OK)) as s:
+        async with await serve(port, lambda: metrics(store, LAST_OK, sizes)) as s:
             await s.serve_forever()
 
     asyncio.run(main())
@@ -153,7 +153,7 @@ def run(cfg: dict, db: str) -> None:
     LAST_OK.update({name: time.time() for name in cfg["watch"]})  # 起動直後から、読めない時間を数え始める
     port = int(os.environ.get("LSTDIP_METRICS_PORT") or 0)
     if port:
-        threading.Thread(target=serve_metrics, args=(db, port), daemon=True).start()
+        threading.Thread(target=serve_metrics, args=(db, port, cfg["sizes_usd"]), daemon=True).start()
     for t in threads:
         t.start()
     for t in threads:

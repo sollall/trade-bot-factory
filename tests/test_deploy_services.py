@@ -82,7 +82,7 @@ def test_lstdip_bots_are_separate_and_never_run_with_the_old_one(chain):
     assert not (SERVICES / "lstdip.service").exists()
 
 
-def _setup_services(tmp_path, off=""):
+def _setup_services(tmp_path, off="", more=""):
     """setup-bot-server.sh の道具の部分だけを、手元のフォルダと偽の systemctl で動かす"""
     bash = shutil.which("bash")
     if not bash:
@@ -99,6 +99,7 @@ def _setup_services(tmp_path, off=""):
 APP_DIR={app}; NEW=0123456789abcdef; SERVICES_OFF="{off}"
 systemctl() {{ echo "systemctl $*"; }}
 chown() {{ :; }}; sleep() {{ :; }}; as_bot() {{ :; }}
+{more}
 """
     return subprocess.run([bash, "-c", head + part], check=True, capture_output=True, text=True).stdout
 
@@ -127,6 +128,69 @@ def test_setup_moves_from_one_lstdip_to_three(tmp_path):
 def test_setup_keeps_off_what_was_off(tmp_path, off, started):
     out = _setup_services(tmp_path, off)
     assert {c for c in ("ethereum", "arbitrum", "base") if f"systemctl restart lstdip-{c}\n" in out} == started
+
+
+def _old_lstdip(tmp_path):
+    for d in ("etc", "units"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "etc/services").write_text(" lstdip pdxgap\n")
+    (tmp_path / "units/lstdip.service").write_text("old")
+
+
+def test_setup_stops_the_old_one_when_turned_off_at_the_same_time(tmp_path):
+    _old_lstdip(tmp_path)
+    assert "systemctl disable --now lstdip\n" in _setup_services(tmp_path, "lstdip")
+
+
+def test_setup_keeps_the_old_one_when_no_new_one_passes_the_check(tmp_path):
+    _old_lstdip(tmp_path)
+    bad = 'as_bot() { case "$*" in *lstdip*) return 1 ;; esac; }'
+    out = _setup_services(tmp_path, more=bad)
+    assert "disable --now lstdip\n" not in out and "restart lstdip" not in out
+    assert (tmp_path / "units/lstdip.service").exists() and not (tmp_path / "units/lstdip-base.service").exists()
+    # 直った版が来たら入れ替わる
+    assert "systemctl disable --now lstdip\n" in _setup_services(tmp_path)
+    # 1 つでも入れ替わったら、前のものは外す (二重に動かさない)
+    (tmp_path / "b").mkdir()
+    _old_lstdip(tmp_path / "b")
+    out = _setup_services(tmp_path / "b", more=bad.replace("*lstdip*", '*"--chain base"*'))
+    assert "restart lstdip-arbitrum\n" in out and "systemctl disable --now lstdip\n" in out
+
+
+def test_setup_goes_on_when_one_does_not_start(tmp_path):
+    out = _setup_services(tmp_path, more='systemctl() { echo "systemctl $*"; [ "$*" != "restart lstdip-arbitrum" ]; }')
+    assert "restart lstdip-base\n" in out and "restart pdxgap\n" in out
+
+
+def test_alloy_is_restarted_only_when_its_config_changes(tmp_path):
+    """設定 1 ファイルを直接つないでいるので、起動し直さないと古い選別のまま (新しい道具のログが捨てられる)"""
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if not bash or not git:
+        pytest.skip("bash か git が無い")
+    mon, bin_ = tmp_path / "mon", tmp_path / "bin"
+    (mon / "alloy").mkdir(parents=True)
+    bin_.mkdir()
+    shutil.copy(ROOT / "deploy/monitoring/reload-grafana.sh", mon)
+    (bin_ / "docker").write_text(f'#!/bin/sh\ncase "$*" in *" ps "*) echo id ;; *) echo "$*" >> {tmp_path}/calls ;; esac\n')
+    (bin_ / "docker").chmod(0o755)
+    (tmp_path / "calls").write_text("")
+
+    def commit(text):
+        (mon / "alloy/config.alloy").write_text(text)
+        (mon / "other").write_text(text + "x")
+        run = [git, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(mon)]
+        subprocess.run([*run, "add", "-A"], check=True)
+        subprocess.run([*run, "commit", "-qm", "x", "--allow-empty"], check=True)
+
+    subprocess.run([git, "init", "-q", str(mon)], check=True)
+    commit("a")
+    commit("b")
+    env = {"PATH": f"{bin_}:/usr/bin:/bin"}
+    script = [bash, str(mon / "reload-grafana.sh")]
+    subprocess.run([*script, "HEAD", "HEAD"], check=True, env=env, cwd=mon)
+    assert (tmp_path / "calls").read_text() == ""
+    subprocess.run([*script, "HEAD~1", "HEAD"], check=True, env=env, cwd=mon)
+    assert (tmp_path / "calls").read_text().strip().endswith("restart --no-deps alloy")
 
 
 def test_prometheus_reads_what_setup_writes():

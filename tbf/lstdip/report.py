@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from typing import Iterable
 
 from tbf.lstdip.store import RULES, Store
 from tbf.promtext import Lines
@@ -15,15 +16,15 @@ def _ago(ts: float) -> str:
     return time.strftime("%m-%d %H:%M", time.gmtime(ts))
 
 
-def metrics(store: Store, last_ok: dict[str, float]) -> str:
-    """Grafana 用の数字。last_ok はチェーンごとの、最後に読めた時刻"""
+def metrics(store: Store, last_ok: dict[str, float], sizes: Iterable[int] = ()) -> str:
+    """Grafana 用の数字。last_ok はチェーンごとの、最後に読めた時刻。sizes の金額は、まだ売買が無くても 0 を出す"""
     out = Lines()
     out.metric("lstdip_last_ok_timestamp_seconds", "最後に全プールを読めた時刻", "gauge", [({"chain": c}, t) for c, t in sorted(last_ok.items())])
     n = store.rows("SELECT COUNT(*) n FROM status WHERE NOT has_ref OR NOT has_quote")[0]["n"]
     out.metric("lstdip_unwatched_routes", "基準か値段が無く、見張れていない数", "gauge", [({}, n)])
-    small = store.rows("SELECT size, COUNT(*) n FROM excluded GROUP BY size")
-    out.metric("lstdip_excluded_routes", "ふだんの厚みが足りず、いま対象から外している数", "gauge", [({"size": x["size"]}, x["n"]) for x in small])
-    trades: dict[int, list[sqlite3.Row]] = {}
+    small = {**dict.fromkeys(sizes, 0), **{x["size"]: x["n"] for x in store.rows("SELECT size, COUNT(*) n FROM excluded GROUP BY size")}}
+    out.metric("lstdip_excluded_routes", "ふだんの厚みが足りず、いま対象から外している数", "gauge", [({"size": k}, n) for k, n in sorted(small.items())])
+    trades: dict[int, list[sqlite3.Row]] = {s: [] for s in sizes}
     for t in store.rows("SELECT * FROM trades WHERE rules = ?", RULES):
         trades.setdefault(t["size"], []).append(t)
     rows = sorted(trades.items())
