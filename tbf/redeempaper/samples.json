@@ -1,0 +1,316 @@
+[
+  {
+    "name": "mETH",
+    "block": 21895543,
+    "ts": 1740150899,
+    "tokens": 8110928658924256020,
+    "payout": 8580010800669296803,
+    "gas": 2185386140000000,
+    "data": {
+      "funded": 292300367558133495417720,
+      "requested": 292300480577048158771088,
+      "lag": 600,
+      "final": 21893044
+    },
+    "reason": "",
+    "block_hash": "0xc46b99f6a85e6179e588a64e676ee94518ce1488989281a7f3e3352d1ebcfc14"
+  },
+  {
+    "name": "mETH",
+    "block": 21895547,
+    "ts": 1740150947,
+    "tokens": 8078483151339346765,
+    "payout": 8545688860825155625,
+    "gas": 2198965684300000,
+    "data": {
+      "funded": 292300367558133495417720,
+      "requested": 292300480577048158771088,
+      "lag": 600,
+      "final": 21893044
+    },
+    "reason": "",
+    "block_hash": "0x98be7d377c58c07ae234ddb5132227fb4f6a0d9b6bbf71f80c6a1efdeea01b10"
+  },
+  {
+    "name": "mETH",
+    "block": 21897347,
+    "ts": 1740172643,
+    "tokens": 0,
+    "payout": 0,
+    "gas": 0,
+    "data": {
+      "funded": 292854349775435284636924,
+      "requested": 296007773764024106066767,
+      "lag": 600,
+      "final": 21895444
+    },
+    "reason": "",
+    "block_hash": "0x6af3002bbfe37f39850bde08802f161dc6ac57f170d44cc3f438128dd20f96f7"
+  },
+  {
+    "name": "mETH",
+    "block": 21899147,
+    "ts": 1740194363,
+    "tokens": 0,
+    "payout": 0,
+    "gas": 0,
+    "data": {
+      "funded": 292868284127714628229436,
+      "requested": 296469012604269212511320,
+      "lag": 600,
+      "final": 21897844
+    },
+    "reason": "",
+    "block_hash": "0xb1ffa21f8c1803d81b3f3c5310ff9e1f39bd284e09f06cd03d174fb13aa91670"
+  },
+  {
+    "name": "mETH",
+    "block": 21902747,
+    "ts": 1740237887,
+    "tokens": 7579314386799616390,
+    "payout": 8018490047044076538,
+    "gas": 1216950251300000,
+    "data": {
+      "funded": 292869116513573524656678,
+      "requested": 296579882330074931668297,
+      "lag": 600,
+      "final": 21900244
+    },
+    "reason": "",
+    "block_hash": "0x4ceb5741a89acadd31a62aa3c2dd10bcbe372c3ac082e51b1c5fe1df5182506e"
+  },
+  {
+    "name": "Stata",
+    "block": 454003607,
+    "ts": 1776570476,
+    "tokens": 953189629631200067,
+    "payout": 1012277700729224771,
+    "gas": 127124200000000,
+    "data": {
+      "reth": 865931631079283217,
+      "max_shares": 0,
+      "available": 0
+    },
+    "reason": "",
+    "block_hash": "0x4015642d29126a5792e42b4f2abb1d3531f3f546402329138b80ba7fb01450fe"
+  },
+  {
+    "name": "Stata",
+    "block": 454003616,
+    "ts": 1776570478,
+    "tokens": 953099324817481302,
+    "payout": 1012181803654636479,
+    "gas": 127000000000000,
+    "data": {
+      "reth": 865890874288121932,
+      "max_shares": 37821878352761468675,
+      "available": 40166450706525768423
+    },
+    "reason": "",
+    "block_hash": "0x4c2f697b86f003f1e52a474a881e22436af2f3e4bff13411b475a49a15bd2aad"
+  },
+  {
+    "name": "Stata",
+    "block": 454003617,
+    "ts": 1776570478,
+    "tokens": 940159700194362020,
+    "payout": 998440053714617429,
+    "gas": 127162000000000,
+    "data": {
+      "reth": 857454653390616987,
+      "max_shares": 19858473927161481399,
+      "available": 21089497635802132195
+    },
+    "reason": "",
+    "block_hash": "0x66668e69214ee0e3de3d65708cd1918369e8df94c4f9ba790ebff81c05c9ee82"
+  },
+  {
+    "name": "Stata",
+    "block": 454003712,
+    "ts": 1776570502,
+    "tokens": 943108991629818748,
+    "payout": 1001572239291840970,
+    "gas": 127000000000000,
+    "data": {
+      "reth": 861214850464374918,
+      "max_shares": 1314404607079166,
+      "available": 1395884438947777
+    },
+    "reason": "",
+    "block_hash": "0x491dddf13b1d91744138ef42cb2fc4c104bc6fe68532eb87fe722eed2c7bb7a4"
+  },
+  {
+    "name": "tBTC",
+    "block": 26458346,
+    "ts": 1795202291,
+    "tokens": 1284404260190047147,
+    "payout": 1280835460000000000,
+    "gas": 85251629244425,
+    "data": {
+      "request_sat": 128183546,
+      "wallet": "0x1ce67e2ce195b50fc305de8c012a7cb0cff54a2a000000000000000000000000",
+      "timeout": 2246400,
+      "fee_sat": 100000
+    },
+    "reason": "",
+    "block_hash": "0xf65781d42c4d3240192a1f12dc69fb054641e65110b3749637cf433fe741d2b4"
+  },
+  {
+    "name": "tBTC",
+    "block": 26458350,
+    "ts": 1795202339,
+    "tokens": 1283660957884210763,
+    "payout": 1280093630000000000,
+    "gas": 111161223286744,
+    "data": {
+      "request_sat": 128109363,
+      "wallet": "0x1ce67e2ce195b50fc305de8c012a7cb0cff54a2a000000000000000000000000",
+      "timeout": 2246400,
+      "fee_sat": 100000
+    },
+    "reason": "",
+    "block_hash": "0x5801dcf22e62017bfc0dc0d51cd304210e56c984a9e3ca58d6ef07ae82dedc4c"
+  },
+  {
+    "name": "mETH",
+    "block": 26508882,
+    "ts": 1795810607,
+    "tokens": 7558905717441404292,
+    "payout": 8341958271522932284,
+    "gas": 776623005900000,
+    "data": {
+      "funded": 836336927954256393801544,
+      "requested": 836337003306727839885018,
+      "lag": 3600,
+      "final": 26508244
+    },
+    "reason": "",
+    "block_hash": "0xc03e9952699fd7f69dbc003329246a8d18e5374380c48234ad9957113e57fcf8"
+  },
+  {
+    "name": "mETH",
+    "block": 26508886,
+    "ts": 1795810655,
+    "tokens": 7512777334552090893,
+    "payout": 8291051293769843550,
+    "gas": 775242634600000,
+    "data": {
+      "funded": 836336927954256393801544,
+      "requested": 836337003306727839885018,
+      "lag": 3600,
+      "final": 26508244
+    },
+    "reason": "",
+    "block_hash": "0x996a71a80b51577e51fa99a11a244099dfe5e0942bc1a54df7b9c1789944f683"
+  },
+  {
+    "name": "mETH",
+    "block": 26510686,
+    "ts": 1795832351,
+    "tokens": 0,
+    "payout": 0,
+    "gas": 0,
+    "data": {
+      "funded": 836472975937342179204403,
+      "requested": 837289946388499328756155,
+      "lag": 3600,
+      "final": 26508244
+    },
+    "reason": "",
+    "block_hash": "0x3ad7a901787e4c83f0209990dac8464d66bc2db541e97c621ff428a996acf50b"
+  },
+  {
+    "name": "mETH",
+    "block": 26512486,
+    "ts": 1795853975,
+    "tokens": 0,
+    "payout": 0,
+    "gas": 0,
+    "data": {
+      "funded": 837289946388499328756155,
+      "requested": 837357654806381374548533,
+      "lag": 3600,
+      "final": 26510644
+    },
+    "reason": "",
+    "block_hash": "0x5b10a9c50ebbdac87c33aac46ff416e4ad35946efc473701e823e921f7bfa5a8"
+  },
+  {
+    "name": "mETH",
+    "block": 26516086,
+    "ts": 1795897223,
+    "tokens": 0,
+    "payout": 0,
+    "gas": 0,
+    "data": {
+      "funded": 837515944960453694694803,
+      "requested": 837527144061394570958560,
+      "lag": 3600,
+      "final": 26515444
+    },
+    "reason": "",
+    "block_hash": "0x7c1fe3e2bdab3eb9def6c496950a3b24e0ac711d81f2859fec0686fe68af1a72"
+  },
+  {
+    "name": "tBTC",
+    "block": 26560035,
+    "ts": 1796426339,
+    "tokens": 1286033767464441805,
+    "payout": 1282461700000000000,
+    "gas": 4724856652173110,
+    "data": {
+      "request_sat": 128346170,
+      "wallet": "0x08e48c9d5929486d945594fe9a8fa465ab608f1d000000000000000000000000",
+      "timeout": 2246400,
+      "fee_sat": 100000
+    },
+    "reason": "",
+    "block_hash": "0xfc91666945329afceb6554067e87f77b4d3e35720612d28ae3ddede16e3ee128"
+  },
+  {
+    "name": "tBTC",
+    "block": 26560039,
+    "ts": 1796426387,
+    "tokens": 1282191321393870078,
+    "payout": 1278626940000000000,
+    "gas": 5327485657578155,
+    "data": {
+      "request_sat": 127962694,
+      "wallet": "0x08e48c9d5929486d945594fe9a8fa465ab608f1d000000000000000000000000",
+      "timeout": 2246400,
+      "fee_sat": 100000
+    },
+    "reason": "",
+    "block_hash": "0x3f87c4e1f3720c09cd2201ada3635b48891c94493bd77349eb2bd3beaa0b93a4"
+  },
+  {
+    "name": "stETH",
+    "block": 26560089,
+    "ts": 1796426987,
+    "tokens": 8166483110190135173,
+    "payout": 8166483110190135173,
+    "gas": 139135702610800000,
+    "data": {
+      "last": 143639,
+      "final": 143371,
+      "shares": 6528364873851708682
+    },
+    "reason": "",
+    "block_hash": "0x7f0987bdde10f60395032e772a498dcb66311b5e4124ee37d79ef1dd06c7cda9"
+  },
+  {
+    "name": "stETH",
+    "block": 26560093,
+    "ts": 1796427035,
+    "tokens": 8164358643106768412,
+    "payout": 8164358643106768412,
+    "gas": 153292389710600000,
+    "data": {
+      "last": 143639,
+      "final": 143371,
+      "shares": 6526666554502293798
+    },
+    "reason": "",
+    "block_hash": "0xa458531be525072018b1c3e42299eb07f811fdf2da2dbbb30f44a26585698685"
+  }
+]
