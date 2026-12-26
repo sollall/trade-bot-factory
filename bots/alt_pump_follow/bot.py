@@ -13,7 +13,7 @@ TradingView のインジケーター「alt pump search」が点灯したアル�
 3. 降りる: 建ててからの高値から trail_stop 下がった (建値から始めるので、最初は損切りと同じ。1 分ごとに見る) /
           建ててから hold_days 日たった
 
-通知を見送るのは: COINS に無い銘柄 / すでに持っている・見張っている銘柄 / 手仕舞ってから cooldown_days 日たっていない銘柄 /
+通知を見送るのは: OKX の USDT 無期限に無い銘柄 / すでに持っている・見張っている銘柄 / 手仕舞ってから cooldown_days 日たっていない銘柄 /
 watch_days より古い通知。
 見送った通知と、買わずに終わった見張りは、理由つきで state の "skipped" に直近 50 件残る
 (GET /api/bots/alt_pump_follow の state.strategy_state)。why の意味:
@@ -31,8 +31,10 @@ watch_days より古い通知。
   バックテストでは値段を見るのは日足 1 本に 1 回なので、ストップは実際より遅く・深くなる。
 - OKX のファンディング履歴は直近 3 か月ほどしか無い。それより前のバックテストはファンディングが入らない。
 - 値段は OKX の直近約定値。スリッページは既定より大きく見ている (PUMP_FEES。実測ではなく仮置き)。
-- COINS は 2026-12-06 時点で OKX の USDT 無期限の出来高が多いアルト (BTC・ETH・株や金の銘柄は除く)。
-  アラートを仕掛けた銘柄と合わせて書き換える。別名を消す・変えるときは先に手仕舞いが要る。
+- 銘柄は bot の側では絞らない (2026-12-26 オーナーの指示。絞るのは TradingView のアラートの側)。
+  OKX の USDT 無期限にあれば、BTC・ETH や株・金の銘柄でも通知が来れば見張る。名前は通知の通貨名のまま探すので、
+  1000PEPE のように取引所で呼び名が違うものは見つからず、unknown で見送る。
+- COINS はバックテストの対象 (2026-12-06 時点で出来高が多いアルト) と、日足の区切りを見る主銘柄 (先頭の SOL) にだけ使う。
 - params と risk の値はどれも仮置き (スイープしていない)。歯止めの固定値ではない。
 """
 
@@ -62,10 +64,10 @@ def exit_reason(px: float, pos: dict, now: int, p: dict):
     return None
 
 
-def skip_reason(sig: dict, now: int, held, watching, cool: dict, p: dict):
+def skip_reason(sig: dict, now: int, listed, held, watching, cool: dict, p: dict):
     """この通知で見張りを始めない理由。始めるなら None"""
     c = sig.get("symbol")
-    if c not in COINS:
+    if c not in listed:
         return "unknown"
     if now - sig.get("time", 0) > p["watch_days"] * DAY:
         return "stale"
@@ -91,7 +93,7 @@ def proxy_signals(ctx: Context) -> list:
     if not pct:
         return []
     out = []
-    for c in COINS:
+    for c in ctx.instruments:
         r = day_rise(ctx.series(c))
         if r is not None and r >= pct:
             out.append({"time": ctx.time, "symbol": c, "data": {}})
@@ -105,7 +107,7 @@ def strategy(ctx: Context):
     exits, entries, skipped = [], [], []
 
     # --- 持っている銘柄: 高値を更新し、出口を見る (毎回) ---
-    for c in COINS:
+    for c in ctx.instruments:
         h = ctx.holding(c)
         px = ctx.prices.get(c)
         if h.qty == 0:
@@ -127,7 +129,7 @@ def strategy(ctx: Context):
     last = bars[-1].time if bars else None
     new_bar = last is not None and last != ctx.state.get("bar")
     for c, w0 in watch.items():
-        if c not in COINS or c in new_pos:
+        if c in new_pos:
             continue
         w = dict(w0)
         cs = ctx.series(c)
@@ -159,7 +161,7 @@ def strategy(ctx: Context):
     signals = list(ctx.signals) + (proxy_signals(ctx) if ctx.mode == "backtest" and new_bar else [])
     for sig in signals:
         c = sig.get("symbol")
-        why = skip_reason(sig, now, new_pos, new_watch, new_cool, p)
+        why = skip_reason(sig, now, ctx.prices, new_pos, new_watch, new_cool, p)
         if why is None:
             new_watch[c] = {"t": sig.get("time", now), "n": 0}
         else:
@@ -187,11 +189,17 @@ def strategy(ctx: Context):
     return Decision(weights=weights, reason=reason[:300])
 
 
+def okx_perp(coin: str):
+    return perp(f"{coin}-USDT-SWAP", venue="okx", maintenance_margin=0.05, fees=PUMP_FEES)
+
+
 bot = Bot(
     id="alt_pump_follow",
     description="alt pump search (TradingView) の点灯を Webhook で受け、数日見張って日足で上げた翌日にロング (OKX 先物)",
     # 別名は通知の symbol と同じ通貨名。急騰するアルトは最大レバレッジが低いことがあるので維持証拠金率は高めに置く
-    instruments={c: perp(f"{c}-USDT-SWAP", venue="okx", maintenance_margin=0.05, fees=PUMP_FEES) for c in COINS},
+    instruments={c: okx_perp(c) for c in COINS},
+    # COINS に無い銘柄も、通知が届けばその場で扱う
+    any_instrument=okx_perp,
     # 1 分ごとに値段を見る (トレーリングストップ用)。判断に使う日足は 1 日 1 回だけ取り直す
     interval=60,
     timeframe="1d",

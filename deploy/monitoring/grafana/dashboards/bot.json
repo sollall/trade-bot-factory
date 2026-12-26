@@ -1776,7 +1776,7 @@
                   "type": "value",
                   "options": {
                     "unknown": {
-                      "text": "対象外の銘柄"
+                      "text": "OKX に無い銘柄"
                     },
                     "stale": {
                       "text": "古い通知"

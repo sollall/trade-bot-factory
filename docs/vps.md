@@ -335,7 +335,8 @@ curl -X POST "http://127.0.0.1:8787/api/signals/alt_pump_follow?token=<SIGNAL_TO
 - 受け口は**貯めるだけ**で、売買はしません。bot が次に動く回 (高頻度 bot なら `interval` 秒以内。`alt_pump_follow` は 1 分以内) に `ctx.signals` で戦略へ渡します。
   渡すのは 1 回だけです。bot が止まっていた間の通知もまとめて渡るので、古いものは戦略の側で捨てます
   (`alt_pump_follow` は `watch_days` より古い通知では見張りを始めません)。
-- bot が扱わない銘柄の通知も記録は残ります (`"tradable": false`)。届いた通知は `GET /api/bots/<id>/signals` か、
+- bot が扱わない銘柄の通知も記録は残ります (`"tradable": false`)。`alt_pump_follow` は銘柄を絞らないのでいつも `true` で、
+  OKX の USDT 無期限に無い銘柄だったときは `skipped` に `unknown` が残ります。届いた通知は `GET /api/bots/<id>/signals` か、
   `sqlite3 /var/lib/trade-bot/paper.sqlite "SELECT * FROM signals ORDER BY id DESC LIMIT 20"` で見られます。
 - **トークン**: `/etc/trade-bot/<mode>.env` に `SIGNAL_TOKEN` を書くと、この受け口はそのトークン (か `ADMIN_TOKEN`) が無いと通りません。
   `SIGNAL_TOKEN` で通るのはこの受け口だけなので、アラートの送り元に渡すのはこちらにします

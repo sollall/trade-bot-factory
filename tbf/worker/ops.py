@@ -73,7 +73,7 @@ def unknown_instruments(rows: Sequence[Mapping[str, Any]], bots: Sequence[Bot]) 
         bot = by_id.get(r["bot_id"])
         if bot is None or not r.get("portfolio"):
             continue
-        lost = {a: q for a, q in open_positions(r).items() if a not in bot.instruments}
+        lost = {a: q for a, q in open_positions(r).items() if bot.instrument(a) is None}
         if lost:
             out[bot.id] = lost
     return out
@@ -148,7 +148,7 @@ def _signal_metrics(m: _Metrics, bots: Sequence[Bot], stats: Mapping[str, Mappin
         m.add(
             "tbf_signal_timestamp_seconds", "Recent signals (one series per signal)", int(row["time"]) / 1000,
             bot=bot.id, id=str(row["id"]), symbol=str(row["symbol"]), price=str(price)[:20],
-            tradable="yes" if row["symbol"] in bot.instruments else "no",
+            tradable="yes" if bot.instrument(row["symbol"]) else "no",
             delivered="yes" if row.get("consumed_at") else "no",
         )
 
@@ -261,7 +261,7 @@ def render_metrics(
             m.add("tbf_bot_last_candle_timestamp_seconds", "Last candle the strategy evaluated", r.last_candle / 1000, bot=bot.id)
         for alias, pos in r.load_portfolio(bot).holdings.items():
             if pos.qty:
-                m.add("tbf_bot_position_qty", "Position size", pos.qty, bot=bot.id, instrument=str(bot.instruments.get(alias, alias)))
+                m.add("tbf_bot_position_qty", "Position size", pos.qty, bot=bot.id, instrument=str(bot.instrument(alias) or alias))
         _watch_metrics(m, bot, r.strategy_state)
 
     _signal_metrics(m, bots, signal_stats or {}, signals)
