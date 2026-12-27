@@ -728,6 +728,18 @@
           "format": "table",
           "instant": true,
           "range": false
+        },
+        {
+          "refId": "L",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (mode, bot, description) (tbf_bot_info{mode=~\"$mode\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
         }
       ],
       "transformations": [
@@ -739,23 +751,25 @@
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true
+              "Time": true,
+              "Value #L": true
             },
             "indexByName": {
               "bot": 0,
               "mode": 1,
-              "Value #B": 2,
-              "Value #C": 3,
-              "Value #D": 4,
-              "Value #E": 5,
-              "Value #F": 6,
-              "Value #G": 7,
-              "Value #H": 8,
-              "Value #I": 9,
-              "Value #J": 10,
-              "Value #A": 11,
-              "Value #K": 12,
-              "page": 13
+              "description": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7,
+              "Value #G": 8,
+              "Value #H": 9,
+              "Value #I": 10,
+              "Value #J": 11,
+              "Value #A": 12,
+              "Value #K": 13,
+              "page": 14
             },
             "renameByName": {
               "bot": "bot",
@@ -771,7 +785,8 @@
               "Value #J": "持ち高",
               "Value #A": "エラー (1 時間)",
               "Value #K": "記録の日数",
-              "page": "page"
+              "page": "page",
+              "description": "戦略"
             }
           }
         }
@@ -801,8 +816,31 @@
                 ]
               },
               {
+                "id": "custom.width",
+                "value": 240
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "戦略"
+            },
+            "properties": [
+              {
                 "id": "custom.minWidth",
-                "value": 210
+                "value": 360
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              },
+              {
+                "id": "custom.inspect",
+                "value": true
               }
             ]
           },
@@ -1298,7 +1336,7 @@
           }
         ]
       },
-      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数",
+      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。戦略は各 bot の description (bots/<id>/bot.py)",
       "gridPos": {
         "x": 0,
         "y": 4,
