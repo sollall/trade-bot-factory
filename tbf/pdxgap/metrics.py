@@ -6,9 +6,9 @@ pdxgap の数字を Prometheus の形式で出す (Grafana で見る。deploy/mo
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
-from tbf.pdxgap.account import open_pnl
 from tbf.pdxgap.feeds import STALE_SEC
 from tbf.promtext import Lines
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from tbf.pdxgap.strategy import Engine
 
 
-def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = time.time) -> str:
+def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time.time) -> str:
     out = Lines()
     stamp = now()
     m = out.metric
@@ -45,7 +45,7 @@ def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = 
         lab = {"market": mk}
         pos.append(({**lab, "venue": "paradex"}, ep.pdx_pos))
         pos.append(({**lab, "venue": "binance"}, ep.bn_pos))
-        u = open_pnl(eng, ep, nowms)
+        u = eng.account_mark(ep, nowms)
         if u is not None:
             upnl.append((lab, round(u, 6)))
         age.append((lab, round((nowms - ep.t1) / 1000, 1)))
@@ -75,7 +75,7 @@ def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = 
     return out.text()
 
 
-def _market_rows(eng: "Engine") -> list[tuple[dict, float]]:
+def _market_rows(eng: Engine) -> list[tuple[dict, float]]:
     states: dict[str, int] = {}
     for mk in eng.markets:
         s = eng.tradable(mk) or "tradable"
@@ -83,25 +83,38 @@ def _market_rows(eng: "Engine") -> list[tuple[dict, float]]:
     return [({"state": k}, v) for k, v in sorted(states.items())]
 
 
-def _paper_bot(out: Lines, eng: "Engine", feeds: list["FeedStatus"], now: int, priced: bool) -> None:
+def _paper_bot(out: Lines, eng: Engine, feeds: list[FeedStatus], now: int, priced: bool) -> None:
     """Bot 一覧と個別ページで共通の paper 口座。持ち高の数は両脚で 1 銘柄。"""
-    account = eng.account
-    assert account is not None
+    connected = bool(feeds) and all(f.connected and 0 <= now / 1000 - f.last_msg <= STALE_SEC for f in feeds)
+    errors = sum(f.decode_errors for f in feeds) + eng.counters.get("rest_errors") + eng.counters.get("hedge_failed")
+    valid = paper_bot_metrics(
+        out, eng, now, bot="pdxgap", venue="Paradex", connected=connected, priced=priced, errors=errors,
+    )
     labels = {"mode": "paper", "bot": "pdxgap"}
+    out.metric("pdxgap_max_drawdown_ratio", "Maximum drawdown", "gauge", [(labels, eng.account.max_dd)])
+    out.metric("pdxgap_equity_available", "All positions priced", "gauge", [(labels, int(valid))])
+    if valid:
+        out.metric("pdxgap_open_pnl_usd", "Open PnL", "gauge", [(labels, eng.account.unrealized)])
+
+
+def paper_bot_metrics(
+    out: Lines, eng: Engine, now: int, *, bot: str, venue: str, connected: bool, priced: bool, errors: int,
+) -> bool:
+    """共通の口座を 1 bot につき 1 回出し、評価額の有無を返す。"""
+    account = eng.account
+    assert account is not None and eng.cfg.mode == "paper"
+    labels = {"mode": "paper", "bot": bot}
 
     def gauge(name: str, value: float) -> None:
         out.metric(name, name, "gauge", [(labels, value)])
 
     fresh = 0 <= now - account.updated_ms <= 2 * eng.grid_ms
-    connected = bool(feeds) and all(f.connected and 0 <= now / 1000 - f.last_msg <= STALE_SEC for f in feeds)
-    errors = sum(f.decode_errors for f in feeds) + eng.counters.get("rest_errors") + eng.counters.get("hedge_failed")
     gauge("tbf_bot_errors_1h", account.errors_1h(now, errors))
     gauge("tbf_bot_running", int(connected and fresh))
     gauge("tbf_bot_updated_timestamp_seconds", account.updated_ms / 1000)
     gauge("tbf_bot_capital_usd", account.capital)
     gauge("tbf_bot_peak_equity_usd", account.peak)
-    gauge("pdxgap_max_drawdown_ratio", account.max_dd)
-    description = f"Paradex に ±{eng.cfg.gap_pct:.1%} の指値、Binance でヘッジ（片側 {eng.cfg.order_usd:,.0f} USD）"
+    description = f"{venue} に ±{eng.cfg.gap_pct:.1%} の指値、Binance でヘッジ（片側 {eng.cfg.order_usd:,.0f} USD）"
     out.metric("tbf_bot_info", "Strategy description", "gauge", [({**labels, "description": description}, 1)])
     positions = []
     for market, ep in eng.episodes.items():
@@ -113,9 +126,8 @@ def _paper_bot(out: Lines, eng: "Engine", feeds: list["FeedStatus"], now: int, p
 
     # 一部だけの損益を合計すると、見かけの利益やドローダウンになる。
     valid = fresh and priced and account.equity is not None
-    gauge("pdxgap_equity_available", int(valid))
     if valid:
-        gauge("pdxgap_open_pnl_usd", account.unrealized)
         gauge("tbf_bot_equity_usd", account.equity)
         gauge("tbf_bot_return_ratio", account.equity / account.capital - 1)
         gauge("tbf_bot_drawdown_ratio", 1 - account.equity / account.peak)
+    return valid

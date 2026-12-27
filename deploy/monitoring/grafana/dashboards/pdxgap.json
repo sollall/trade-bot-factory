@@ -3,7 +3,7 @@
   "title": "pdxgap (Paradex と Binance の差, paper)",
   "description": "pdxgap の paper 口座。元本 1,000 USD は損益率の比較用。片側 10,000 USD の指値、証拠金制限・清算は未反映。",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -59,6 +59,18 @@
       "type": "link",
       "title": "pdxgap",
       "url": "/d/trade-bot-factory-pdxgap",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "Aster / Hyperliquid",
+      "url": "/d/trade-bot-factory-gap",
       "icon": "bolt",
       "keepTime": true,
       "includeVars": false,

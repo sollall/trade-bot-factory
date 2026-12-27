@@ -1,6 +1,7 @@
 """Operational checks for the paper-only three-distance runner."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -16,6 +17,7 @@ from tbf.astergap.bot import (
     report,
     serve,
 )
+from tbf.astergap.hyperliquid import HyperliquidEngine
 from tbf.astergap.markets import Rules
 from tbf.astergap.paper import AsterEngine
 from tbf.pdxgap.market import MarketInfo
@@ -27,10 +29,17 @@ CONFIG = Path(__file__).resolve().parents[1] / "astergap.toml"
 
 
 def quote(engines, t):
-    for v in ("aster", "binance"):
-        dispatch(engines, v, dict(e="depthUpdate", s=SYMBOL, E=t, u=t, b=[[99, 40]], a=[[101, 40]]), t)
-        dispatch(engines, v, dict(e="markPriceUpdate", s=SYMBOL, E=t, p=100, T=3600000, r=0), t)
-    dispatch(engines, "binance", dict(e="aggTrade", s=SYMBOL, E=t, T=t, p=100, a=t), t)
+    for v in (engines[0].maker_venue, "binance"):
+        dispatch(
+            engines,
+            v,
+            {"e": "depthUpdate", "s": SYMBOL, "E": t, "u": t, "b": [[99, 40]], "a": [[101, 40]]},
+            t,
+        )
+        dispatch(
+            engines, v, {"e": "markPriceUpdate", "s": SYMBOL, "E": t, "p": 100, "T": 3600000, "r": 0}, t
+        )
+    dispatch(engines, "binance", {"e": "aggTrade", "s": SYMBOL, "E": t, "T": t, "p": 100, "a": t}, t)
 
 
 def test_live_configuration_rejected_and_paper_plans(tmp_path):
@@ -64,7 +73,10 @@ def test_same_trade_different_thresholds_then_restore(tmp_path):
         engines.append(e)
     quote(engines, 4900)
     dispatch(
-        engines, "aster", dict(e="aggTrade", s=SYMBOL, E=5600, T=5600, a=1, m=True, p="94.4", q=500), 5600
+        engines,
+        "aster",
+        {"e": "aggTrade", "s": SYMBOL, "E": 5600, "T": 5600, "a": 1, "m": True, "p": "94.4", "q": 500},
+        5600,
     )
     assert [len(e.episodes) for e in engines] == [1, 1, 0]
     assert [e.episodes[SYMBOL].entry_px for e in engines[:2]] == [95, 94.5]
@@ -94,7 +106,9 @@ def test_closed_excluded_and_horizon(tmp_path, capsys):
         ("exclude", 7200000, 80, True),
         ("old", 300000, -1, False),
     ]:
-        store.append_episode(dict(id=id_, closed_at=end, entry_usd=200, pnl=pnl, pnl_excluded=excluded))
+        store.append_episode(
+            {"id": id_, "closed_at": end, "entry_usd": 200, "pnl": pnl, "pnl_excluded": excluded}
+        )
     summary = inspect_case(cfg, folder, 7200000, 1)
     assert summary["closed"] == 2 and summary["excluded"] == 1
     assert summary["realized"] == 4 and summary["net_pct"] == 2
@@ -130,3 +144,132 @@ def test_service_uses_same_paper_runner():
         assert "-m tbf.astergap.bot run " in text
         assert "Restart=on-failure" in text and "--seconds" not in text
         assert "--metrics-port 8797" in text
+
+
+@pytest.mark.parametrize(
+    "venue,bot,engine_type",
+    [
+        ("aster", "astergap", AsterEngine),
+        ("hyperliquid", "hlgap", HyperliquidEngine),
+    ],
+)
+def test_one_account_per_venue_and_excluded_or_stale_positions(
+    tmp_path, monkeypatch, venue, bot, engine_type
+):
+    cases = plans(CONFIG.with_name(bot + ".toml"), tmp_path, venue)
+    engines = [engine_type(replace(c, markets=(SYMBOL,)), RULES, 0) for c, _ in cases]
+    mon = Monitor(venue)
+    mon.prepare(list(reversed(engines)))  # pick by cap and gap, not list position
+    for e, (_, folder) in zip(engines, cases):
+        resume(e, StateStore(folder / "state.json"))
+        e.on_trades_up([SYMBOL], 0)
+    quote(engines, 4900)
+    dispatch(
+        engines,
+        venue,
+        {"e": "aggTrade", "s": SYMBOL, "E": 5600, "T": 5600, "a": 1, "m": True, "p": "93", "q": 500},
+        5600,
+    )
+    for e in engines:
+        e.advance(6600)
+    assert all(e.episodes[SYMBOL].bn_pos == -10 for e in engines)
+    assert engines[0].account and all(e.account is None for e in engines[1:])
+    mon(engines)
+    monkeypatch.setattr("tbf.astergap.bot.now_ms", lambda: 6600)
+    text = mon.metrics()
+    labels = f'{{mode="paper",bot="{bot}"}}'
+    assert text.count("\ntbf_bot_equity_usd{") == 1 and text.count("\ntbf_bot_position_qty{") == 1
+    assert f"tbf_bot_capital_usd{labels} 1000.0" in text
+    assert f"tbf_bot_running{labels} 1" in text
+    assert text.count("\ngap_paper_position_qty{") == 2 and 'mode="live"' not in text
+    assert text.count(f"\n{bot}_orders{{") == len(engines)
+    primary = engines[0]
+    pnl = primary.unrealized(primary.episodes[SYMBOL])
+    assert f"tbf_bot_equity_usd{labels} {1000 + pnl}" in text
+    cfg, folder = cases[0]
+    row = inspect_case(cfg, folder, 6600, 0, venue)
+    assert row["venue"] == venue and row["positions"][0][venue] == 10
+    assert row["return_pct"] == pytest.approx(pnl / 10)
+    assert row["equity_usd"] == pytest.approx(1000 + pnl)
+    assert row["capital_usd"] == 1000
+    for c, f in cases[1:]:
+        assert inspect_case(c, f, 6600, 0, venue)["capital_usd"] is None
+    # The Binance snapshot is more than 2 seconds old even before the next grid.
+    monkeypatch.setattr("tbf.astergap.bot.now_ms", lambda: 7000)
+    assert "tbf_bot_equity_usd" not in mon.metrics()
+    quote(engines, 7200)
+    primary.episodes[SYMBOL].flag("feed_gap")
+    primary._commit()
+    monkeypatch.setattr("tbf.astergap.bot.now_ms", lambda: 7300)
+    assert f"gap_paper_equity_available{labels} 0" in mon.metrics()
+    assert "tbf_bot_equity_usd" not in mon.metrics()
+    row = inspect_case(cfg, folder, 7300, 0, venue)
+    assert row["open_mark"] is not None and row["equity_usd"] is None
+
+
+def test_legacy_aster_results_survive_promotion_and_drawdown_survives_restart(tmp_path):
+    cfg, folder = plans(CONFIG, tmp_path)[0]
+    store = StateStore(folder / "state.json")
+    old = AsterEngine(cfg, RULES, 1)
+    save = resume(old, store)
+    old.totals.pnl = 25
+    old.totals.episodes = 1
+    save()
+    store.append_episode(
+        {"id": "legacy", "closed_at": 12, "pnl": 25, "entry_usd": 500, "pnl_excluded": False}
+    )
+    assert "paper_account" not in store.load()
+    e = AsterEngine(cfg, RULES, 1000)
+    Monitor().prepare([e])
+    resume(e, store)
+    assert e.account.capital == 1000 and e.account.peak == e.account.equity == 1025
+    e.totals.pnl -= 30
+    e.totals.episodes += 1
+    store.append_episode(
+        {"id": "new", "closed_at": 1000, "pnl": -30, "entry_usd": 500, "pnl_excluded": False}
+    )
+    e._commit()
+    again = AsterEngine(cfg, RULES, 2000)
+    Monitor().prepare([again])
+    resume(again, store)
+    assert again.account.equity == 995 and again.account.peak == 1025
+    assert again.account.max_dd == pytest.approx(30 / 1025)
+    assert again.account.started_ms == 1000
+    row = inspect_case(cfg, folder, 2000, 0)
+    assert row["realized"] == -5 and row["closed"] == 2 and row["return_pct"] == pytest.approx(-0.5)
+    assert inspect_case(cfg, folder, 150000, 0)["equity_usd"] is None
+    with pytest.raises(ValueError):
+        inspect_case(cfg, folder, 2000, 0, "hyperliquid")
+    with pytest.raises(ValueError, match="continuous bot"):
+        resume(AsterEngine(cfg, RULES, 2000), store)
+    with pytest.raises(ValueError, match="different strategy"):
+        resume(HyperliquidEngine(cfg, RULES, 2000), store)
+
+
+def test_hlgap_separate_paper_service_and_plans(tmp_path):
+    cases = plans(CONFIG.with_name("hlgap.toml"), tmp_path, "hyperliquid")
+    assert len(cases) == 1
+    cfg, folder = cases[0]
+    assert cfg.mode == "paper" and len(cfg.markets) == 10 and cfg.order_usd == 1000
+    assert cfg.gap_pct == 0.05 and cfg.fees.pdx_maker == 0.00015
+    assert folder.name == "1000usd-500bp"
+    for location in ("user", "services"):
+        text = (CONFIG.parent / "deploy" / location / "hlgap-paper.service").read_text()
+        assert "config --venue hyperliquid" in text and "run --venue hyperliquid" in text
+        assert "--metrics-port 8798" in text and "--seconds" not in text
+        assert "hlgap-paper" in text and "astergap-paper" not in text
+    with pytest.raises(ValueError, match="mismatch"):
+        Monitor().prepare([HyperliquidEngine(cfg, RULES, 1000)])
+    with pytest.raises(ValueError, match="one primary"):
+        Monitor().prepare([AsterEngine(replace(cfg, gap_pct=0.055), RULES, 0)])
+
+
+@pytest.mark.asyncio
+async def test_hlgap_runner_uses_hyperliquid_stream_and_metadata(tmp_path, monkeypatch):
+    run = AsyncMock()
+    monkeypatch.setattr("tbf.astergap.bot.run", run)
+    cases = plans(CONFIG.with_name("hlgap.toml"), tmp_path, "hyperliquid")
+    await serve(cases, 0, "hyperliquid")
+    assert run.await_args.args[2] is None
+    assert run.await_args.kwargs["venue"] == "hyperliquid"
+    assert run.await_args.kwargs["monitor"].venue == "hyperliquid"

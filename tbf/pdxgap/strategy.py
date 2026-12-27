@@ -26,15 +26,23 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Callable
 
 from tbf.pdxgap import sbe
-from tbf.pdxgap.account import PaperAccount
+from tbf.pdxgap.account import PaperAccount, open_pnl
 from tbf.pdxgap.book import ceil_to, floor_to
 from tbf.pdxgap.broker import Broker, Fill, HedgeFill
 from tbf.pdxgap.config import MARKET, Config
-from tbf.pdxgap.market import BUY, SELL, Counters, MarketData, MarketInfo, Scheduler, side_name
+from tbf.pdxgap.market import (
+    BUY,
+    SELL,
+    Counters,
+    MarketData,
+    MarketInfo,
+    Scheduler,
+    side_name,
+)
 
 ENTRY_BUY, ENTRY_SELL, EXIT = "entry_buy", "entry_sell", "exit"
 EXIT_AFTER_MS = 1000       # 最初の約定からこれだけ経ってから出口を置く (ヘッジが付くのを待つ)
@@ -654,6 +662,9 @@ class Engine:
         return out
 
     # ---- 見るため
+
+    def account_mark(self, ep: Episode, now: int) -> float | None:
+        return open_pnl(self, ep, now)
 
     def unrealized(self, ep: Episode) -> float | None:
         """いまの値段で両方を閉じたとしたら (手数料と滑りは入れない)"""

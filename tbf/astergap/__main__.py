@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from contextlib import AsyncExitStack
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from websockets.asyncio.client import connect
@@ -106,29 +106,29 @@ def status(engine):
     for symbol, ep in engine.episodes.items():
         fresh = engine.broker.ready(symbol, t)
         open_marks[symbol] = engine.unrealized(ep) if fresh else None
-    return dict(
-        open_marks=open_marks,
-        feed_connected=any(engine.md.trades_ok.values()),
-        updated_ms=t,
-        utc=datetime.fromtimestamp(t / 1000, timezone.utc).isoformat(timespec="seconds"),
-        venue=engine.maker_venue,
-        order_usd=engine.cfg.order_usd,
-        gap_pct=engine.cfg.gap_pct,
-        symbols=len(engine.markets),
-        depth_samples=sum(engine.samples.values()),
-        depth_covered=sum(engine.covered.values()),
-        ready=sum(
+    return {
+        "open_marks": open_marks,
+        "feed_connected": any(engine.md.trades_ok.values()),
+        "updated_ms": t,
+        "utc": datetime.fromtimestamp(t / 1000, UTC).isoformat(timespec="seconds"),
+        "venue": engine.maker_venue,
+        "order_usd": engine.cfg.order_usd,
+        "gap_pct": engine.cfg.gap_pct,
+        "symbols": len(engine.markets),
+        "depth_samples": sum(engine.samples.values()),
+        "depth_covered": sum(engine.covered.values()),
+        "ready": sum(
             engine.tradable(m) is None
             and engine.md.ref_price(i, t, engine.cfg.max_ref_age_sec * 1000) is not None
             for m, i in engine.markets.items()
         ),
-        orders=len(engine.broker.orders),
-        open=len(engine.episodes),
-        closed=engine.totals.episodes,
-        excluded=engine.totals.excluded_unknown,
-        paper_net=round(engine.totals.pnl, 4),
-        session={**engine.counters.c, **engine.broker.counters.c},
-    )
+        "orders": len(engine.broker.orders),
+        "open": len(engine.episodes),
+        "closed": engine.totals.episodes,
+        "excluded": engine.totals.excluded_unknown,
+        "paper_net": round(engine.totals.pnl, 4),
+        "session": {**engine.counters.c, **engine.broker.counters.c},
+    }
 
 
 def resume(engine, store):
@@ -137,6 +137,10 @@ def resume(engine, store):
     config = json.loads(json.dumps(asdict(engine.cfg)))
     if data and (data.get("version") != version or data.get("config") != config):
         raise ValueError("different strategy or config, use a new --dir")
+    if data.get("paper_account") and engine.account is None:
+        raise ValueError(
+            "paper account belongs to the continuous bot, use a different --dir for experiments"
+        )
     if not data and any(p.exists() for p in (store.episodes_path, store.fills_path, store.gaps_path)):
         raise ValueError("existing logs without matching state, use a new --dir")
     if set(data.get("episodes", {})) - engine.markets.keys():
@@ -194,7 +198,11 @@ async def run(cfg, root, seconds, venue="aster", compare=False, check=False, *, 
     )
     rules = await asyncio.to_thread(metadata, cfg.markets)
     print(
-        f"{venue} paper / Binance", len(rules), "対象外", sorted(set(cfg.markets) - rules.keys()), flush=True
+        f"{venue} paper / Binance",
+        len(rules),
+        "対象外",
+        sorted(set(cfg.markets) - rules.keys()),
+        flush=True,
     )
     t = now_ms()
     engines = [
@@ -206,6 +214,8 @@ async def run(cfg, root, seconds, venue="aster", compare=False, check=False, *, 
         )
         for config, _ in cases
     ]
+    if monitor is not None:
+        monitor.prepare(engines)
     savers = [resume(engine, store) for engine, store in zip(engines, stores)]
     loop = asyncio.get_running_loop()
     done = asyncio.Event()

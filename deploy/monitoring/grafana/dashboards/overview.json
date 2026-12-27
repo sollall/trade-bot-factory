@@ -3,7 +3,7 @@
   "title": "Bot 一覧",
   "description": "動かしている bot と道具の一覧と比較",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -59,6 +59,18 @@
       "type": "link",
       "title": "pdxgap",
       "url": "/d/trade-bot-factory-pdxgap",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "type": "link",
+      "title": "Aster / Hyperliquid",
+      "url": "/d/trade-bot-factory-gap",
       "icon": "bolt",
       "keepTime": true,
       "includeVars": false,
@@ -604,7 +616,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-pdxgap\", \"bot\", \"pdxgap\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-pdxgap\", \"bot\", \"pdxgap\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(astergap|hlgap)\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1336,7 +1348,7 @@
           }
         ]
       },
-      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。pdxgap の元本は比較用の 1,000 USD。保有は両市場を合わせて 1 銘柄と数える。",
+      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。pdxgap・astergap・hlgap の元本は比較用の 1,000 USD。保有は両市場を合わせて 1 銘柄と数える。 Aster と Hyperliquid は 5% の口座だけを含む。",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -1466,6 +1478,36 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#E075C8"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^astergap( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6ED5BD"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^hlgap( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2A65A"
                 }
               }
             ]
@@ -1618,6 +1660,36 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^astergap( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6ED5BD"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^hlgap( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2A65A"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1656,7 +1728,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-lstdip\", \"service\", \"lstdip-.+\")",
+          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-lstdip\", \"service\", \"lstdip-.+\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1668,7 +1740,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\"} == 1)",
+          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\"} == 1)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1836,7 +1908,7 @@
           }
         ]
       },
-      "description": "常駐サービスのうち、上の bot 比較に載る monpump と pdxgap は除く。mode の絞り込みは効かない。",
+      "description": "「bot の比較」に載るサービスは除く。mode の絞り込みは効かない。",
       "gridPos": {
         "x": 0,
         "y": 25,

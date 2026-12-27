@@ -1,4 +1,4 @@
-"""pdxgap の paper 成績。注文判断・証拠金の計算には使わない。"""
+"""価格差 bot 共通の paper 成績。注文判断・証拠金の計算には使わない。"""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ class PaperAccount:
         self.updated_ms = eng.sched.now
         pnl = 0.0
         for ep in eng.episodes.values():
-            value = open_pnl(eng, ep, self.updated_ms)
+            value = eng.account_mark(ep, self.updated_ms)
             if value is None:
                 self.equity = self.unrealized = None
                 return
