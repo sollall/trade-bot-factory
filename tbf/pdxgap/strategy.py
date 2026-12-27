@@ -107,6 +107,8 @@ class Totals:
 
 
 class Engine:
+    maker_venue = "paradex"
+
     def __init__(
         self, cfg: Config, md: MarketData, broker: Broker, sched: Scheduler,
         on_change: Callable[[], None] = lambda: None, on_episode: Callable[[dict], None] = lambda r: None,
@@ -353,7 +355,7 @@ class Engine:
             ep.exit_qty += f.qty
         ep.max_usd = max(ep.max_usd, abs(ep.pdx_pos) * f.px)
         ep.n_fills += 1
-        row = {"t": f.t, "venue": "paradex", "role": f.role, "side": side_name(f.side), "qty": f.qty, "px": f.px,
+        row = {"t": f.t, "venue": self.maker_venue, "role": f.role, "side": side_name(f.side), "qty": f.qty, "px": f.px,
                "fee_rate": f.fee_rate, "ahead": f.ahead, "late": f.late}
         if len(ep.fills) < FILLS_KEEP:
             ep.fills.append(row)
