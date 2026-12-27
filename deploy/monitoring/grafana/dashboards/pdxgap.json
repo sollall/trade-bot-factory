@@ -3,7 +3,7 @@
   "title": "pdxgap (Paradex と Binance の差, paper)",
   "description": "pdxgap の paper 口座。元本 1,000 USD は損益率の比較用。片側 10,000 USD の指値、証拠金制限・清算は未反映。",
   "schemaVersion": 39,
-  "version": 6,
+  "version": 7,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -105,7 +105,29 @@
     }
   ],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "name": "market",
+        "label": "指値の推移",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(sort(min by (market) (pdxgap_order_distance_bps)))",
+          "refId": "market"
+        },
+        "definition": "query_result(sort(min by (market) (pdxgap_order_distance_bps)))",
+        "regex": "/market=\"([^\"]+)-USD-PERP\"/",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {}
+      }
+    ]
   },
   "panels": [
     {
@@ -701,7 +723,7 @@
     {
       "id": 56,
       "type": "table",
-      "title": "銘柄ごとの Binance との差 (直近 1 分の最大, bps。大きい順。指値は ±500 bps)",
+      "title": "指値に近い順 · 上位6銘柄",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -709,64 +731,33 @@
       "gridPos": {
         "x": 0,
         "y": 8,
-        "w": 12,
-        "h": 10
+        "w": 11,
+        "h": 8
       },
       "targets": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max by (market) (abs(pdxgap_market_gap_max_bps))",
-          "legendFormat": "",
           "refId": "A",
-          "instant": true,
-          "format": "table"
-        },
-        {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (market) (pdxgap_market_gap_max_bps{dir=\"up\"})",
+          "expr": "sort(label_replace(clamp_min(bottomk(6, bottomk by (market) (1, min by (market, side) (pdxgap_order_distance_bps))), 0) / 100, \"market\", \"$1\", \"market\", \"(.+)-USD-PERP\"))",
+          "format": "table",
           "legendFormat": "",
+          "instant": true,
+          "range": false
+        },
+        {
           "refId": "B",
-          "instant": true,
-          "format": "table"
-        },
-        {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min by (market) (pdxgap_market_gap_max_bps{dir=\"down\"})",
+          "expr": "label_replace(clamp_min(min by (market) (min_over_time(pdxgap_order_distance_bps[30m])) and on (market) bottomk(6, bottomk by (market) (1, min by (market, side) (pdxgap_order_distance_bps))), 0) / 100, \"market\", \"$1\", \"market\", \"(.+)-USD-PERP\")",
+          "format": "table",
           "legendFormat": "",
-          "refId": "C",
           "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max by (market) (pdxgap_market_gap_bps{kind=\"last_trade\"})",
-          "legendFormat": "",
-          "refId": "D",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "min by (market) (pdxgap_order_distance_bps)",
-          "legendFormat": "",
-          "refId": "E",
-          "instant": true,
-          "format": "table"
+          "range": false
         }
       ],
       "transformations": [
@@ -780,13 +771,17 @@
             "excludeByName": {
               "Time": true
             },
+            "indexByName": {
+              "market": 0,
+              "side": 1,
+              "Value #A": 2,
+              "Value #B": 3
+            },
             "renameByName": {
               "market": "銘柄",
-              "Value #A": "最大の差",
-              "Value #B": "上 (買いか約定が高い)",
-              "Value #C": "下 (売りか約定が安い)",
-              "Value #D": "最後の約定",
-              "Value #E": "指値まで (近い側)"
+              "side": "近い側",
+              "Value #A": "あと",
+              "Value #B": "30分最小"
             }
           }
         },
@@ -796,8 +791,8 @@
             "fields": {},
             "sort": [
               {
-                "field": "最大の差",
-                "desc": true
+                "field": "あと",
+                "desc": false
               }
             ]
           }
@@ -805,46 +800,286 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 1,
-          "unit": "none"
+          "unit": "percent",
+          "decimals": 2,
+          "noValue": "—",
+          "custom": {
+            "minWidth": 65,
+            "align": "right",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "銘柄"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "${__value.raw} の推移を表示",
+                    "url": "${__url.path}?var-market=${__value.raw}&${__url_time_range}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "近い側"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "buy": {
+                        "index": 0,
+                        "text": "↓ 買い",
+                        "color": "light-blue"
+                      },
+                      "sell": {
+                        "index": 1,
+                        "text": "↑ 売り",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "あと"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "orange",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 0.25
+                    },
+                    {
+                      "color": "light-blue",
+                      "value": 1
+                    },
+                    {
+                      "color": "text",
+                      "value": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "入口指値がある銘柄を、同じ側の最良気配から指値までの距離で並べます。0% は気配が指値に到達または通過した状態で、約定とは限りません。30分最小は両側の観測値の最小です。銘柄名を押すと推移を切り替えます。",
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
       }
     },
     {
       "id": 57,
       "type": "timeseries",
-      "title": "Binance との差が大きい銘柄 (直近 1 分の最大, bps。上位 10)",
+      "title": "$market 指値まで",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 11,
         "y": 8,
-        "w": 12,
-        "h": 10
+        "w": 13,
+        "h": 8
       },
       "targets": [
         {
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "topk(10, max by (market) (abs(pdxgap_market_gap_max_bps)))",
-          "legendFormat": "{{market}}",
-          "refId": "A"
+          "expr": "clamp_min(min(pdxgap_order_distance_bps{market=\"${market}-USD-PERP\"}), 0) / 100",
+          "format": "time_series",
+          "legendFormat": "距離",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
           "custom": {
-            "lineWidth": 2
+            "lineWidth": 2,
+            "fillOpacity": 13,
+            "spanNulls": false,
+            "showPoints": "auto",
+            "drawStyle": "line",
+            "axisSoftMin": 0
           }
         },
         "overrides": []
+      },
+      "description": "各時点で買いと売りのうち指値に近い側を表示します。指値・気配がない時間は空白です。表の銘柄名または上部の選択欄で切り替えられます。",
+      "timeFrom": "30m",
+      "interval": "1m",
+      "maxDataPoints": 60,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 67,
+      "type": "status-history",
+      "title": "5分ごとの最短距離",
+      "description": "期間末の直近1時間で最も指値に近づいた6銘柄を固定し、各時刻までの5分間の観測最小値を表示します。オレンジは0.25%未満、黄は1%未満、青は2%未満、グレーは2%以上。観測なしは空白です。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 9
+      },
+      "timeFrom": "1h",
+      "interval": "5m",
+      "maxDataPoints": 12,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(clamp_min(min by (market) (min_over_time(pdxgap_order_distance_bps[5m])) and on (market) bottomk(6, min by (market) (min_over_time(pdxgap_order_distance_bps[1h] @ end()))), 0) / 100, \"market\", \"$1\", \"market\", \"(.+)-USD-PERP\")",
+          "format": "time_series",
+          "legendFormat": "{{market}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#FF9438",
+                "value": null
+              },
+              {
+                "color": "#F3CE6D",
+                "value": 0.25
+              },
+              {
+                "color": "#497EA6",
+                "value": 1
+              },
+              {
+                "color": "#414C5B",
+                "value": 2
+              }
+            ]
+          },
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 95
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "colWidth": 0.94,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       }
     },
     {
@@ -857,7 +1092,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 25,
         "w": 8,
         "h": 8
       },
@@ -917,7 +1152,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 18,
+        "y": 25,
         "w": 8,
         "h": 8
       },
@@ -988,7 +1223,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 18,
+        "y": 25,
         "w": 8,
         "h": 8
       },
@@ -1023,7 +1258,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 33,
         "w": 24,
         "h": 8
       },
@@ -1127,7 +1362,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 41,
         "w": 24,
         "h": 6
       },
