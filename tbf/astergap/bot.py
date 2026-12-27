@@ -96,37 +96,24 @@ class Monitor:
         e = self.primary
         now = now_ms()
         bot = BOTS[self.venue]
-        labels = {"mode": "paper", "bot": bot}
-        connected = any(
-            e.broker.ready(m, now)
+        ready = {
+            m for m, info in e.markets.items()
+            if e.broker.ready(m, now)
             and e.tradable(m) is None
             and e.md.ref_price(info, now, e.cfg.max_ref_age_sec * 1000) is not None
-            for m, info in e.markets.items()
-        )
-        valid = paper_bot_metrics(
+        }
+        paper_bot_metrics(
             output,
             e,
             now,
             bot=bot,
             venue=VENUES[self.venue],
-            connected=connected,
+            connected=bool(ready),
+            ready=ready,
+            distances=e.order_distances(now),
             priced=all(e.account_mark(ep, now) is not None for ep in e.episodes.values()),
             errors=e.counters.get("hedge_failed") + e.counters.get("feed_disconnects"),
         )
-        output.metric(
-            "gap_paper_max_drawdown_ratio", "Maximum drawdown", "gauge", [(labels, e.account.max_dd)]
-        )
-        output.metric("gap_paper_equity_available", "All positions priced", "gauge", [(labels, int(valid))])
-        if valid:
-            output.metric(
-                "gap_paper_open_pnl_usd", "Eligible open PnL", "gauge", [(labels, e.account.unrealized)]
-            )
-        positions = [
-            ({**labels, "market": m, "venue": v}, qty)
-            for m, ep in e.episodes.items()
-            for v, qty in ((self.venue, ep.pdx_pos), ("binance", ep.bn_pos))
-        ]
-        output.metric("gap_paper_position_qty", "Positions by leg", "gauge", positions)
 
 
 def open_pnl(snapshot):

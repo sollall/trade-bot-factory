@@ -138,6 +138,37 @@ def test_outage_watchdog_and_isolated_metrics(tmp_path):
         mon(engines)
 
 
+@pytest.mark.parametrize("venue,bot,engine_type", [
+    ("aster", "astergap", AsterEngine),
+    ("hyperliquid", "hlgap", HyperliquidEngine),
+])
+def test_gap_distances_only_use_fresh_primary_entries(tmp_path, monkeypatch, venue, bot, engine_type):
+    cases = plans(CONFIG.with_name(bot + ".toml"), tmp_path, venue)
+    engines = [engine_type(replace(cfg, markets=(SYMBOL,)), RULES, 0) for cfg, _ in cases]
+    monitor = Monitor(venue)
+    monitor.prepare(list(reversed(engines)))
+    for e in engines:
+        e.on_trades_up([SYMBOL], 0)
+    quote(engines, 4900)
+    for e in engines:
+        e.advance(5600)
+    monitor(engines)
+    monkeypatch.setattr("tbf.astergap.bot.now_ms", lambda: 5600)
+    text = monitor.metrics()
+    labels = f'mode="paper",bot="{bot}"'
+    assert text.count("\ngap_paper_order_distance_bps{") == 2
+    assert f'gap_paper_order_distance_bps{{{labels},symbol="AKE",side="buy"}} 421.05' in text
+    assert f'gap_paper_order_distance_bps{{{labels},symbol="AKE",side="sell"}} 396.04' in text
+    assert f'gap_paper_orders{{{labels}}} 2' in text
+    assert f'gap_paper_ready_markets{{{labels}}} 1' in text
+    # 入口が残っていても Binance の板が古ければ、距離を 0 として流さない。
+    monkeypatch.setattr("tbf.astergap.bot.now_ms", lambda: 7000)
+    stale = monitor.metrics()
+    assert f'gap_paper_orders{{{labels}}} 2' in stale
+    assert f'gap_paper_ready_markets{{{labels}}} 0' in stale
+    assert "gap_paper_order_distance_bps{" not in stale
+
+
 def test_service_uses_same_paper_runner():
     for location in ("user", "services"):
         text = (CONFIG.parent / "deploy" / location / "astergap-paper.service").read_text()

@@ -3,7 +3,7 @@
   "title": "Bot 一覧",
   "description": "動かしている bot と道具の一覧と比較",
   "schemaVersion": 39,
-  "version": 6,
+  "version": 7,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -57,19 +57,7 @@
     },
     {
       "type": "link",
-      "title": "pdxgap",
-      "url": "/d/trade-bot-factory-pdxgap",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "Aster / Hyperliquid",
+      "title": "価格差 bot",
       "url": "/d/trade-bot-factory-gap",
       "icon": "bolt",
       "keepTime": true,
@@ -77,7 +65,19 @@
       "targetBlank": false,
       "asDropdown": false,
       "tags": [],
-      "tooltip": ""
+      "tooltip": "pdxgap・hlgap・astergap の paper 口座と指値"
+    },
+    {
+      "type": "link",
+      "title": "Paradex 詳細",
+      "url": "/d/trade-bot-factory-pdxgap",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": "pdxgap の配信・約定・持ち高の詳細"
     },
     {
       "type": "link",
@@ -616,7 +616,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-pdxgap\", \"bot\", \"pdxgap\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(astergap|hlgap)\")",
+          "expr": "label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\")",
           "format": "table",
           "instant": true,
           "range": false

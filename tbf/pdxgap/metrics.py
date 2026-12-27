@@ -1,6 +1,6 @@
 """
 pdxgap の数字を Prometheus の形式で出す (Grafana で見る。deploy/monitoring/)。127.0.0.1 でだけ待ち受ける。
-銘柄ごとの数字は、持ち高のある銘柄だけ出す (70 銘柄 × 全部だと多すぎるので)
+価格差 bot の paper 口座・入口指値の距離は 3 市場共通の形式でも出す。
 """
 
 from __future__ import annotations
@@ -66,12 +66,13 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
       "Binance の最後の約定値 (Paradex の単位) からの乖離 (bps。プラスは Paradex が上)", "gauge", gaps)
     m("pdxgap_market_gap_max_bps", "直近 1 分の最大の乖離 (bps)。up = 最良買いか約定が Binance より上 (売りの指値の側)、"
       "down = 最良売りか約定が下 (買いの指値の側、負の値)", "gauge", ext)
+    distances = eng.order_distances(t_ms)
     m("pdxgap_order_distance_bps", "置いている入口の指値まで、あとどれだけ動けば届くか (bps。買いは最良買いから、売りは最良売りから)", "gauge",
-      [({"market": mk, "side": side}, round(v, 2)) for mk, side, v in eng.order_distances(t_ms)])
+      [({"market": mk, "side": side}, round(v, 2)) for mk, side, v in distances])
     m("pdxgap_gaps_total", "Paradex の約定のチャンネルが切れていた区間の数 (再起動しても続く)", "counter", [({}, t.gaps)])
     m("pdxgap_excluded_episodes_total", "ヘッジの値段が分からず損益の通算から外した取得 (再起動しても続く)", "counter", [({}, t.excluded_unknown)])
     if eng.account:
-        _paper_bot(out, eng, feeds, nowms, len(upnl) == len(eng.episodes))
+        _paper_bot(out, eng, feeds, nowms, len(upnl) == len(eng.episodes), distances)
     return out.text()
 
 
@@ -83,12 +84,19 @@ def _market_rows(eng: Engine) -> list[tuple[dict, float]]:
     return [({"state": k}, v) for k, v in sorted(states.items())]
 
 
-def _paper_bot(out: Lines, eng: Engine, feeds: list[FeedStatus], now: int, priced: bool) -> None:
+def _paper_bot(
+    out: Lines, eng: Engine, feeds: list[FeedStatus], now: int, priced: bool, distances: list[tuple[str, str, float]],
+) -> None:
     """Bot 一覧と個別ページで共通の paper 口座。持ち高の数は両脚で 1 銘柄。"""
     connected = bool(feeds) and all(f.connected and 0 <= now / 1000 - f.last_msg <= STALE_SEC for f in feeds)
     errors = sum(f.decode_errors for f in feeds) + eng.counters.get("rest_errors") + eng.counters.get("hedge_failed")
+    ready = {
+        mk for mk, info in eng.markets.items()
+        if eng.tradable(mk) is None and eng.md.ref_price(info, now, eng.cfg.max_ref_age_sec * 1000) is not None
+    }
     valid = paper_bot_metrics(
         out, eng, now, bot="pdxgap", venue="Paradex", connected=connected, priced=priced, errors=errors,
+        ready=ready, distances=distances,
     )
     labels = {"mode": "paper", "bot": "pdxgap"}
     out.metric("pdxgap_max_drawdown_ratio", "Maximum drawdown", "gauge", [(labels, eng.account.max_dd)])
@@ -99,6 +107,7 @@ def _paper_bot(out: Lines, eng: Engine, feeds: list[FeedStatus], now: int, price
 
 def paper_bot_metrics(
     out: Lines, eng: Engine, now: int, *, bot: str, venue: str, connected: bool, priced: bool, errors: int,
+    ready: set[str], distances: list[tuple[str, str, float]],
 ) -> bool:
     """共通の口座を 1 bot につき 1 回出し、評価額の有無を返す。"""
     account = eng.account
@@ -130,4 +139,30 @@ def paper_bot_metrics(
         gauge("tbf_bot_equity_usd", account.equity)
         gauge("tbf_bot_return_ratio", account.equity / account.capital - 1)
         gauge("tbf_bot_drawdown_ratio", 1 - account.equity / account.peak)
+
+    # 乖離率の比較用の口座には PaperAccount を付けない。ここには各市場の主口座だけが来る。
+    gauge("gap_paper_max_drawdown_ratio", account.max_dd)
+    gauge("gap_paper_equity_available", int(valid))
+    gauge("gap_paper_ready_markets", len(ready))
+    gauge("gap_paper_orders", len(eng.broker.open_orders()))
+    gauge("gap_paper_positions", len(eng.episodes))
+    gauge("gap_paper_closed", eng.totals.episodes)
+    gauge("gap_paper_excluded", eng.totals.excluded_unknown)
+    gauge("gap_paper_realized_usd", eng.totals.pnl)
+    if valid:
+        gauge("gap_paper_open_pnl_usd", account.unrealized)
+    legs = [
+        ({**labels, "market": mk, "venue": leg}, qty)
+        for mk, ep in eng.episodes.items()
+        for leg, qty in ((eng.maker_venue, ep.pdx_pos), ("binance", ep.bn_pos))
+    ]
+    out.metric("gap_paper_position_qty", "Positions by leg", "gauge", legs)
+
+    # 表と銘柄選択で同じ略称を使う。k や 1000 などの単位を表す接頭辞は残す。
+    suffix = "-USD-PERP" if eng.maker_venue == "paradex" else "USDT"
+    entries = [
+        ({**labels, "symbol": mk.removesuffix(suffix), "side": side}, round(bps, 2))
+        for mk, side, bps in distances if mk in ready
+    ]
+    out.metric("gap_paper_order_distance_bps", "Distance from same-side quote to entry order (bps)", "gauge", entries)
     return valid

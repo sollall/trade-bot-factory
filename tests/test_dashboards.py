@@ -7,7 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 D = ROOT / "deploy/monitoring/grafana/dashboards"
 PAGES = {f.stem: json.loads(f.read_text()) for f in D.glob("*.json")}
-OVERVIEW, BOT = (PAGES[n] for n in ("overview", "bot"))
+OVERVIEW, BOT, GAP = (PAGES[n] for n in ("overview", "bot", "gap"))
+DISTANCE = 'gap_paper_order_distance_bps{mode="paper",bot="$bot"}'
 
 
 def _panels(d: dict) -> list[dict]:
@@ -137,74 +138,74 @@ def test_monpump_page_uses_metrics_that_exist(tmp_path):
     assert all('unit="monpump-paper.service"' in e for e in _log_exprs(page))
 
 
-def test_pdxgap_is_a_paper_bot_with_its_own_link_and_no_duplicate_service_row():
+def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
+    bot, market = GAP["templating"]["list"]
+    assert (bot["name"], market["name"]) == ("bot", "market")
+    assert all(not v["multi"] and not v["includeAll"] for v in (bot, market))
+    assert {opt["value"] for opt in bot["options"]} == {"pdxgap", "hlgap", "astergap"}
+    assert bot["current"]["value"] == "pdxgap"
     table = _panel(OVERVIEW, "bot の比較")
-    assert '"page", "trade-bot-factory-pdxgap", "bot", "pdxgap"' in table["targets"][0]["expr"]
+    assert f'"page", "{GAP["uid"]}", "bot", "(pdxgap|hlgap|astergap)"' in table["targets"][0]["expr"]
+    assert "var-bot=${__data.fields.bot}" in json.dumps(table["fieldConfig"])
     tools = _panel(OVERVIEW, "常駐の道具")
-    assert all('service!="pdxgap"' in t["expr"] and 'service!="monpump-paper"' in t["expr"] for t in tools["targets"])
-    page = PAGES["pdxgap"]
-    returns = _panel(page, "リターン (仮想元本比)")
-    assert all(t["instant"] and 'mode="paper",bot="pdxgap"' in t["expr"] for t in returns["targets"])
+    for target in tools["targets"]:
+        assert all(f'service!="{s}"' in target["expr"] for s in ("pdxgap", "astergap-paper", "hlgap-paper", "monpump-paper"))
+    # 旧 URL は配信・約定など Paradex 専用の詳細を残す。
+    detail = PAGES["pdxgap"]
+    assert detail["uid"] == "trade-bot-factory-pdxgap"
+    assert _panel(detail, "できごと") and _panel(detail, "閉じていない取得 (持ち高")
+    assert not any("order_distance_bps" in e for e in _exprs(detail))
+
+
+def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
+    src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
+    for panel in _panels(GAP):
+        for target in panel["targets"]:
+            expr = target["expr"]
+            assert 'mode="paper",bot="$bot"' in expr and "or vector(0)" not in expr
+            assert all(f'"{name}"' in src for name in re.findall(r"\bgap_paper_[a-z0-9_]+", expr))
+            if "乖離率別" in panel["title"]:
+                assert '__name__="${bot}_' in expr and '",mode="paper"}' in expr and 'gap_bp="500"' not in expr
+                assert "or on ()" in expr  # 同じ主口座を 2 回表示しない
+            else:
+                assert "${bot}_" not in expr
+    assert len([p for p in _panels(GAP) if "乖離率別" in p["title"]]) == 3
+    returns = _panel(GAP, "リターン (仮想元本比)")
+    assert all(t["instant"] for t in returns["targets"])
     for offset in ("1d", "7d", "30d"):
         assert any(f"offset {offset})" in t["expr"] and "tbf_bot_capital_usd" in t["expr"] for t in returns["targets"])
-    assert all("or vector(0)" not in e for e in _exprs(page) if "pnl_usd" in e)
-    assert any("pdxgap_max_drawdown_ratio" in e for e in _exprs(page))
+    assert any("gap_paper_max_drawdown_ratio" in e for e in _exprs(GAP))
 
 
-def test_pdxgap_ranks_current_entries_and_links_to_one_market():
-    page = PAGES["pdxgap"]
-    table = _panel(page, "指値に近い順")
+def test_gap_ranks_current_entries_and_links_to_one_market_in_the_selected_bot():
+    table = _panel(GAP, "指値に近い順")
     current, recent = table["targets"]
-    # まず銘柄ごとに近い側を選ぶ。同じ銘柄の両側や、過去にしか指値がない銘柄で行を増やさない。
-    ranking = "bottomk(6, bottomk by (market) (1,"
+    # 同じ銘柄の両側や、過去にしか指値がない銘柄で行を増やさない。
+    ranking = "bottomk(6, bottomk by (symbol) (1,"
     assert current["instant"] and ranking in current["expr"]
-    assert recent["instant"] and "and on (market) " + ranking in recent["expr"]
-    assert "min_over_time(pdxgap_order_distance_bps[30m])" in recent["expr"]
-
-    market, = page["templating"]["list"]
-    assert market["name"] == "market" and not market["multi"] and not market["includeAll"]
-    assert "pdxgap_order_distance_bps" in market["query"]["query"]
-    # 同じページの URL を使い、銘柄を選んでもスクロール位置と表示期間を保つ。
+    assert recent["instant"] and "and on (symbol) " + ranking in recent["expr"]
+    assert f"min_over_time({DISTANCE}[30m])" in recent["expr"]
+    _, market = GAP["templating"]["list"]
+    assert DISTANCE in market["query"]["query"] and 'symbol="' in market["regex"]
     symbol = next(o for o in table["fieldConfig"]["overrides"] if o["matcher"]["options"] == "銘柄")
     link, = next(p["value"] for p in symbol["properties"] if p["id"] == "links")
-    assert link["url"] == "${__url.path}?var-market=${__value.raw}&${__url_time_range}"
-    chart = _panel(page, "$market 指値まで")
+    assert link["url"] == "${__url.path}?var-bot=${bot}&var-market=${__value.raw}&${__url_time_range}"
+    chart = _panel(GAP, "$market 指値まで")
     trend, = chart["targets"]
     assert chart["timeFrom"] == "30m" and trend["range"]
-    assert 'min(pdxgap_order_distance_bps{market="${market}-USD-PERP"})' in trend["expr"]
+    assert 'min(gap_paper_order_distance_bps{mode="paper",bot="$bot",symbol="$market"})' in trend["expr"]
 
 
-def test_pdxgap_distance_history_fixes_six_markets_for_the_whole_hour():
-    page = PAGES["pdxgap"]
-    history = _panel(page, "5分ごとの最短距離")
+def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
+    history = _panel(GAP, "5分ごとの最短距離")
     assert history["type"] == "status-history" and history["timeFrom"] == "1h" and history["interval"] == "5m"
     target, = history["targets"]
-    assert "min_over_time(pdxgap_order_distance_bps[5m])" in target["expr"]
+    assert f"min_over_time({DISTANCE}[5m])" in target["expr"]
     # 評価時刻ごとに 6 銘柄を選び直すと、期間全体の行数が 6 を超える。
-    assert "and on (market) bottomk(6," in target["expr"] and "[1h] @ end()" in target["expr"]
-    for panel in (history, _panel(page, "指値に近い順"), _panel(page, "$market 指値まで")):
+    assert "and on (symbol) bottomk(6," in target["expr"] and f"{DISTANCE}[1h] @ end()" in target["expr"]
+    for panel in (history, _panel(GAP, "指値に近い順"), _panel(GAP, "$market 指値まで")):
         assert panel["fieldConfig"]["defaults"]["unit"] == "percent"
         for t in panel["targets"]:
             expr = t["expr"]
-            assert "pdxgap_order_distance_bps" in expr and "pdxgap_market_gap" not in expr
-            assert "clamp_min(" in expr and "/ 100" in expr and "or vector(0)" not in expr
-
-
-def test_gap_paper_accounts_use_one_page_filtered_by_bot_and_only_one_portfolio_row():
-    page = PAGES["gap"]
-    bot, = page["templating"]["list"]
-    assert bot["name"] == "bot" and not bot["multi"] and not bot["includeAll"]
-    assert {opt["value"] for opt in bot["options"]} == {"astergap", "hlgap"}
-    table = _panel(OVERVIEW, "bot の比較")
-    assert f'"page", "{page["uid"]}", "bot", "(astergap|hlgap)"' in table["targets"][0]["expr"]
-    service = _panel(OVERVIEW, "常駐の道具")
-    for target in service["targets"]:
-        assert all(f'service!="{b}-paper"' in target["expr"] for b in ("astergap", "hlgap"))
-    for p in _panels(page):
-        for t in p["targets"]:
-            expr = t["expr"]
-            assert 'mode="paper"' in expr and ('bot="$bot"' in expr or '${bot}_' in expr)
-            if '${bot}_' in expr and "乖離率別" not in p["title"]:
-                assert 'gap_bp="500"' in expr
-    assert all(any(f"offset {period})" in e for e in _exprs(page)) for period in ("1d", "7d", "30d"))
-    assert any("gap_paper_max_drawdown_ratio" in e for e in _exprs(page))
+            assert "gap_paper_order_distance_bps" in expr and "market_gap" not in expr
+            assert "clamp_min(" in expr and "/ 100" in expr
