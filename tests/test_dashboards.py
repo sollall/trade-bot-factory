@@ -135,3 +135,17 @@ def test_monpump_page_uses_metrics_that_exist(tmp_path):
     names = {n for e in _exprs(page) for n in re.findall(r"\b(?:monpump|tbf_bot)_[a-z0-9_]+", e)}
     assert len(names) > 15 and all(f"\n{n}{{" in text or f"\n{n} " in text for n in names), names
     assert all('unit="monpump-paper.service"' in e for e in _log_exprs(page))
+
+
+def test_pdxgap_is_a_paper_bot_with_its_own_link_and_no_duplicate_service_row():
+    table = _panel(OVERVIEW, "bot の比較")
+    assert '"page", "trade-bot-factory-pdxgap", "bot", "pdxgap"' in table["targets"][0]["expr"]
+    tools = _panel(OVERVIEW, "常駐の道具")
+    assert all('service!="pdxgap"' in t["expr"] and 'service!="monpump-paper"' in t["expr"] for t in tools["targets"])
+    page = PAGES["pdxgap"]
+    returns = _panel(page, "リターン (仮想元本比)")
+    assert all(t["instant"] and 'mode="paper",bot="pdxgap"' in t["expr"] for t in returns["targets"])
+    for offset in ("1d", "7d", "30d"):
+        assert any(f"offset {offset})" in t["expr"] and "tbf_bot_capital_usd" in t["expr"] for t in returns["targets"])
+    assert all("or vector(0)" not in e for e in _exprs(page) if "pnl_usd" in e)
+    assert any("pdxgap_max_drawdown_ratio" in e for e in _exprs(page))
