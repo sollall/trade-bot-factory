@@ -73,7 +73,12 @@ def test_overview_compares_all_bots_and_links_to_their_pages():
     assert past and all(e.endswith('and on (mode, bot) tbf_bot_errors_1h{mode=~"$mode"}') for e in past)
     merge, organize = panel["transformations"]
     assert merge["id"] == "merge"
-    assert {"Value #" + t["refId"] for t in panel["targets"][1:]} <= set(organize["options"]["renameByName"])
+    hidden = {k for k, v in organize["options"]["excludeByName"].items() if v}
+    assert {"Value #" + t["refId"] for t in panel["targets"][1:]} <= set(organize["options"]["renameByName"]) | hidden
+    # 戦略の説明は tbf_bot_info のラベルから。値 (いつも 1) の列は出さない
+    (info,) = [t for t in panel["targets"] if "tbf_bot_info" in t["expr"]]
+    assert "description" in info["expr"] and "Value #" + info["refId"] in hidden
+    assert organize["options"]["renameByName"]["description"] == "戦略"
     uids = {d["uid"] for d in PAGES.values()}
     for title in ("bot の比較", "常駐の道具"):
         first = _panel(OVERVIEW, title)["targets"][0]["expr"]
