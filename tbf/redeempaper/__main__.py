@@ -1,11 +1,14 @@
 """python3 -m tbf.redeempaper {once,run,report,replay}"""
 import argparse
+import asyncio
 import fcntl
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+
+from tbf.promtext import serve
 
 from .book import Book, utc
 from .chain import Block, ROUTES, observe
@@ -40,20 +43,36 @@ def scan(book, networks):
     return not failed
 
 
-def run(book, cycles):
+async def run(book, cycles, port=None):
+    snapshot = [book.metrics()]
+    server = await serve(port, lambda: snapshot[0]) if port else None
+    try:
+        return await loop(book, cycles, snapshot)
+    finally:
+        if server:
+            server.close()
+            await server.wait_closed()
+
+
+async def loop(book, cycles, snapshot):
     # Sleep by network. A Stata recheck should not have to wait for Ethereum.
     due = dict.fromkeys(ROUTES, 0.0)
     count = 0
     while cycles is None or count < cycles:
-        time.sleep(max(0, min(due.values()) - time.monotonic()))
+        await asyncio.sleep(max(0, min(due.values()) - time.monotonic()))
         start = time.monotonic()
         nets = [n for n in due if due[n] <= start]
-        ok = scan(book, nets)
+        ok = await asyncio.to_thread(scan, book, nets)
+        snapshot[0] = book.metrics()
         count += 1
         if count == cycles:
             return 0 if ok else 1
         for net in nets:
-            delay = 2 if net == "arbitrum" and book.states()["Stata"].signal else 24
+            delay = 24
+            if net == "arbitrum" and book.states()["Stata"].signal:
+                delay = 2
+            if net == "ethereum" and book.states()["weETH"].signal:
+                delay = 5
             due[net] = max(start + delay, time.monotonic() + 1)
 
 
@@ -65,6 +84,7 @@ def main(argv=None):
         cmd.add_argument("--db", type=Path, default=Path("data/redeempaper.sqlite"))
         if action == "run":
             cmd.add_argument("--cycles", type=int, help="指定した回数で終了")
+            cmd.add_argument("--metrics-port", type=int, help="127.0.0.1 only")
     sub.add_parser("replay", help="急落時の保存標本をメモリ上で再生")
     args = parser.parse_args(argv)
     if args.action == "replay":
@@ -91,7 +111,8 @@ def main(argv=None):
         print("PAPER | 発注なし |", args.db, flush=True)
         with closing(Book(args.db)) as book:
             try:
-                return run(book, 1 if args.action == "once" else args.cycles)
+                return asyncio.run(run(book, 1 if args.action == "once" else args.cycles,
+                                       getattr(args, "metrics_port", None)))
             except KeyboardInterrupt:
                 return 0
 

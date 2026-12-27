@@ -16,6 +16,43 @@ def quote(name="mETH"):
     return next(t for t in samples() if t.name == name)
 
 
+def test_weeth_four_blocks_and_queue():
+    t = replace(quote(), name="weETH", tokens=5*UNIT, payout=505*UNIT//100,
+                gas=10**15, data={"next": 101, "final": 99})
+    assert replace(t, payout=t.payout-1).skip()
+    s = State()
+    assert step(s, t)[0] == "SIGNAL"
+    assert step(s, after(t, 36, 3))[0] == "PENDING"
+    assert step(s, after(t, 60, 5))[0] == "SIGNAL"
+    assert not s.position
+    assert step(s, after(t, 108, 9))[0] == "OPEN"
+    d = dict(next=103, final=101, valid=1, frozen=UNIT)
+    for n, update in enumerate([dict(final=100), dict(valid=0), dict(frozen=0)]):
+        assert step(s, after(t, DAY, 8000+n, data=d | update))[0] == "WAIT"
+    assert step(s, after(t, DAY*21, 160000, data=d, reason="停止"))[0] == "REVIEW"
+    action, _, pnl = step(s, after(t, DAY*22, 170000, data=d))
+    assert action == "CLOSE" and pnl == t.net(DAY*22-108, 5*UNIT) < 0
+
+
+def test_weeth_quote_pause_and_metrics():
+    from types import SimpleNamespace
+    b = SimpleNamespace(fee=10**9)
+    q = dict(wpool=[int(chain.ETHER_POOL,16)], wnft=[int(chain.ETHER_NFT,16)],
+             wwrap=[0], wstop=[0], wclaims=[0], wnext=[4], wfinal=[2],
+             wbuy=[5*UNIT, 10**25, 1, 2], wrate=[102*UNIT//100])
+    t = chain.Tick("weETH", 100, 12345)
+    chain.weeth(b, q, State(), t)
+    assert t.payout == 51*UNIT//10 and t.gas == 2*10**9*1_100_000
+    with closing(Book()) as book:
+        assert "SIGNAL" in book.record(t)
+        assert 'redeempaper_signals{route="weETH",unit="ETH"} 1' in book.metrics()
+        paused = after(t)
+        chain.weeth(b, q | {"wstop": [1]}, State(), paused)
+        assert "CANCEL" in book.record(paused)
+    with pytest.raises(ValueError):
+        chain.weeth(b, q | {"wpool": [1]}, State(), t)
+
+
 def after(t, seconds=48, blocks=4, **kw):
     return replace(t, ts=t.ts + seconds, block=t.block + blocks, **kw)
 

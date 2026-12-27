@@ -15,7 +15,10 @@ URLS = {
     "arbitrum": ["https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc"],
 }
 CHAIN_ID = {"ethereum": 1, "arbitrum": 42161}
-ROUTES = {"ethereum": ("mETH", "stETH", "tBTC"), "arbitrum": ("Stata",)}
+ROUTES = {"ethereum": ("mETH", "stETH", "tBTC", "weETH"), "arbitrum": ("Stata",)}
+WEETH = "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee"
+ETHER_POOL = "0x308861a430be4cce5502d0a12724771fc6daf216"
+ETHER_NFT = "0x7d5706f6ef3f89b3951e23e557cdfbc3239d4e2c"
 QUOTER = "0x61ffe014ba17989e743c5f6cb21bf9697530b21e"
 WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
 METH = "0xd5f7838f5c461feff7fe49ea5ebaf7728bb0adfa"
@@ -130,7 +133,43 @@ def eth_calls(states):
                      params=call(BRIDGE, "redemptionParameters()"),
                      wallet=call(BRIDGE, "activeWalletPubKeyHash()"),
                      eth=call(ETH_USD, "latestRoundData()"), btc=call(BTC_USD, "latestRoundData()"))
+    pairs.update(
+        wpool=call(WEETH, "liquidityPool()"), wnft=call(ETHER_POOL, "withdrawRequestNFT()"),
+        wwrap=call(WEETH, "paused()"), wstop=call(ETHER_POOL, "paused()"),
+        wclaims=call(ETHER_NFT, "paused()"), wnext=call(ETHER_NFT, "nextRequestId()"),
+        wfinal=call(ETHER_NFT, "lastFinalizedRequestId()"),
+    )
+    if states["weETH"].position:
+        request = states["weETH"].position["data"]["next"]
+        pairs.update(wfrozen=call(ETHER_NFT, "frozenRateFor(uint256)", request),
+                     wvalid=call(ETHER_NFT, "isValid(uint256)", request))
+    else:
+        pairs.update(wrate=call(WEETH, "getRate()"),
+                     wbuy=call(QUOTER, "quoteExactInputSingle((address,address,uint256,uint24,uint160))",
+                               WETH, WEETH, RULES["weETH"].size, 100, 0))
     return pairs
+
+
+def weeth(b, q, state, t):
+    if (q["wpool"][0], q["wnft"][0]) != (int(ETHER_POOL, 16), int(ETHER_NFT, 16)):
+        raise ValueError("ether.fi 参照先変更")
+    if any(q[key][0] for key in ("wwrap", "wstop", "wclaims")):
+        t.reason = "ether.fi 停止"
+        return
+    t.data = dict(next=q["wnext"][0], final=q["wfinal"][0])
+    if not 0 <= t.data["final"] < t.data["next"]:
+        raise ValueError("ether.fi キュー不正")
+    if state.position:
+        if t.data["final"] >= state.position["data"]["next"]:
+            if not q["wvalid"] or not q["wfrozen"]:
+                t.reason = "代理出金券の有効性・確定率が未確認"
+                return
+            t.data.update(valid=q["wvalid"][0], frozen=q["wfrozen"][0])
+        return
+    t.tokens = full_quote(q["wbuy"])
+    t.data["rate"] = q["wrate"][0]
+    t.payout = t.tokens * t.data["rate"] // 10**18
+    t.gas = (b.fee + 10**9) * 1_100_000
 
 
 def meth(b, q, state, t):
@@ -270,7 +309,7 @@ def stata(b, q, state, t):
     t.gas = (b.fee + 10**7) * 900000 + 10**14  # L1 データ枠 0.0001 ETH
 
 
-READERS = {"mETH": meth, "stETH": lido, "tBTC": tbtc, "Stata": stata}
+READERS = {"mETH": meth, "stETH": lido, "tBTC": tbtc, "Stata": stata, "weETH": weeth}
 
 
 def observe(b, states):

@@ -4,6 +4,8 @@ import sqlite3
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from tbf.promtext import Lines
+
 from .engine import DAY, RULES, UNIT, State, Tick, step
 
 
@@ -26,7 +28,8 @@ def describe(t, action, note, pnl):
 
 class Book:
     def __init__(self, path=":memory:"):
-        self.db = sqlite3.connect(path, timeout=10)
+        # One writer in the scan thread. The runner reads only after joining it.
+        self.db = sqlite3.connect(path, timeout=10, check_same_thread=False)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS states(name TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ticks(
@@ -98,6 +101,27 @@ class Book:
             ts, net, message = failures
             lines.append(f"直近の通信失敗 {utc(ts)} {net} {message}")
         return "\n".join(lines)
+
+    def metrics(self):
+        out = Lines()
+        metrics = {k: [] for k in ("last_sample_seconds", "open", "signals", "closed", "pnl_native")}
+        for name, state in self.states().items():
+            labels = {"route": name, "unit": unit(name)}
+            rows = self.db.execute(
+                "SELECT action,pnl FROM ticks WHERE name=? AND (pnl IS NOT NULL OR action='SIGNAL')",
+                (name,)).fetchall()
+            pnl = [int(v) for _, v in rows if v is not None]
+            metrics["last_sample_seconds"].append((labels, state.ts))
+            metrics["open"].append((labels, int(bool(state.position))))
+            metrics["signals"].append((labels, len(rows) - len(pnl)))
+            metrics["closed"].append((labels, len(pnl)))
+            metrics["pnl_native"].append((labels, sum(pnl) / UNIT))
+        for key, rows in metrics.items():
+            out.metric("redeempaper_" + key, key, "gauge", rows)
+        out.metric("redeempaper_last_failure_seconds", "Most recent RPC error", "gauge", [
+            ({"network": net}, ts) for net, ts in
+            self.db.execute("SELECT net,MAX(ts) FROM faults GROUP BY net")])
+        return out.text()
 
     def close(self):
         self.db.close()

@@ -1,4 +1,4 @@
-# tbf-metrics-port: 8798
+# tbf-metrics-port: 8802
 # tbf-precheck: -m tbf.exitpaper alusd run --help
 [Unit]
 Description=trade-bot-factory alusd (Ethereum paper only)
@@ -9,7 +9,7 @@ Wants=network-online.target
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/usr/bin/python3 -B -m tbf.exitpaper alusd run --dir /var/lib/trade-bot-alusd-paper --metrics-port 8798
+ExecStart=/usr/bin/python3 -B -m tbf.exitpaper alusd run --dir /var/lib/trade-bot-alusd-paper --metrics-port 8802
 Restart=always
 RestartSec=15
 StateDirectory=trade-bot-alusd-paper

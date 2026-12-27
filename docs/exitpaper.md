@@ -4,8 +4,8 @@ Ethereumの公開データだけを読む独立した2サービス。発注・�
 
 |サービス|台帳|ループバックの監視ポート|
 |---|---|---|
-|rotation-paper|/var/lib/trade-bot-rotation-paper/rotation.sqlite|8797|
-|alusd-paper|/var/lib/trade-bot-alusd-paper/alusd.sqlite|8798|
+|rotation-paper|/var/lib/trade-bot-rotation-paper/rotation.sqlite|8801|
+|alusd-paper|/var/lib/trade-bot-alusd-paper/alusd.sqlite|8802|
 
 ## ① rotation
 
@@ -35,8 +35,8 @@ VPSは[既存の自動更新](vps.md)が有効ならmain反映時に deploy/serv
 ```sh
 systemctl is-active rotation-paper alusd-paper
 journalctl -u rotation-paper -u alusd-paper -n 20 --no-pager
-curl -fsS http://127.0.0.1:8797/metrics
-curl -fsS http://127.0.0.1:8798/metrics
+curl -fsS http://127.0.0.1:8801/metrics
+curl -fsS http://127.0.0.1:8802/metrics
 cd /opt/trade-bot-factory
 sudo -u tradebot python3 -m tbf.exitpaper rotation report --dir /var/lib/trade-bot-rotation-paper
 sudo -u tradebot python3 -m tbf.exitpaper alusd report --dir /var/lib/trade-bot-alusd-paper

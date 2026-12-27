@@ -1,6 +1,8 @@
 # redeempaper 直接償還のペーパー取引
 
-Ethereum の mETH・tBTC・stETH、Arbitrum の Stata を公開データで観測し、割安な持分を買って償還した場合の損益を台帳に記録する。ローカル専用。発注・署名・鍵の読み込み・通知・デプロイ機能はない。標準ライブラリと既存の tbf だけを使う。
+Ethereum の mETH・tBTC・stETH・weETH、Arbitrum の Stata を公開データで観測し、割安な持分を買って償還した場合の損益を台帳に記録する。発注・署名・鍵の読み込み機能はない。標準ライブラリと既存の tbf だけを使う。
+
+VPS の [redeem-paper](../deploy/services/redeem-paper.service) は `/var/lib/trade-bot-redeem-paper/paper.sqlite` に保存する。`http://127.0.0.1:8803/metrics` で経路ごとの最終標本時刻、保有、合図数、決済数、決済損益を確認できる。ETH と BTC は別集計。[rotation](exitpaper.md) と mETH 直接償還の同じ機会を二重に利益計上しない。
 
 ## 使い方
 
@@ -8,7 +10,7 @@ Ethereum の mETH・tBTC・stETH、Arbitrum の Stata を公開データで観�
 
 ~~~sh
 python3 -m tbf.redeempaper replay         # 過去の急落をオフラインで再生
-python3 -m tbf.redeempaper once           # 現在の4経路を1回観測して保存
+python3 -m tbf.redeempaper once           # 現在の5経路を1回観測して保存
 python3 -m tbf.redeempaper run            # Ctrl+C で終了。次回は同じ台帳から再開
 python3 -m tbf.redeempaper report         # 別の端末からも集計できる
 ~~~
@@ -28,6 +30,7 @@ python3 -m tbf.redeempaper report         # 別の端末からも集計できる
 | tBTC | 1.25 WBTC | 2% | 0.5% | 0.5% | 48秒 | 1日 |
 | Stata | 1 WETH | 0.2% | 0.1% | 0.05% | 2秒 | 即時 |
 | stETH | 8 ETH | 2% | 0.5% | 0.5% | 48秒 | 7日 |
+| weETH | 5 WETH | 元本比1% | 0.5% | 0% | 4ブロックかつ48秒以上 | 10日 |
 
 - `SIGNAL` は条件成立。次の観測でも条件が続き、再確認時間を過ぎれば仮想購入する。経過中に条件を外れたら `CANCEL`。合図から120秒超、Stata は10秒超で新しい合図からやり直す。
 - `OPEN` は仮想購入と償還申請を同じブロックで行う想定。`WAIT` は償還待ち、`REVIEW` は長期拘束等、`CLOSE` は下記の代理条件での仮想決済。`ATOMIC` は Stata の即時償還試算。決済までは同じ経路に追加投入しない。決済後は割引不足を一度観測するまで再購入しない。
@@ -40,6 +43,8 @@ python3 -m tbf.redeempaper report         # 別の端末からも集計できる
 2. **tBTC**　Curve の WBTC → tBTC から [Threshold](https://github.com/threshold-network/tbtc-v2/blob/main/solidity/contracts/bridge/Redemption.sol) の最低量・手数料・最大送金費を反映。割安時に限り [Blockstream](https://github.com/Blockstream/esplora/blob/master/API.md) でアクティブウォレットの P2WPKH の確認済み UTXO を照合し、未払額を除いた残高を確認する。申請後、同じウォレットの RedemptionsCompleted を6ブロック後まで待って判定する。これは第三者の支払いで、仮の申請の着金・同じバッチへの採用・WBTC の補充を証明しない。タイムアウト後は未決済のまま要確認。
 3. **Stata**　Arbitrum の Uniswap V3 で WETH → rETH、[Balancer V3](https://github.com/balancer/balancer-v3-monorepo/blob/main/pkg/interfaces/contracts/vault/IRouter.sol) で rETH → waArbWETH、Aave で WETH に戻す。[Vault とプールの停止](https://github.com/balancer/balancer-v3-monorepo/blob/main/pkg/interfaces/contracts/vault/IVaultExtension.sol)・復旧モード・Aave の状態を確認する。実残高、仮想残高、購入元 Vault の maxRedeem のいずれかが足りなければ見送る。maxRedeem は保有者依存のため購入後の自分の上限の代用。複数の見積もりを同じブロックで組み合わせた試算で、一括実行の成功は未確認。
 4. **stETH**　Curve の ETH → stETH を [Lido の出金待ち](https://docs.lido.fi/contracts/withdrawal-queue-erc721/)の末尾に加える想定。申請時の最終番号を確定済み番号が越えたら、取得量とその時点の持分換算額の小さい方で仮想決済。実際の割当額と確定時の減額は再現しきれない。
+
+5. **weETH**　Uniswap V3 の手数料 0.01% のプールで 5 WETH 全量を見積もる。購入枚数 × getRate が 5.05 ETH 以上で、110万 gas（基本料＋1 gwei）と追加費用・資金費用を引いても元本割れしない場合に合図を出す。過去の約6時間間隔の研究より短い通常24秒間隔で観測し、合図後は最短5秒で確認する。4ブロック後を逃せば再度合図から始める。購入・unwrap・通常出金申請を一括で仮定する。購入時の次の[出金券番号](https://github.com/etherfi-protocol/smart-contracts/blob/master/src/withdrawals/WithdrawRequestNFT.sol)を代理に使い、その券が有効かつ確定済みなら、確定時の換算額と当初の予定額の小さい方で決済する。第三者が先に請求して有効性を確認できない場合などは未決済のまま残る。自分の申請の成功・実際の支払いは検証できない。既存の replay 標本に weETH は含まれない。
 
 ## 検算
 
