@@ -3,7 +3,7 @@
   "title": "Bot 一覧",
   "description": "動かしている bot と道具の一覧と比較",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -245,7 +245,7 @@
           "values": false
         }
       },
-      "description": "今ある bot の「資産 − 割当資金」の合計。本番と paper は足さずに別々に出す。pdxgap などの道具は入っていない",
+      "description": "現在の評価額から割当資金を引いた合計。paper と本番は別集計。評価額が取れない bot は含まない。",
       "gridPos": {
         "x": 4,
         "y": 0,
@@ -604,7 +604,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\")",
+          "expr": "label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-pdxgap\", \"bot\", \"pdxgap\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1336,7 +1336,7 @@
           }
         ]
       },
-      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。戦略は各 bot の description (bots/<id>/bot.py)",
+      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。pdxgap の元本は比較用の 1,000 USD。保有は両市場を合わせて 1 銘柄と数える。",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -1451,6 +1451,21 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^pdxgap( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#E075C8"
                 }
               }
             ]
@@ -1588,6 +1603,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^pdxgap( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#E075C8"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1626,7 +1656,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(pdxgap)\"), \"page\", \"trade-bot-factory-lstdip\", \"service\", \"lstdip-.+\")",
+          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-lstdip\", \"service\", \"lstdip-.+\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1638,31 +1668,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (service) (pdxgap_up{mode=\"live\"}) or 0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\"} == 1)",
-          "format": "table",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "round(sum by (service) (increase(pdxgap_feed_decode_errors_total[1h])))",
-          "format": "table",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "E",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "round(sum by (service) (increase(pdxgap_episodes_closed_total[24h])))",
+          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\"} == 1)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1683,16 +1689,12 @@
               "service": 0,
               "Value #A": 1,
               "Value #B": 2,
-              "Value #D": 3,
-              "Value #E": 4,
-              "page": 5
+              "page": 3
             },
             "renameByName": {
               "service": "道具",
               "Value #A": "状態",
               "Value #B": "注文",
-              "Value #D": "エラー (1 時間)",
-              "Value #E": "24 時間の動き",
               "page": "page"
             }
           }
@@ -1733,18 +1735,6 @@
               {
                 "id": "custom.hidden",
                 "value": true
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "24 時間の動き"
-            },
-            "properties": [
-              {
-                "id": "decimals",
-                "value": 0
               }
             ]
           },
@@ -1825,52 +1815,6 @@
                 }
               }
             ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "エラー (1 時間)"
-            },
-            "properties": [
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "text",
-                      "value": null
-                    },
-                    {
-                      "color": "red",
-                      "value": 1
-                    }
-                  ]
-                }
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "24 時間の動き"
-            },
-            "properties": [
-              {
-                "id": "decimals",
-                "value": 0
-              }
-            ]
           }
         ]
       },
@@ -1892,7 +1836,7 @@
           }
         ]
       },
-      "description": "道具ごとに損益の単位が違うので、ここでは損益を比べない。「24 時間の動き」は、pdxgap = 閉じた取得 の回数。mode の絞り込みは効かない",
+      "description": "常駐サービスのうち、上の bot 比較に載る monpump と pdxgap は除く。mode の絞り込みは効かない。",
       "gridPos": {
         "x": 0,
         "y": 25,

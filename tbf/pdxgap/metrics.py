@@ -8,6 +8,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Callable
 
+from tbf.pdxgap.account import open_pnl
+from tbf.pdxgap.feeds import STALE_SEC
 from tbf.promtext import Lines
 
 if TYPE_CHECKING:
@@ -17,10 +19,11 @@ if TYPE_CHECKING:
 
 def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = time.time) -> str:
     out = Lines()
+    stamp = now()
     m = out.metric
     mode = {"mode": eng.cfg.mode, "broker": eng.broker.name}
     m("pdxgap_up", "pdxgap が動いている", "gauge", [(mode, 1)])
-    m("pdxgap_scrape_timestamp_seconds", "この数字を作った時刻", "gauge", [({}, round(now(), 3))])
+    m("pdxgap_scrape_timestamp_seconds", "この数字を作った時刻", "gauge", [({}, round(stamp, 3))])
     m("pdxgap_markets", "対象の銘柄 (state = tradable は入口を置ける、それ以外は置けない理由)", "gauge", _market_rows(eng))
     m("pdxgap_feed_connected", "1 ならつながっていて購読も終わっている", "gauge", [({"feed": f.name}, 1 if f.connected else 0) for f in feeds])
     m("pdxgap_feed_last_message_timestamp_seconds", "最後に受け取った時刻", "gauge",
@@ -37,12 +40,12 @@ def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = 
     m("pdxgap_open_episodes", "閉じていない取得の数", "gauge", [({}, len(eng.episodes))])
     m("pdxgap_open_usd", "閉じていない Paradex の持ち高の額の合計", "gauge", [({}, round(eng.open_usd(), 4))])
     pos, upnl, age, flagged = [], [], [], []
-    nowms = now() * 1000
+    nowms = int(stamp * 1000)
     for mk, ep in eng.episodes.items():
         lab = {"market": mk}
         pos.append(({**lab, "venue": "paradex"}, ep.pdx_pos))
         pos.append(({**lab, "venue": "binance"}, ep.bn_pos))
-        u = eng.unrealized(ep)
+        u = open_pnl(eng, ep, nowms)
         if u is not None:
             upnl.append((lab, round(u, 6)))
         age.append((lab, round((nowms - ep.t1) / 1000, 1)))
@@ -67,6 +70,8 @@ def render(eng: "Engine", feeds: list["FeedStatus"], now: Callable[[], float] = 
       [({"market": mk, "side": side}, round(v, 2)) for mk, side, v in eng.order_distances(t_ms)])
     m("pdxgap_gaps_total", "Paradex の約定のチャンネルが切れていた区間の数 (再起動しても続く)", "counter", [({}, t.gaps)])
     m("pdxgap_excluded_episodes_total", "ヘッジの値段が分からず損益の通算から外した取得 (再起動しても続く)", "counter", [({}, t.excluded_unknown)])
+    if eng.account:
+        _paper_bot(out, eng, feeds, nowms, len(upnl) == len(eng.episodes))
     return out.text()
 
 
@@ -76,3 +81,41 @@ def _market_rows(eng: "Engine") -> list[tuple[dict, float]]:
         s = eng.tradable(mk) or "tradable"
         states[s] = states.get(s, 0) + 1
     return [({"state": k}, v) for k, v in sorted(states.items())]
+
+
+def _paper_bot(out: Lines, eng: "Engine", feeds: list["FeedStatus"], now: int, priced: bool) -> None:
+    """Bot 一覧と個別ページで共通の paper 口座。持ち高の数は両脚で 1 銘柄。"""
+    account = eng.account
+    assert account is not None
+    labels = {"mode": "paper", "bot": "pdxgap"}
+
+    def gauge(name: str, value: float) -> None:
+        out.metric(name, name, "gauge", [(labels, value)])
+
+    fresh = 0 <= now - account.updated_ms <= 2 * eng.grid_ms
+    connected = bool(feeds) and all(f.connected and 0 <= now / 1000 - f.last_msg <= STALE_SEC for f in feeds)
+    errors = sum(f.decode_errors for f in feeds) + eng.counters.get("rest_errors") + eng.counters.get("hedge_failed")
+    gauge("tbf_bot_errors_1h", account.errors_1h(now, errors))
+    gauge("tbf_bot_running", int(connected and fresh))
+    gauge("tbf_bot_updated_timestamp_seconds", account.updated_ms / 1000)
+    gauge("tbf_bot_capital_usd", account.capital)
+    gauge("tbf_bot_peak_equity_usd", account.peak)
+    gauge("pdxgap_max_drawdown_ratio", account.max_dd)
+    description = f"Paradex に ±{eng.cfg.gap_pct:.1%} の指値、Binance でヘッジ（片側 {eng.cfg.order_usd:,.0f} USD）"
+    out.metric("tbf_bot_info", "Strategy description", "gauge", [({**labels, "description": description}, 1)])
+    positions = []
+    for market, ep in eng.episodes.items():
+        if ep.pdx_pos:
+            positions.append(({**labels, "instrument": market}, ep.pdx_pos))
+        elif ep.bn_pos:
+            positions.append(({**labels, "instrument": eng.markets[market].bn}, ep.bn_pos))
+    out.metric("tbf_bot_position_qty", "Position size", "gauge", positions)
+
+    # 一部だけの損益を合計すると、見かけの利益やドローダウンになる。
+    valid = fresh and priced and account.equity is not None
+    gauge("pdxgap_equity_available", int(valid))
+    if valid:
+        gauge("pdxgap_open_pnl_usd", account.unrealized)
+        gauge("tbf_bot_equity_usd", account.equity)
+        gauge("tbf_bot_return_ratio", account.equity / account.capital - 1)
+        gauge("tbf_bot_drawdown_ratio", 1 - account.equity / account.peak)

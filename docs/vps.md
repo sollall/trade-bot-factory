@@ -108,10 +108,10 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 
 | ページ | 出るもの |
 |---|---|
-| Bot 一覧 | 動いている bot (本番・paper・monpump) の比較表とグラフ (リターン・ドローダウン)、常駐の道具の一覧。`mode` で本番だけに絞れる。本番と paper の金額は足さない |
+| Bot 一覧 | 動いている bot (本番・paper・monpump・pdxgap) の比較表とグラフ (リターン・ドローダウン)、常駐の道具の一覧。`mode` で本番だけに絞れる。本番と paper の金額は足さない |
 | Bot 個別 | bot 1 つの資産・ドローダウン・持ち高・約定の質・ログ。上の `mode` と `bot` で切り替える。新しい bot も自動で選べる |
 | monpump (paper) | 監視対象 (タグの日時・残り)、保有の明細 (建値・現在値・逆指値・含み損益)、資産、決済の成績、ログ |
-| pdxgap | 注文しない道具 (paper) |
+| pdxgap (paper) | 仮想元本 1,000 USD、評価額、期間別リターン、最大 DD、両市場の価格差と持ち高、損益の集計状況 |
 | lstdip | チェーンごとの 3 つの bot (paper) の状態・保有・損益の比較とログ |
 | 監視の状態 | 数字の収集の成否、cron の所要時間と遅れ、動いている build、管理外の持ち高 |
 
@@ -405,5 +405,7 @@ sudo -u tradebot sqlite3 /var/lib/trade-bot-live/bot.sqlite ".backup /var/lib/tr
 `tbf_bot_errors_1h`（0 件でも必須）、`tbf_bot_running`、`tbf_bot_equity_usd`、
 `tbf_bot_return_ratio`、`tbf_bot_drawdown_ratio`（下落幅を正の比率で表す）を出します。
 建玉は `tbf_bot_position_qty` に `instrument` を付けます。
+pdxgap と monpump はサービスのまま「Bot 一覧」の比較表に載せ、名前を押すとそれぞれの個別ページを開きます。
+pdxgap の期間別リターンと評価額の計算方法は [pdxgap の paper 口座](pdxgap.md#paper-の仮想元本と成績) を参照してください。
 monpump は直近 180 秒に poll が完了していれば稼働中とし、エラー件数は起動後の直近 1 時間分です。
 日次リターンは未取得のため空欄です。
