@@ -640,6 +640,23 @@ def test_gap_metrics_show_distance_from_binance_without_fills():
     assert 'dir="up"} 200.0' not in later and 'kind="last_trade"' not in later
 
 
+def test_order_distance_ignores_excluded_markets_and_exit_orders():
+    h = H(cfg(exclude=(M,)))
+    h.start()
+    h.trade(700, "BUY", 5000.0, 0.1)  # 除外した銘柄の極端な価格差は診断用に残る
+    text = metrics.render(h.eng, [], now=lambda: (T0 + 800) / 1000)
+    assert 'pdxgap_market_gap_max_bps{market="XYZ-USD-PERP",dir="up"} 490000.0' in text
+    assert "pdxgap_order_distance_bps{" not in text
+
+    h = H()
+    _filled(h)
+    h.bn(4000, 98.0)
+    h.book(4100, [(97.0, 5.0)], [(99.0, 1.0)])
+    now = h.at(5500)
+    assert EXIT in h.orders()
+    assert not h.eng.order_distances(now)
+
+
 def test_dashboard_and_alerts_use_existing_metrics():
     import re
     from pathlib import Path

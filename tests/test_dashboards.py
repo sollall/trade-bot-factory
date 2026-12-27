@@ -151,6 +151,45 @@ def test_pdxgap_is_a_paper_bot_with_its_own_link_and_no_duplicate_service_row():
     assert any("pdxgap_max_drawdown_ratio" in e for e in _exprs(page))
 
 
+def test_pdxgap_ranks_current_entries_and_links_to_one_market():
+    page = PAGES["pdxgap"]
+    table = _panel(page, "指値に近い順")
+    current, recent = table["targets"]
+    # まず銘柄ごとに近い側を選ぶ。同じ銘柄の両側や、過去にしか指値がない銘柄で行を増やさない。
+    ranking = "bottomk(6, bottomk by (market) (1,"
+    assert current["instant"] and ranking in current["expr"]
+    assert recent["instant"] and "and on (market) " + ranking in recent["expr"]
+    assert "min_over_time(pdxgap_order_distance_bps[30m])" in recent["expr"]
+
+    market, = page["templating"]["list"]
+    assert market["name"] == "market" and not market["multi"] and not market["includeAll"]
+    assert "pdxgap_order_distance_bps" in market["query"]["query"]
+    # 同じページの URL を使い、銘柄を選んでもスクロール位置と表示期間を保つ。
+    symbol = next(o for o in table["fieldConfig"]["overrides"] if o["matcher"]["options"] == "銘柄")
+    link, = next(p["value"] for p in symbol["properties"] if p["id"] == "links")
+    assert link["url"] == "${__url.path}?var-market=${__value.raw}&${__url_time_range}"
+    chart = _panel(page, "$market 指値まで")
+    trend, = chart["targets"]
+    assert chart["timeFrom"] == "30m" and trend["range"]
+    assert 'min(pdxgap_order_distance_bps{market="${market}-USD-PERP"})' in trend["expr"]
+
+
+def test_pdxgap_distance_history_fixes_six_markets_for_the_whole_hour():
+    page = PAGES["pdxgap"]
+    history = _panel(page, "5分ごとの最短距離")
+    assert history["type"] == "status-history" and history["timeFrom"] == "1h" and history["interval"] == "5m"
+    target, = history["targets"]
+    assert "min_over_time(pdxgap_order_distance_bps[5m])" in target["expr"]
+    # 評価時刻ごとに 6 銘柄を選び直すと、期間全体の行数が 6 を超える。
+    assert "and on (market) bottomk(6," in target["expr"] and "[1h] @ end()" in target["expr"]
+    for panel in (history, _panel(page, "指値に近い順"), _panel(page, "$market 指値まで")):
+        assert panel["fieldConfig"]["defaults"]["unit"] == "percent"
+        for t in panel["targets"]:
+            expr = t["expr"]
+            assert "pdxgap_order_distance_bps" in expr and "pdxgap_market_gap" not in expr
+            assert "clamp_min(" in expr and "/ 100" in expr and "or vector(0)" not in expr
+
+
 def test_gap_paper_accounts_use_one_page_filtered_by_bot_and_only_one_portfolio_row():
     page = PAGES["gap"]
     bot, = page["templating"]["list"]
