@@ -1,4 +1,4 @@
-# tbf-metrics-port: 8797
+# tbf-metrics-port: 8801
 # tbf-precheck: -m tbf.exitpaper rotation run --help
 [Unit]
 Description=trade-bot-factory rotation (Ethereum paper only)
@@ -9,7 +9,7 @@ Wants=network-online.target
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/usr/bin/python3 -B -m tbf.exitpaper rotation run --dir /var/lib/trade-bot-rotation-paper --metrics-port 8797
+ExecStart=/usr/bin/python3 -B -m tbf.exitpaper rotation run --dir /var/lib/trade-bot-rotation-paper --metrics-port 8801
 Restart=always
 RestartSec=15
 StateDirectory=trade-bot-rotation-paper

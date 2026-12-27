@@ -18,6 +18,7 @@ class Rule:
 
 RULES = {
     "mETH": Rule(8 * UNIT, DAY, 200, 50, 50),
+    "weETH": Rule(5 * UNIT, 10 * DAY, 100, 50, 0),
     "tBTC": Rule(125_000_000 * SAT, DAY, 200, 50, 50),
     "Stata": Rule(UNIT, 0, 20, 10, 5, delay=2),
     "stETH": Rule(8 * UNIT, 7 * DAY, 200, 50, 50),
@@ -52,7 +53,9 @@ class Tick:
         r = self.rule
         if min(self.tokens, self.payout, self.gas) <= 0:
             return "見積もり不備"
-        if (self.payout - r.size) * 10000 < self.payout * r.discount_bp:
+        # weETH study uses 5.05 ETH per 5 WETH, not 1% of the redemption amount.
+        denominator = r.size if self.name == "weETH" else self.payout
+        if (self.payout - r.size) * 10000 < denominator * r.discount_bp:
             return "割引不足"
         if self.net() * 10000 < r.size * r.minimum_bp:
             return "費用後の余裕不足"
@@ -74,6 +77,7 @@ class State:
     rearm: bool = False
     reviewed: bool = False
     cursor: int = 0   # tBTC 完了ログを確認済みのブロック
+    signal_block: int = 0
 
 
 def settlement(buy: Tick, now: Tick):
@@ -85,6 +89,11 @@ def settlement(buy: Tick, now: Tick):
         if (d["funded"] >= q["requested"] + buy.payout
                 and d["final"] >= buy.block + d["lag"]):
             return buy.payout
+    elif buy.name == "weETH":
+        # Queue progress is a proxy. No real NFT is created by the paper account.
+        if (d["final"] >= q["next"] and d["next"] > q["next"]
+                and d.get("frozen", 0) > 0 and d.get("valid") == 1):
+            return min(buy.payout, buy.tokens * d["frozen"] // UNIT)
     elif buy.name == "stETH":
         if d["final"] > q["last"]:
             return min(buy.payout, d["share_value"])
@@ -127,9 +136,13 @@ def step(state: State, tick: Tick) -> tuple[str, str, int | None]:
         state.signal = 0
         return action, reason, None
     expiry = 10 if tick.name == "Stata" else 120
-    if not state.signal or tick.ts - state.signal > expiry:
+    missed = tick.name == "weETH" and tick.block > state.signal_block + 4
+    if not state.signal or tick.ts - state.signal > expiry or missed:
         state.signal = tick.ts
+        state.signal_block = tick.block
         return "SIGNAL", "再見積もり待ち", None
+    if tick.name == "weETH" and tick.block < state.signal_block + 4:
+        return "PENDING", "4ブロック後に再確認", None
     if tick.ts - state.signal < tick.rule.delay:
         return "PENDING", "再見積もり待ち", None
     state.signal = 0
