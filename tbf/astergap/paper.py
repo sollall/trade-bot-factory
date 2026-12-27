@@ -1,5 +1,6 @@
 """Paper strategy. Never authenticate, sign or transmit orders."""
 
+import math
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -174,7 +175,19 @@ class AsterEngine(Engine):
         row["pnl_excluded"] |= bool(INVALID.intersection(ep.flags))
         return row
 
+    def account_mark(self, ep, now):
+        # The diagnostic ledger also shows flagged legs. Only eligible, fresh marks
+        # enter the paper account, using the same exclusions as the closing record.
+        if ep.hedge_unknown_qty or INVALID.intersection(ep.flags) or not self.broker.ready(ep.market, now):
+            return None
+        q = self.md.bn_quote(ep.market)
+        if not q or not 0 < q.bid <= q.ask or not self.md.marks.get(ep.market, 0) > 0:
+            return None
+        value = self.unrealized(ep)
+        return value if value is not None and math.isfinite(value) else None
+
     def disconnect(self, t):
+        self.counters.add("feed_disconnects")
         self.on_trades_down(list(self.markets), t)
         self.broker.orders.clear()
         self.broker.closed.clear()

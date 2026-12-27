@@ -1,27 +1,51 @@
 # Aster・Hyperliquid での指値と Binance ヘッジのペーパー
 
-`tbf.astergap` は Aster の USDT 無期限契約で指値を模擬し、同じ銘柄の Binance USDT 無期限契約で反対売買を模擬する。両市場とも公開配信のみを使い、実注文は送らない。設定は [astergap.toml](../astergap.toml)。API キーは不要。
+Aster と Hyperliquid でそれぞれ指値を模擬し、同じ銘柄の Binance USDT 無期限契約で反対売買を模擬します。公開配信だけを使い、API キーは不要です。実注文は送りません。
 
-## 3条件の常時ペーパー運用
+## Bot 一覧で比較する paper 口座
 
-2026-12-27 22:36 JST にローカルの [ユーザーサービス](../deploy/user/astergap-paper.service) で開始。終了期限は設けていない。稼働にはこのマシンとネットワークが必要。サービスの参照先は `~/tbf-astergap` なので、稼働中は作業ツリーを移動・削除しない。
+| Bot | 指値側の設定 | 対象 | 比較表に入れる距離 | 追加の観測 | サービス | 監視ポート |
+|---|---|---:|---:|---|---|---:|
+| astergap | [Aster](../astergap.toml) | 26 銘柄 | ±5% | ±5.5%・±6% | [astergap-paper](../deploy/services/astergap-paper.service) | 8797 |
+| hlgap | [Hyperliquid](../hlgap.toml) | 10 銘柄 | ±5% | なし | [hlgap-paper](../deploy/services/hlgap-paper.service) | 8798 |
 
-[bot.py](../tbf/astergap/bot.py) は共通設定のうち、入口の片側上限を **1,000 USDT**、Binance 基準値からの距離を **±5.0%・±5.5%・±6.0%** に上書きする。Aster の26銘柄を同じ配信で比較する。各条件の保有上限は全銘柄合計30,000 USDT。各条件が同じ流動性を使うため損益は合算しない。約定方法や費用の仮定は下記の単独実行と共通。
+- [常駐コマンド](../tbf/astergap/bot.py) は設定ファイルの指値額と距離を上書きします。各 bot の仮想元本は 1,000 USD、指値は片側 1,000 USD 相当、全銘柄の保有上限は各条件 30,000 USD 相当です。仮想元本はリターンを比較するための基準です。証拠金や清算は模擬しません。
+- 「Bot 一覧」で paper を選ぶと各市場が 1 行ずつ表示されます。名前を押すと「Aster / Hyperliquid (paper)」が開き、上部の市場選択で切り替えられます。Aster の 5.5% と 6% は同じ配信を使う比較用です。乖離率別のグラフにだけ表示し、口座や全体の損益には加えません。
+- 評価額は元本に、既存の累計実現損益と両脚の未決済損益を足します。計上済みの手数料・推定資金調達は含み、今後の決済費用と滑りは含みません。価格が古い銘柄、配信欠損・再起動・ヘッジ失敗などで決済時の集計から外れる保有が 1 件でもある間は、評価額・リターン・現在の DD を空欄にします。診断用の未決済評価には、価格が揃えば除外候補も表示します。
+- 24 時間・7 日・30 日のリターンは期間両端の評価額の差を元本で割ります。記録が揃うまでは空欄です。DD は元本と計測以降の最高評価額を基準に計算し、約定などの保存時と既定 5 秒の観測時に更新します。個別ページの最大 DD は保存した最高値と最大下落率を引き継ぎ、一覧の 30 日最大 DD は Prometheus 収集値を使います。過去に未記録の最高値は補いません。
+
+## 常駐と保存先
+
+VPS の自動更新が有効な場合、main へのマージ後に既存の Aster サービスを更新し、Hyperliquid のサービスを追加します。両方とも終了期限なしで稼働します。配信切断時は再接続し、10 分間どの銘柄も両市場の価格が揃わなければ異常終了し、systemd が 45 秒後に再起動します。
+
+- Aster は既存の `/var/lib/trade-bot-astergap-paper/1000usd-{500,550,600}bp/` の累計・保有・約定履歴を引き継ぎます。500 bp の `state.json` に口座成績が加わります。
+- Hyperliquid は `/var/lib/trade-bot-hlgap-paper/1000usd-500bp/` で新しく記録します。ローカルの 24 時間比較や 10,000 USD の試験は混ぜません。
+- サーバー上のレポートは、サービスと同じ権限でリポジトリのルートから読みます。
+
+```bash
+cd /opt/trade-bot-factory
+sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.astergap.bot report --dir /var/lib/trade-bot-astergap-paper --hours 24
+sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.astergap.bot report --venue hyperliquid --dir /var/lib/trade-bot-hlgap-paper --hours 24
+```
+
+### 手元で確認する
+
+ローカルの [Aster](../deploy/user/astergap-paper.service) は 2026-12-27 22:36 JST に開始しました。[Hyperliquid のユーザーサービス](../deploy/user/hlgap-paper.service) も、両市場に対応した版が入った `~/tbf-astergap` を使う設定です。稼働中は作業ツリーを移動・削除しないでください。手元の保存先はそれぞれ `data/astergap-paper` と `data/hlgap-paper` です。VPS の履歴とは独立しています。
 
 ```bash
 cd ~/tbf-astergap
-systemctl --user status astergap-paper.service --no-pager
+.venv/bin/python -m tbf.astergap.bot config
+.venv/bin/python -m tbf.astergap.bot config --venue hyperliquid
 .venv/bin/python -m tbf.astergap.bot report --hours 24
-.venv/bin/python -m tbf.astergap.bot report --json
+.venv/bin/python -m tbf.astergap.bot report --venue hyperliquid --hours 24 --json
+systemctl --user status astergap-paper.service --no-pager
 journalctl --user -u astergap-paper.service -n 30 --no-pager
 curl -fsS http://127.0.0.1:8797/metrics
 ```
 
-- `--hours 24` は直近24時間に両脚が閉じた取引を集計する。省略時は累計。決済件数は除外分を含む。純損益は集計対象の決済分だけを使い、入口額比はその純損益を対象取引の Aster 入口約定額で割る。約定頻度を比べるときは同じ観測期間を使い、未決済件数・保有時間・除外件数も確認する。
-- 保有と未決済の評価は直近の保存時点。未決済の評価は除外候補も含み、今後の決済費用や滑りは含まない。時刻は UTC。価格が古い銘柄があると価格有効数は一時的に減り、指値数と一致しない場合がある。
-- 保存先は `data/astergap-paper/1000usd-{500,550,600}bp/`。起動時、約15秒後、以降は約1分ごとや約定時に保存する。再起動時は記録と保有を引き継ぐ。下記の24時間比較は独立している。
-- 配信切断時は再接続する。10分間どの銘柄も両市場の価格を利用できない場合は異常終了し、systemd が45秒後に再起動する。保存から120秒を過ぎたらレポートに「更新停止」と表示する。
-- 停止して自動起動も解除するには `systemctl --user disable --now astergap-paper.service`。再登録と起動には `systemctl --user enable --now "$HOME/tbf-astergap/deploy/user/astergap-paper.service"` を使う。[サーバー向け定義](../deploy/services/astergap-paper.service) は今回のローカル運用では使っていない。
+- `--hours 24` は直近 24 時間に両脚が閉じた取引を集計します。省略時は累計です。口座の評価額は期間指定にかかわらず最新の保存時点を使います。決済件数には除外分も含みます。「入口額比」は集計対象の純損益をその指値側の入口約定額で割った値です。元本比のリターンとは分母が異なります。
+- 起動時、約 15 秒後、以降は約 1 分ごとや約定時に保存します。保存から 120 秒を過ぎたら「更新停止」と表示します。時刻は UTC です。
+- ローカルで停止と自動起動の解除をする場合は `systemctl --user disable --now astergap-paper.service`、登録と起動には `systemctl --user enable --now "$HOME/tbf-astergap/deploy/user/astergap-paper.service"` を使います。Hyperliquid の場合はサービス名を `hlgap-paper.service`、監視ポートを 8798 に読み替えてください。
 
 ## 1,000ドルと1万ドルを同時に測る
 
@@ -88,7 +112,7 @@ uv run --frozen python -m tbf.astergap report
 `report` の純損益には未決済、配信欠損、再起動、ヘッジの失敗、資金調達の不明、遅延約定などが含まれない。除外理由は複数付く場合がある。未決済の両側の数量と除外件数を併せて確認する。除外が多いと損益が良く見える可能性がある。表示板の消失、待ち行列、隠れた注文、自己の価格への影響、強制清算、証拠金は再現できない。新しい期間の観測が必要。
 
 ```bash
-uv run --frozen pytest -q tests/test_astergap.py tests/test_gap_compare.py tests/test_pdxgap.py
+uv run --frozen pytest -q tests/test_astergap.py tests/test_astergap_bot.py tests/test_gap_compare.py tests/test_pdxgap.py tests/test_dashboards.py
 ```
 
 ## 乖離率だけを変える短時間のペーパー

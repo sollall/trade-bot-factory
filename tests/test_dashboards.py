@@ -149,3 +149,23 @@ def test_pdxgap_is_a_paper_bot_with_its_own_link_and_no_duplicate_service_row():
         assert any(f"offset {offset})" in t["expr"] and "tbf_bot_capital_usd" in t["expr"] for t in returns["targets"])
     assert all("or vector(0)" not in e for e in _exprs(page) if "pnl_usd" in e)
     assert any("pdxgap_max_drawdown_ratio" in e for e in _exprs(page))
+
+
+def test_gap_paper_accounts_use_one_page_filtered_by_bot_and_only_one_portfolio_row():
+    page = PAGES["gap"]
+    bot, = page["templating"]["list"]
+    assert bot["name"] == "bot" and not bot["multi"] and not bot["includeAll"]
+    assert {opt["value"] for opt in bot["options"]} == {"astergap", "hlgap"}
+    table = _panel(OVERVIEW, "bot の比較")
+    assert f'"page", "{page["uid"]}", "bot", "(astergap|hlgap)"' in table["targets"][0]["expr"]
+    service = _panel(OVERVIEW, "常駐の道具")
+    for target in service["targets"]:
+        assert all(f'service!="{b}-paper"' in target["expr"] for b in ("astergap", "hlgap"))
+    for p in _panels(page):
+        for t in p["targets"]:
+            expr = t["expr"]
+            assert 'mode="paper"' in expr and ('bot="$bot"' in expr or '${bot}_' in expr)
+            if '${bot}_' in expr and "乖離率別" not in p["title"]:
+                assert 'gap_bp="500"' in expr
+    assert all(any(f"offset {period})" in e for e in _exprs(page)) for period in ("1d", "7d", "30d"))
+    assert any("gap_paper_max_drawdown_ratio" in e for e in _exprs(page))
