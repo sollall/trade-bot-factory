@@ -37,6 +37,14 @@ from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, EquityPoint, Fill, Fundin
 
 YEAR_MS = 365 * 24 * HOUR
 
+# 判断時刻ちょうどのファンディングを戦略に渡さない取得元。
+# - Hyperliquid の記録時刻は毎時の少し後で、Worker は tick の予定時刻を endTime にして取るので、
+#   その時刻の分は戦略に見えない (tbf/worker/runner.py:164-165)。
+# - ちょうど毎時に記録された分も一律に外す近似である。取り直しで 1 分遅れた足は paper には見えるので差が残る。
+# - Worker の取得上限 (endTime) を変えたら見直す。tests/test_funding_visibility.py が落ちて知らせる。
+# - OKX は未確認なので従来どおり (判断時刻ちょうどの記録も渡す)。
+FUNDING_HIDDEN_AT_DECISION = frozenset({"hyperliquid"})
+
 
 @dataclass
 class Halt:
@@ -297,7 +305,10 @@ async def backtest_async(
         fwin = {}
         for a, fs in fund.items():
             lo = bisect.bisect_right(fund_times[a], t_end - fund_window)
-            hi = bisect.bisect_right(fund_times[a], t_end)
+            if insts[a].price_venue in FUNDING_HIDDEN_AT_DECISION:
+                hi = bisect.bisect_left(fund_times[a], t_end)
+            else:
+                hi = bisect.bisect_right(fund_times[a], t_end)
             fwin[a] = fs[lo:hi]
         step = run_step(bot, t_end, window, fwin, pf, closes, state, "backtest", quote_filled)
         if step.quotes is not None:
