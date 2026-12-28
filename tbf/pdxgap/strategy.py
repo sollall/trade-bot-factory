@@ -661,6 +661,25 @@ class Engine:
                 out.append((o["market"], "sell", (o["price"] / b.best_ask() - 1) * 1e4))
         return out
 
+    def price_levels(self, now: int) -> list[tuple[str, str, float]]:
+        """銘柄ごとの値段と指値の位置 (どれも指値を置く市場の単位)。Grafana のチャート用。
+        ref = Binance の基準、best_bid・best_ask = 板の最良、entry_buy・entry_sell・exit = いま置いている指値。
+        基準が古い・板が無いものは出さない"""
+        out = []
+        for m, info in sorted(self.markets.items()):
+            ref = self.md.ref_price(info, now, self.cfg.max_ref_age_sec * 1000)
+            if ref:
+                out.append((m, "ref", ref))
+            b = self.md.books.get(m)
+            if b is not None and b.ok:
+                for kind, px in (("best_bid", b.best_bid()), ("best_ask", b.best_ask())):
+                    if px:
+                        out.append((m, kind, px))
+        for o in self.broker.open_orders():
+            if o["role"] in (ENTRY_BUY, ENTRY_SELL, EXIT):
+                out.append((o["market"], o["role"], o["price"]))
+        return out
+
     # ---- 見るため
 
     def account_mark(self, ep: Episode, now: int) -> float | None:

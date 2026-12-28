@@ -225,3 +225,19 @@ def test_gap_page_starts_with_a_comparison_of_the_three_bots():
     name = next(o for o in compare["fieldConfig"]["overrides"] if o["matcher"]["options"] == "bot")
     link, = next(p["value"] for p in name["properties"] if p["id"] == "links")
     assert link["url"] == "${__url.path}?var-bot=${__value.raw}&${__url_time_range}"
+
+
+def test_gap_page_charts_one_market_with_its_resting_orders():
+    # 銘柄を選ぶと、値段 (Binance の基準・板の最良) と、いま置いている指値の位置が出る。3 つの bot で同じ数字を使う
+    src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
+    roles = (ROOT / "tbf/pdxgap/strategy.py").read_text()
+    chart = _panel(GAP, "$market の値段と指値の位置")
+    assert chart["type"] == "timeseries" and chart["gridPos"]["w"] == 24
+    kinds = [re.search(r'kind="([a-z_]+)"', t["expr"])[1] for t in chart["targets"]]
+    assert kinds == ["ref", "best_bid", "best_ask", "entry_buy", "entry_sell", "exit"]
+    assert all(f'"{k}"' in roles for k in kinds)
+    assert all(t["range"] and 'gap_paper_price{mode="paper",bot="$bot",symbol="$market",' in t["expr"] for t in chart["targets"])
+    assert '"gap_paper_price"' in src
+    assert "lastNotNull" in chart["options"]["legend"]["calcs"]  # 今の指値の位置を数字でも読める
+    # 距離の表のすぐ上に置く (銘柄を押すとチャートが切り替わる)
+    assert chart["gridPos"]["y"] + chart["gridPos"]["h"] == _panel(GAP, "指値に近い順")["gridPos"]["y"]
