@@ -134,7 +134,7 @@ async def test_cli_walk_forward_from_cache(tmp_path, capsys, monkeypatch):
 
 async def test_cli_rejects_walk_forward_without_sweep():
     with pytest.raises(SystemExit):
-        await backtest_main(["--bot", "sma_cross", "--walk-forward", "60:30"])
+        await backtest_main(["--bot", "btc_vol_breakout", "--walk-forward", "60:30"])
 
 
 # --- chain() は各期間の開始資産で割ってからつなぐ (候補の capital が bot と違っても成績が変わらない) ---

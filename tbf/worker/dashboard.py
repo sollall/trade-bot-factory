@@ -238,7 +238,7 @@ def render_dashboard(
         m = s.metrics
         rows.append(
             f"""<tr>
-<td><a href="bots/{_esc(s.bot.id)}{qs}">{_esc(s.bot.id)}</a><div class="sub">{_esc(", ".join(str(i) for i in s.bot.instruments.values()))} {s.bot.timeframe}</div></td>
+<td><a href="bots/{_esc(s.bot.id)}{qs}">{_esc(s.bot.id)}</a><div class="sub">{_esc(_instruments_label(s.bot))} {s.bot.timeframe}</div></td>
 <td>{_status(s.row)}</td>
 <td class="num">{_money(s.equity)}</td>
 <td class="num">{_signed_pct(ret)}</td>
@@ -365,13 +365,21 @@ def _execution_table(execution: Mapping[str, Mapping[str, float]], bot_ids: Sequ
 <p class="sub">遅れ = 足の確定から発注まで。想定との差 = バックテストが仮定した約定価格との差 (+ は不利)</p>"""
 
 
+def _instruments_label(bot: Bot) -> str:
+    if bot.any_instrument is not None:
+        return "通知が届いた銘柄"
+    return ", ".join(str(i) for i in bot.instruments.values())
+
+
 def _holdings_table(bot: Bot, row: Optional[BotRow]) -> str:
     if not row:
         return '<p class="sub">まだ実行されていません</p>'
     pf = row.load_portfolio(bot)
     prices = row.prices()
-    rows = []
-    for alias, inst in bot.instruments.items():
+    # 銘柄を絞らない bot は、持っているものだけ並べる
+    insts = bot.instruments if bot.any_instrument is None else {a: bot.instrument(a) for a in pf.holdings}
+    rows = [] if insts else ['<tr><td colspan="5" class="sub">持ち高なし</td></tr>']
+    for alias, inst in insts.items():
         pos = pf.holdings.get(alias)
         if not pos or not pos.qty:
             rows.append(f'<tr><td>{_esc(alias)}<div class="sub">{_esc(inst)}</div></td><td class="num">0</td><td class="num">-</td><td class="num">-</td><td class="num">-</td></tr>')
@@ -451,7 +459,7 @@ def render_bot_page(
     desc = f'<p class="sub">{_esc(bot.description)}</p>' if bot.description else ""
     body = f"""<a class="back" href="../{qs}">← 一覧</a>
 <h1>{_esc(bot.id)} {_mode_badge(mode)}</h1>
-<div>{_status(row)} <span class="sub">{_esc(", ".join(str(i) for i in bot.instruments.values()))} ・ {_esc(bot.timeframe)} ・ 最後に見た足 {_time(row.last_candle) if row else "-"}</span></div>
+<div>{_status(row)} <span class="sub">{_esc(_instruments_label(bot))} ・ {_esc(bot.timeframe)} ・ 最後に見た足 {_time(row.last_candle) if row else "-"}</span></div>
 {desc}
 <div class="tiles">{tiles}</div>
 <h2>資産推移 (USD)</h2>

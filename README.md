@@ -35,7 +35,7 @@ sudo systemctl restart trade-bot@paper
 sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # 任意: main が進むたびに自動で更新 (5 分おき)
 ```
 
-Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (okxlimit など) も、
+Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (pdxgap など) も、
 main に入れば自動で起動して Grafana に出る)。
 
 **出先から Grafana を見る (Tailscale)** — 自分の端末同士だけがつながる網を作る。AWS のファイアウォールは SSH のみのままでよい:
@@ -117,7 +117,7 @@ bot = Bot(
 ```
 
 複数銘柄・先物を使う bot は `instruments` に別名をつけて並べ、別名ごとの比率を dict で返します
-(例: ETH 現物ロング + 先物ショートでファンディングを受け取る。実際の bot は `bots/btc_carry_breaker/bot.py`):
+(例: ETH 現物ロング + 先物ショートでファンディングを受け取る):
 
 ```python
 from tbf import Bot, Context, Decision, perp, spot
@@ -211,11 +211,11 @@ JPY 建てで `tbf/market/` に取り込みがないこと、Binance は地域�
 
 ```bash
 uv sync                                                     # 初回のみ (テスト用の pytest を入れる。本体は依存なし)
-python -m tbf.backtest --bot sma_cross --from 2025-01-01 --to 2025-07-01
-python -m tbf.backtest --bot sma_cross,rsi_reversion --days 180               # 同じ期間で並べて比較
-python -m tbf.backtest --bot sma_cross --param fast=20 --param slow=100        # パラメータ上書き
-python -m tbf.backtest --bot sma_cross --sweep fast=5,10,20 --sweep slow=50,100   # 総当たり
-python -m tbf.backtest --bot sma_cross --csv ./data.csv                        # 手持ちデータ (1 銘柄 bot のみ)
+python -m tbf.backtest --bot btc_vol_breakout --from 2025-01-01 --to 2025-07-01
+python -m tbf.backtest --bot btc_vol_breakout,btc_trend_funding_throttle --days 180   # 同じ期間で並べて比較
+python -m tbf.backtest --bot btc_vol_breakout --param entry_n=55 --param exit_n=20        # パラメータ上書き
+python -m tbf.backtest --bot btc_vol_breakout --sweep entry_n=20,40,55 --sweep exit_n=10,20   # 総当たり
+python -m tbf.backtest --bot btc_vol_breakout --csv ./data.csv                        # 手持ちデータ (1 銘柄 bot のみ)
 ```
 
 - 過去データは Binance (現物の足) と Hyperliquid (先物の足・ファンディング) の公開 API から取得し `data/` にキャッシュ。
@@ -234,12 +234,12 @@ python -m tbf.backtest --bot sma_cross --csv ./data.csv                        #
 ウォークフォワード検証は、どの時点でも **その先の答えを見ずに** 設定を選んだときの成績を出します。
 
 ```bash
-python -m tbf.backtest --bot sma_cross --days 200 \
-    --sweep fast=5,10,20 --sweep slow=50,100 \
-    --walk-forward 60:20 --objective sharpe
+python -m tbf.backtest --bot btc_vol_breakout --days 1000 \
+    --sweep entry_n=20,40,55 --sweep exit_n=10,20 \
+    --walk-forward 365:90 --objective sharpe
 ```
 
-1. 期間を「学習 60 日 + 検証 20 日」の窓に分け、20 日ずつずらす
+1. 期間を「学習 365 日 + 検証 90 日」の窓に分け、90 日ずつずらす
 2. 各窓で、学習期間に全組み合わせを試して `--objective` (`sharpe` / `return` / `calmar`) が最も良い設定を選ぶ
 3. 選んだ設定で続く検証期間を走らせ、検証期間の成績を資金を引き継いでつなぐ (OOS)
 
@@ -305,19 +305,6 @@ python -m tbf.arb report    # 集計
 
 設定は `arb.toml`、サーバー設置は `deploy/setup-server.sh`。詳細とセキュリティのチェックリストは [docs/arb.md](docs/arb.md)。
 
-## 薄い DEX プールの指値 (ペーパー)
-
-金トークンなどの薄いプールに、基準のプールから離して指値を置きっぱなしにしたら、ヒゲで刺さって儲かるかを、
-実際のスワップを見ながら記録します。チェーンを読むだけで売買はしません (秘密鍵不要)。
-
-```bash
-python -m tbf.wickladder check     # 設定確認
-python -m tbf.wickladder run       # 監視 (設定を書き換えると止めずに読み直す)
-python -m tbf.wickladder report    # 集計
-```
-
-設定は `wickladder.toml`、サーバーでの常駐は `deploy/services/wickladder.service` (main に入れば起動し、Grafana に出る)。詳細は [docs/wickladder.md](docs/wickladder.md)。
-
 ## Paradex の離した指値 + Binance のヘッジ (ペーパー)
 
 Paradex の無期限先物に Binance の値段から 5% 離した指値を置き、刺さったら Binance でヘッジして Paradex の指値で閉じます。
@@ -329,8 +316,20 @@ uv run python -m tbf.pdxgap run       # 動かす (状態は data/pdxgap/。再�
 uv run python -m tbf.pdxgap report    # 集計
 ```
 
-設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「検証」のページに出る)。
+設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「pdxgap」のページに出る)。
 手元でも上の `uv run` で同じものが動きます。詳細と live に残っていることは [docs/pdxgap.md](docs/pdxgap.md)。
+
+## ラップトークンの割安の見張り (ペーパー)
+
+ETH・BTC 系ラップトークンが DEX で一時的に安くなったのを買い、戻りで売ったとしたらどうなったかを、記録だけします (発注なし・鍵なし)。
+
+```bash
+uv run python -m tbf.lstdip once      # いまの割引を表示
+uv run python -m tbf.lstdip run       # 見張り続ける
+uv run python -m tbf.lstdip report    # 集計
+```
+
+設定は `lstdip.toml`、サーバーでの常駐は チェーンごとに `deploy/services/lstdip-*.service` の 3 つ (main に入れば起動する)。詳細は [docs/lstdip.md](docs/lstdip.md)。
 
 ## 開発
 

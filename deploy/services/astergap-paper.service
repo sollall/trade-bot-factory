@@ -1,0 +1,35 @@
+# Aster paper only. No credentials or exchange order endpoints.
+# tbf-metrics-port: 8797
+# tbf-precheck: -m tbf.astergap.bot config --config /opt/trade-bot-factory/astergap.toml
+[Unit]
+Description=trade-bot-factory Aster gap paper bot (5.0, 5.5 and 6.0 percent)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=8
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.astergap.bot run --dir /var/lib/trade-bot-astergap-paper --metrics-port 8797
+Restart=on-failure
+RestartSec=45
+TimeoutStopSec=45
+StateDirectory=trade-bot-astergap-paper
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

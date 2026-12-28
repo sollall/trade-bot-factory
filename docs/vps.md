@@ -94,6 +94,7 @@ sudo docker compose -f docker-compose.vps.yml up -d
 - bot の数字を読むトークン (`prometheus/secrets/`): `/etc/trade-bot/<mode>.env` の `ADMIN_TOKEN` から写します。
   `ADMIN_TOKEN` を変えたら、bot を再起動したあと `setup-bot-server.sh` を流してください (次の更新でも追従します)
 - アラートと設定 (`prometheus/*.yml`) の変更: Prometheus に合図を送って読み直させます (止めません)
+- ログ送り (`alloy/config.alloy`) の変更: 動いていれば Alloy を起動し直します
 - ダッシュボード (`grafana/dashboards/`): Grafana が自分で読み直します。新しい bot は、数字が出始めれば同じダッシュボードに並びます
 
 手元から:
@@ -102,17 +103,23 @@ sudo docker compose -f docker-compose.vps.yml up -d
 ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (admin / 上のパスワード)
 ```
 
-ダッシュボードは 4 ページあり、最初から入っています (フォルダ「trade-bot-factory」。右上の「ページ」から行き来できます)。数字が出るまで 1〜2 分かかります。
+ダッシュボードは最初から入っています (フォルダ「trade-bot-factory」)。まず「Bot 一覧」を開き、表の名前を押すと個別ページに移ります。
+どのページも右上のボタンで行き来できます。数字が出るまで 1〜2 分かかります。
 
 | ページ | 出るもの |
 |---|---|
-| trade-bot-factory サービス一覧 | cron と全常駐サービスの収集成否、系列数、収集時間、鍵の設定状況（対応サービスのみ） |
-| trade-bot-factory 本番 (live) | live の bot と、`mode = "live"` の okxlimit の指値。お金が動いているものだけ |
-| trade-bot-factory paper | paper の bot（monpump を含む）と、`mode = "paper"` の okxlimit の指値。パネルは本番と同じ |
-| trade-bot-factory 検証 (見るだけの道具) | 注文しない道具: wickladder・dexspike・pdxgap (paper) |
+| Bot 一覧 | 動いている bot (本番・paper・monpump・pdxgap・astergap・hlgap) の比較表とグラフ (リターン・ドローダウン)、常駐の道具の一覧。`mode` で本番だけに絞れる。本番と paper の金額は足さない |
+| Bot 個別 | bot 1 つの資産・ドローダウン・持ち高・約定の質・ログ。上の `mode` と `bot` で切り替える。新しい bot も自動で選べる |
+| monpump (paper) | 監視対象 (タグの日時・残り)、保有の明細 (建値・現在値・逆指値・含み損益)、資産、決済の成績、ログ |
+| Aster / Hyperliquid (paper) | astergap・hlgap の口座を切り替えて確認。各 1,000 USD、±5% の成績と両脚の保有、Aster の乖離率別比較 |
+| pdxgap (paper) | 仮想元本 1,000 USD、評価額、期間別リターン、最大 DD、入口指値までの距離と推移、持ち高、損益の集計状況 |
+| lstdip | チェーンごとの 3 つの bot (paper) の状態・保有・損益の比較とログ |
+| 監視の状態 | 数字の収集の成否、cron の所要時間と遅れ、動いている build、管理外の持ち高 |
 
-本番と paper のパネルは同じでなければなりません (テストが見ています)。直すときは `trade-bots.json` と `trade-bots-paper.json` の両方を直します。
-ページを分ける前のブックマーク (`/d/trade-bot-factory`) は、本番のページを開きます。
+一覧の「リターンの比較」は、選んだ期間の始まりを 0% にそろえます。始めた時期が違う bot は「記録の日数」と合わせて見てください。
+常駐の道具を足したときは、`<道具>.json` のページを作り、一覧の「常駐の道具」のリンク先と、全ページの右上のボタンに足します (テストが見ています)。
+ダッシュボードの `uid` は消さずに使い回します (`disableDeletion` なので、消すと古いページが Grafana に残る)。
+以前のブックマークは、`/d/trade-bot-factory` が一覧、`/d/trade-bot-factory-paper` が Bot 個別を開きます。
 Prometheus と Grafana のコンテナそのもの (`docker-compose.vps.yml` の版など) を変えたときだけは、手で `up -d` し直します
 (更新は、動いている Prometheus に読み直しの合図を送るだけで、コンテナを起動・作り直しはしません)。
 Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォールは SSH のみのままです。出先から見たいときは次の節。
@@ -122,7 +129,7 @@ Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォ�
 
 bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
 Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
-送るのは `trade-bot*`・`okxlimit`・`delistwatch`・`wickladder`・`dexspike`・`monpump-paper`・`pdxgap`・`arb-shadow` の unit だけです。
+送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`pdxgap`・`lstdip-*`・`arb-shadow` の unit だけです。
 
 1. 左のメニューの Explore → 上のデータソースを「Loki」にする
 2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)
@@ -200,7 +207,7 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
 
 ## 常駐の道具 (`deploy/services/`)
 
-bot (`bots/`) のほかに、ずっと動かしておく道具 (OKX DEX の指値 `okxlimit`、DEX の指値のペーパー運用 `wickladder` など) も、**main に入れるだけでサーバーで起動し、
+bot (`bots/`) のほかに、ずっと動かしておく道具 (Paradex の離した指値のペーパー運用 `pdxgap` など) も、**main に入れるだけでサーバーで起動し、
 Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/services/*.service` を全部入れて起動するためです。
 
 - 足す: `deploy/services/<名前>.service` を置く。消す: そのファイルを消す (次の更新で止めて外します)
@@ -210,6 +217,8 @@ Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/s
 - Grafana に出す: 道具が `127.0.0.1:<番号>/metrics` に数字を出し、unit の先頭に `# tbf-metrics-port: <番号>` と書く。
   それだけで Prometheus の見張り先に入ります (`job` と `service` のラベルが道具の名前になる)。止まれば `ServiceDown` のアラートが出ます。
   グラフは `deploy/monitoring/grafana/dashboards/` に、アラートは `prometheus/alerts.yml` に足す
+- 名前を変える・分ける: 新しい unit の先頭に `# tbf-replaces: <前の名前>` と書くと、サーバーの `/etc/trade-bot/<前の名前>.env` を写し、
+  前の名前が `SERVICES_OFF` にあれば新しいほうも動かしません。記録の引き継ぎは道具ごとに用意します (例: `lstdip-*`)
 - 入れ替える前のチェック: unit の先頭に `# tbf-precheck: <python の引数>` と書くと、通らない版では入れ替えません (動いているものは前の版のまま)
 - このサーバーでだけ動かさない: `sudo SERVICES_OFF="<名前> <名前>" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`
   (サーバーが覚えます。戻すときは `SERVICES_OFF=""`)
@@ -327,7 +336,8 @@ curl -X POST "http://127.0.0.1:8787/api/signals/alt_pump_follow?token=<SIGNAL_TO
 - 受け口は**貯めるだけ**で、売買はしません。bot が次に動く回 (高頻度 bot なら `interval` 秒以内。`alt_pump_follow` は 1 分以内) に `ctx.signals` で戦略へ渡します。
   渡すのは 1 回だけです。bot が止まっていた間の通知もまとめて渡るので、古いものは戦略の側で捨てます
   (`alt_pump_follow` は `watch_days` より古い通知では見張りを始めません)。
-- bot が扱わない銘柄の通知も記録は残ります (`"tradable": false`)。届いた通知は `GET /api/bots/<id>/signals` か、
+- bot が扱わない銘柄の通知も記録は残ります (`"tradable": false`)。`alt_pump_follow` は銘柄を絞らないのでいつも `true` で、
+  OKX の USDT 無期限に無い銘柄だったときは `skipped` に `unknown` が残ります。届いた通知は `GET /api/bots/<id>/signals` か、
   `sqlite3 /var/lib/trade-bot/paper.sqlite "SELECT * FROM signals ORDER BY id DESC LIMIT 20"` で見られます。
 - **トークン**: `/etc/trade-bot/<mode>.env` に `SIGNAL_TOKEN` を書くと、この受け口はそのトークン (か `ADMIN_TOKEN`) が無いと通りません。
   `SIGNAL_TOKEN` で通るのはこの受け口だけなので、アラートの送り元に渡すのはこちらにします
@@ -390,11 +400,14 @@ sudo -u tradebot sqlite3 /var/lib/trade-bot-live/bot.sqlite ".backup /var/lib/tr
 
 新しい unit に `# tbf-metrics-port: 番号` を書き、同じ番号の localhost で
 `/metrics` を公開します。Prometheus が付ける `up`・`scrape_samples_scraped`・
-`scrape_duration_seconds` でサービス一覧に自動追加されます。収集成功だけでは売買の正常性は分かりません。
+`scrape_duration_seconds` で「監視の状態」と「Bot 一覧」の道具の表に自動追加されます。収集成功だけでは売買の正常性は分かりません。
 
 売買成績を出せる場合は cron と同じ `mode` と一意の `bot` ラベルで
 `tbf_bot_errors_1h`（0 件でも必須）、`tbf_bot_running`、`tbf_bot_equity_usd`、
 `tbf_bot_return_ratio`、`tbf_bot_drawdown_ratio`（下落幅を正の比率で表す）を出します。
 建玉は `tbf_bot_position_qty` に `instrument` を付けます。
+pdxgap・monpump・astergap・hlgap はサービスのまま「Bot 一覧」の比較表に載せ、名前を押すとそれぞれの個別ページを開きます。
+astergap と hlgap の記録と比較条件は [Aster と Hyperliquid](astergap.md) にまとめています。
+pdxgap の期間別リターンと評価額の計算方法は [pdxgap の paper 口座](pdxgap.md#paper-の仮想元本と成績) を参照してください。
 monpump は直近 180 秒に poll が完了していれば稼働中とし、エラー件数は起動後の直近 1 時間分です。
 日次リターンは未取得のため空欄です。

@@ -55,6 +55,7 @@ def _apply_marks(md: MarketData, summary: list[dict]) -> None:
     for s in summary:
         if s.get("mark_price") and s.get("symbol"):
             md.marks[s["symbol"]] = float(s["mark_price"])
+            md.mark_times[s["symbol"]] = now_ms()
 
 
 def _wire(eng: Engine, md: MarketData, markets: list[str], symbols: list[str]) -> tuple[list[PdxConn], list[BnConn]]:

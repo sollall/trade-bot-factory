@@ -26,14 +26,23 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Callable
 
 from tbf.pdxgap import sbe
+from tbf.pdxgap.account import PaperAccount, open_pnl
 from tbf.pdxgap.book import ceil_to, floor_to
 from tbf.pdxgap.broker import Broker, Fill, HedgeFill
 from tbf.pdxgap.config import MARKET, Config
-from tbf.pdxgap.market import BUY, SELL, Counters, MarketData, MarketInfo, Scheduler, side_name
+from tbf.pdxgap.market import (
+    BUY,
+    SELL,
+    Counters,
+    MarketData,
+    MarketInfo,
+    Scheduler,
+    side_name,
+)
 
 ENTRY_BUY, ENTRY_SELL, EXIT = "entry_buy", "entry_sell", "exit"
 EXIT_AFTER_MS = 1000       # 最初の約定からこれだけ経ってから出口を置く (ヘッジが付くのを待つ)
@@ -107,6 +116,8 @@ class Totals:
 
 
 class Engine:
+    maker_venue = "paradex"
+
     def __init__(
         self, cfg: Config, md: MarketData, broker: Broker, sched: Scheduler,
         on_change: Callable[[], None] = lambda: None, on_episode: Callable[[dict], None] = lambda r: None,
@@ -120,6 +131,7 @@ class Engine:
         self.episodes: dict[str, Episode] = {}
         self.placed: dict[tuple[str, str], tuple[int, float, float]] = {}   # (銘柄, 役目) -> (向き, 値段, 数量) 置いているもの
         self.totals = Totals()
+        self.account = PaperAccount(sched.now) if self.maker_venue == "paradex" and cfg.mode == "paper" else None
         self.counters = Counters()
         self.outbox: list[dict] = []            # 閉じたが episodes.jsonl にまだ足していない取得
         self.written_ids: set[str] = set(written_ids or ())
@@ -238,6 +250,8 @@ class Engine:
 
     def _grid(self) -> None:
         g = self.sched.now
+        if self.account:
+            self.account.observe(self)
         self.sched.at(g + self.grid_ms, self._grid)
         full = self.entry_room() <= 0
         if full:
@@ -353,7 +367,7 @@ class Engine:
             ep.exit_qty += f.qty
         ep.max_usd = max(ep.max_usd, abs(ep.pdx_pos) * f.px)
         ep.n_fills += 1
-        row = {"t": f.t, "venue": "paradex", "role": f.role, "side": side_name(f.side), "qty": f.qty, "px": f.px,
+        row = {"t": f.t, "venue": self.maker_venue, "role": f.role, "side": side_name(f.side), "qty": f.qty, "px": f.px,
                "fee_rate": f.fee_rate, "ahead": f.ahead, "late": f.late}
         if len(ep.fills) < FILLS_KEEP:
             ep.fills.append(row)
@@ -445,6 +459,8 @@ class Engine:
 
     def _commit(self) -> None:
         """状態を書いてから、閉じた取得を episodes.jsonl に足す。足す前に落ちても、状態の outbox から次の起動で足し直す"""
+        if self.account:
+            self.account.observe(self)
         self.on_change()
         if not self.outbox:
             return
@@ -563,6 +579,7 @@ class Engine:
             self.broker.on_pdx_trade(d["m"], d["created"], d["side"], d["px"], d["sz"], d["type"], d.get("id"))
         elif tid == sbe.SUMMARY:
             self.md.marks[d["m"]] = d["mark"]
+            self.md.mark_times[d["m"]] = now
         elif tid == sbe.FUNDING:
             self.on_pdx_funding(d["m"], d["index"])
         return None
@@ -646,6 +663,9 @@ class Engine:
 
     # ---- 見るため
 
+    def account_mark(self, ep: Episode, now: int) -> float | None:
+        return open_pnl(self, ep, now)
+
     def unrealized(self, ep: Episode) -> float | None:
         """いまの値段で両方を閉じたとしたら (手数料と滑りは入れない)"""
         info = self.markets.get(ep.market)
@@ -664,10 +684,13 @@ class Engine:
             "totals": asdict(self.totals),
             "outbox": list(self.outbox),
             "seq": self._seq,
+            **({"paper_account": self.account.snapshot()} if self.account else {}),
         }
 
     def restore(self, data: dict) -> None:
         self.totals = Totals(**data.get("totals", {}))
+        if self.account:
+            self.account = PaperAccount(self.sched.now, data.get("paper_account"))
         self._seq = int(data.get("seq", 0))
         self.outbox = list(data.get("outbox", []))
         for m, raw in data.get("markets", {}).items():
