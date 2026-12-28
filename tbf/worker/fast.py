@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import traceback
 from dataclasses import dataclass, field
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from tbf.core.bot import Bot
 from tbf.core.portfolio import equity, liquidate_venue, liquidated_venues, settle_funding
@@ -44,6 +44,8 @@ class FastState:
     retry_at: int = 0
     # エラーの文面 -> 最後に知らせた時刻 (ms)
     notified: dict[str, int] = field(default_factory=dict)
+    # 持っているのに値段が取れない銘柄 (any_instrument の bot)。知らせるのは新しく取れなくなったときだけ
+    no_price: set[str] = field(default_factory=set)
 
 
 FastCache = dict[str, FastState]
@@ -65,43 +67,105 @@ async def fast_tick(bots: Sequence[Bot], rt: Runtime, cache: FastCache) -> int:
     if not bots:
         return 0
     errors = 0
-    by_venue = await fetch_prices(bots, rt)
+
+    async def failed(bot: Bot, e: Exception) -> None:
+        nonlocal errors
+        errors += 1
+        msg = f"{bot.id}: {type(e).__name__}: {e}"
+        if should_notify(cache.setdefault(bot.id, FastState()), msg, rt.now):
+            print(msg, traceback.format_exc())
+            await rt.store.add_event(bot.id, "error", msg, rt.now)
+            await rt.notifier.send(f":warning: error {msg}")
+
+    # any_instrument の bot は、いま関係のある銘柄だけに絞る。通知はここで読んだものだけを戦略へ渡す
+    # (価格を取ったあとに届いた通知まで渡すと、値段の無い銘柄 = 取引所に無い銘柄と見分けがつかない)
+    signals: dict[str, list[dict[str, Any]]] = {}
+    ready = []
     for bot in bots:
         try:
-            prices = {}
+            if bot.any_instrument:
+                signals[bot.id] = await rt.store.pending_signals(bot.id)
+                bot = await focus(bot, signals[bot.id], rt)
+            ready.append(bot)
+        except Exception as e:  # noqa: BLE001  1 つの bot の失敗で他を止めない
+            await failed(bot, e)
+    by_venue = await fetch_prices(ready, rt)
+    for bot in ready:
+        try:
+            prices, missing = {}, []
             for alias, inst in bot.instruments.items():
                 px = by_venue.get(inst.price_venue, {}).get(inst.price_symbol)
-                if not px or px <= 0:
+                if px and px > 0:
+                    prices[alias] = px
+                elif bot.any_instrument and alias != bot.primary:
+                    missing.append(alias)
+                else:
                     raise RuntimeError(f"no price for {inst}")
-                prices[alias] = px
-            await run_fast_bot(bot, prices, rt, cache)
+            if bot.any_instrument:
+                await fill_missing_prices(bot, prices, missing, rt, cache)
+                bot = bot.focused(prices)
+            await run_fast_bot(bot, prices, rt, cache, signals.get(bot.id))
         except Exception as e:  # noqa: BLE001  1 つの bot の失敗で他を止めない
-            errors += 1
-            msg = f"{bot.id}: {type(e).__name__}: {e}"
-            if should_notify(cache.setdefault(bot.id, FastState()), msg, rt.now):
-                print(msg, traceback.format_exc())
-                await rt.store.add_event(bot.id, "error", msg, rt.now)
-                await rt.notifier.send(f":warning: error {msg}")
+            await failed(bot, e)
     return errors
 
 
+async def focus(bot: Bot, signals: Sequence[dict[str, Any]], rt: Runtime) -> Bot:
+    """持っている・見張っている・通知が届いた銘柄だけにした bot"""
+    row = await rt.store.get(bot.id)
+    held = list(row.load_portfolio(bot).holdings) if row else []
+    watch = json.loads(row.strategy_state).get("watch", {}) if row else {}
+    return bot.focused([*held, *watch, *(s["symbol"] for s in signals)])
+
+
+async def fill_missing_prices(bot: Bot, prices: dict[str, float], missing: Sequence[str], rt: Runtime, cache: FastCache) -> None:
+    """値段が取れない銘柄のうち、持っているものは最後に分かった値段で埋める。
+    1 銘柄の上場廃止や取引停止で、ほかの銘柄の損切りまで止めないため。持っていない銘柄は無いものとして扱う"""
+    st = cache.setdefault(bot.id, FastState())
+    row = await rt.store.get(bot.id) if missing else None
+    held = row.load_portfolio(bot).holdings if row else {}
+    last = row.prices() if row else {}
+    stale = {a for a in missing if a in held}
+    for a in stale:
+        prices[a] = last.get(a) or held[a].avg_price
+    new, st.no_price = sorted(stale - st.no_price), stale
+    if new:
+        msg = f"{bot.id}: 持っている銘柄の値段が取れません (上場廃止・取引停止かもしれません)。最後の値段で続けます: {', '.join(new)}"
+        await rt.store.add_event(bot.id, "warn", msg, rt.now)
+        await rt.notifier.send(f":warning: {msg}")
+
+
 async def fetch_candle_data(
-    bot: Bot, last_funding: int, rt: Runtime
+    bot: Bot, last_funding: int, rt: Runtime, held: Sequence[str] = ()
 ) -> tuple[dict[str, list[Candle]], dict[str, list[FundingPoint]]]:
-    """戦略に渡す足とファンディング履歴を取る。口座には触らない (途中で落ちても何も変えない)"""
+    """戦略に渡す足とファンディング履歴を取る。口座には触らない (途中で落ちても何も変えない)。
+    any_instrument の bot: 主銘柄以外の失敗では止めない (その銘柄だけ空になる)。ファンディングは主銘柄と held だけ取る
+    (主銘柄は last_funding を進めるのに要る。進まないと、次に建てた銘柄に建てる前のぶんまで掛かる)"""
     now, tf = rt.now, TIMEFRAME_MS[bot.timeframe]
     funding = {}
     for alias, inst in bot.instruments.items():
-        if inst.is_perp:
+        if inst.is_perp and (bot.any_instrument is None or alias == bot.primary or alias in held):
             since = min(last_funding, now - max(bot.lookback * tf, FUNDING_WINDOW_MS))
-            funding[alias] = await rt.markets[inst.price_venue].funding(inst.price_symbol, since, now)
+            try:
+                funding[alias] = await rt.markets[inst.price_venue].funding(inst.price_symbol, since, now)
+            except Exception as e:  # noqa: BLE001
+                if bot.any_instrument is None or alias == bot.primary:
+                    raise
+                await rt.store.add_event(bot.id, "warn", f"{alias} のファンディングが取れないので、この回のぶんは入れずに進めます: {e}"[:300], now)
     bars = {}
     for alias, inst in bot.instruments.items():
-        bars[alias] = await rt.markets[inst.price_venue].recent(inst.price_symbol, bot.timeframe, bot.lookback, now)
+        try:
+            bars[alias] = await rt.markets[inst.price_venue].recent(inst.price_symbol, bot.timeframe, bot.lookback, now)
+        except Exception as e:  # noqa: BLE001
+            if bot.any_instrument is None or alias == bot.primary:
+                raise
+            print(f"{bot.id}: candles {alias} failed: {e}")
+            bars[alias] = []  # 「まだ足がそろっていない」と同じ扱い (少し待って取り直し、だめなら知らせて進む)
     return bars, funding
 
 
-async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: FastCache) -> None:
+async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: FastCache, signals: Optional[list] = None) -> None:
+    """signals を渡すと、その通知だけを戦略へ渡す (None なら、いま貯まっているもの)"""
     store, now = rt.store, rt.now
     row = await store.get_or_init(bot, now)
     pf = row.load_portfolio(bot)
@@ -134,6 +198,8 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
 
     # --- 足とファンディング (確定足が変わったときだけ取り直す) ---
     st = cache.setdefault(bot.id, FastState())
+    # 足がそろっていないと戦略を呼ばない銘柄。any_instrument の bot は主銘柄だけ (上場したての銘柄で全体を止めない)
+    need = [bot.primary] if bot.any_instrument else list(bot.instruments)
     tf = TIMEFRAME_MS[bot.timeframe]
     latest_closed = now // tf * tf - tf
     refresh_error: Optional[Exception] = None
@@ -141,7 +207,7 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
         if row.last_funding == 0:
             row.last_funding = now
         try:
-            bars, funding = await fetch_candle_data(bot, row.last_funding, rt)
+            bars, funding = await fetch_candle_data(bot, row.last_funding, rt, list(pf.holdings))
         except Exception as e:  # noqa: BLE001  古い足のまま続け、最後にエラーとして上げる
             refresh_error = e
             st.retry_at = now + REFRESH_RETRY_MS
@@ -167,16 +233,17 @@ async def run_fast_bot(bot: Bot, prices: dict[str, float], rt: Runtime, cache: F
             await store.claim_candle(bot.id, latest_closed)
             # equity 点は足 1 本に 1 点
             await save(bot, row, pf, prices, latest_closed, rt)
-            short = [a for a, cs in bars.items() if len(cs) < bot.lookback]
+            short = [a for a, cs in bars.items() if len(cs) < bot.lookback and a in need]
             if short:
                 await store.add_event(bot.id, "warn", f"not enough candles for {short}", now)
 
     # --- 戦略 (毎回) ---
-    ready = st.candle is not None and all(len(st.bars.get(a, [])) >= bot.lookback for a in bot.instruments)
+    ready = st.candle is not None and all(len(st.bars.get(a, [])) >= bot.lookback for a in need)
     if ready:
         before = row.strategy_state
         state = json.loads(before)
-        signals = await store.pending_signals(bot.id)
+        if signals is None:
+            signals = await store.pending_signals(bot.id)
         step = run_step(bot, now, st.bars, st.funding, pf, prices, state, rt.mode, signals=signals)  # type: ignore[arg-type]
         if signals:
             # 渡すのは 1 回だけ。このあとの発注が落ちても渡し直さない (同じ通知で何度も建てにいかない)

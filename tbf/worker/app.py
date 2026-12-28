@@ -189,7 +189,13 @@ class App:
             curve=[p for p in curve if p.time >= now - 30 * 86_400_000],
         )
 
+    async def _with_holdings(self, bot: Bot) -> Bot:
+        """any_instrument の bot は、持っている銘柄を instruments に入れる (ほかの bot はそのまま)"""
+        row = await self.store.get(bot.id) if bot.any_instrument else None
+        return bot.focused(row.load_portfolio(bot).holdings) if row else bot
+
     async def _prices(self, bot: Bot, now: int) -> dict[str, float]:
+        bot = await self._with_holdings(bot)
         by_venue = await fetch_prices([bot], self.runtime(now))
         return {a: by_venue.get(i.price_venue, {}).get(i.price_symbol, 0.0) for a, i in bot.instruments.items()}
 
@@ -215,7 +221,7 @@ class App:
         if not symbol:
             return _json({"error": "symbol が読めません (JSON の symbol か、DOGEUSDT のような銘柄を含む本文か、?symbol= で渡してください)"}, 400)
         await self.store.add_signal(bot.id, symbol, data, now)
-        return _json({"ok": True, "symbol": symbol, "tradable": symbol in bot.instruments})
+        return _json({"ok": True, "symbol": symbol, "tradable": bot.instrument(symbol) is not None})
 
     async def handle(
         self, method: str, url: str, headers: dict[str, str], now: Optional[int] = None, body: str = ""
@@ -299,6 +305,7 @@ class App:
                     {
                         "id": b.id,
                         "instruments": {a: str(i) for a, i in b.instruments.items()},
+                        "any_symbol": b.any_instrument is not None,
                         "status": s.row.status if s.row else "pending",
                         "equity": s.equity,
                         "metrics": s.metrics.to_dict(),
@@ -325,6 +332,7 @@ class App:
                         "id": bot.id,
                         "description": bot.description,
                         "instruments": {a: str(i) for a, i in bot.instruments.items()},
+                        "any_symbol": bot.any_instrument is not None,
                         "timeframe": bot.timeframe,
                         "leverage": bot.leverage,
                         "params": bot.params,
@@ -342,7 +350,7 @@ class App:
             if method == "POST" and action == "halt":
                 await self.store.get_or_init(bot, now)
                 flatten = (query.get("flatten") or [""])[0] == "true"
-                await halt(bot, "manual", flatten, await self._prices(bot, now), self.runtime(now))
+                await halt(await self._with_holdings(bot), "manual", flatten, await self._prices(bot, now), self.runtime(now))
                 return _json({"ok": True, "flatten": flatten})
             if method == "POST" and action == "resume":
                 row = await self.store.get(bot.id)

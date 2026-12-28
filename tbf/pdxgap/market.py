@@ -96,6 +96,7 @@ class MarketData:
     def __init__(self) -> None:
         self.books: dict[str, Book] = {}
         self.marks: dict[str, float] = {}
+        self.mark_times: dict[str, int] = {}  # Paradex マークの受信時刻 (ms)
         self.pdx_funding_index: dict[str, float] = {}
         # Paradex の約定のチャンネルを受けているか (購読が終わってから True。切れたら False = 欠損中)
         self.trades_ok: dict[str, bool] = {}

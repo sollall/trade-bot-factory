@@ -640,12 +640,29 @@ def test_gap_metrics_show_distance_from_binance_without_fills():
     assert 'dir="up"} 200.0' not in later and 'kind="last_trade"' not in later
 
 
+def test_order_distance_ignores_excluded_markets_and_exit_orders():
+    h = H(cfg(exclude=(M,)))
+    h.start()
+    h.trade(700, "BUY", 5000.0, 0.1)  # 除外した銘柄の極端な価格差は診断用に残る
+    text = metrics.render(h.eng, [], now=lambda: (T0 + 800) / 1000)
+    assert 'pdxgap_market_gap_max_bps{market="XYZ-USD-PERP",dir="up"} 490000.0' in text
+    assert "pdxgap_order_distance_bps{" not in text
+
+    h = H()
+    _filled(h)
+    h.bn(4000, 98.0)
+    h.book(4100, [(97.0, 5.0)], [(99.0, 1.0)])
+    now = h.at(5500)
+    assert EXIT in h.orders()
+    assert not h.eng.order_distances(now)
+
+
 def test_dashboard_and_alerts_use_existing_metrics():
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    d = json.loads((root / "deploy/monitoring/grafana/dashboards/trade-bots-research.json").read_text())
+    d = json.loads((root / "deploy/monitoring/grafana/dashboards/pdxgap.json").read_text())
     assert len({p["id"] for p in d["panels"]}) == len(d["panels"])
     exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
     exprs.append((root / "deploy/monitoring/prometheus/alerts.yml").read_text())
@@ -665,3 +682,134 @@ def test_service_uses_venv_python():
     # websockets は venv にしか入っていない (/usr/bin/python3 では import できない)
     assert "ExecStart=/opt/trade-bot-venv/bin/python -m tbf.pdxgap run" in unit
     assert "# tbf-metrics-port: 8792" in unit and "Environment=PDXGAP_METRICS_PORT=8792" in unit
+
+
+def _paper_metrics(h, dt, **feed):
+    stamp = (T0 + dt) / 1000
+    status = FeedStatus("paradex0", **{"connected": True, "last_msg": stamp, **feed})
+    return metrics.render(h.eng, [status], now=lambda: stamp)
+
+
+def test_paper_bot_adopts_legacy_positions_and_pnl_without_recounting(tmp_path):
+    store = StateStore(tmp_path / "state.json")
+    h = H()
+    _filled(h)
+    old = h.eng.snapshot()
+    old.pop("paper_account")
+    old["totals"].update(pnl=40.0, episodes=2, excluded_unknown=1)
+    store.save(old)
+    previous = H()
+    _filled(previous)
+    _close(previous)
+    store.append_episode({**previous.episodes[0], "id": "already-counted", "pnl": 40})
+    store.append_fill({"episode": "already-counted", "qty": 2})
+    before = [p.read_bytes() for p in (store.episodes_path, store.fills_path)]
+    resumed = H(store=store)
+    resumed.sched.now = T0 + 2500
+    resumed.eng.restore(store.load())
+    assert resumed.eng.totals.pnl == 40
+    assert resumed.eng.episodes[M].bn_pos == -3
+    assert resumed.eng.account.equity is None  # 再起動直後は気配待ち
+    resumed.eng.start(T0 + 2500)
+    resumed.eng.on_pdx_frame({"tid": sbe.SUMMARY, "m": M, "mark": 97}, T0 + 2600)
+    resumed.bn(2700, 96, bid=95.9, ask=96.1)
+    resumed.at(5000)
+    assert [p.read_bytes() for p in (store.episodes_path, store.fills_path)] == before
+    ep = resumed.eng.episodes[M]
+    expected = 3 * (97 - 95 + 95.9 - 96) - ep.fees
+    account = resumed.eng.account
+    assert account.capital == 1000 and account.equity == pytest.approx(1040 + expected)
+    text = _paper_metrics(resumed, 5100)
+    labels = '{mode="paper",bot="pdxgap"}'
+    assert f"tbf_bot_capital_usd{labels} 1000.0" in text
+    assert f"tbf_bot_equity_usd{labels} {account.equity}" in text
+    assert f"tbf_bot_return_ratio{labels} {account.equity / 1000 - 1}" in text
+    assert 'tbf_bot_info{mode="paper",bot="pdxgap",description=' in text
+    assert text.count('\ntbf_bot_position_qty{') == 1 and 'mode="live"' not in text
+    assert 'pdxgap_excluded_episodes_total 1' in text
+    _close(resumed)
+    assert len(read_episodes(store)) == 2
+    assert account.equity == pytest.approx(1040 + read_episodes(store)[-1]["pnl"])
+    assert account.unrealized == 0
+    assert "paper 口座" in build_report(store, now=(T0 + 13000) / 1000)
+
+
+def test_paper_drawdown_survives_restart_and_missing_marks_do_not_change_peak():
+    h = H()
+    _filled(h)
+    h.eng.on_pdx_frame({"tid": sbe.SUMMARY, "m": M, "mark": 99.0}, T0 + 2200)
+    h.at(5000)
+    account = h.eng.account
+    peak = account.equity
+    assert peak == account.peak and peak > 1000
+    h.eng.on_pdx_frame({"tid": sbe.SUMMARY, "m": M, "mark": 94.0}, T0 + 5200)
+    h.at(10000)
+    assert account.equity == pytest.approx(peak - 15)
+    assert account.max_dd == pytest.approx(15 / peak)
+    assert 'tbf_bot_drawdown_ratio{mode="paper",bot="pdxgap"}' in _paper_metrics(h, 10100)
+    h.at(15000)  # Binance の気配が古い
+    assert account.equity is None
+    text = _paper_metrics(h, 15100)
+    assert 'pdxgap_equity_available{mode="paper",bot="pdxgap"} 0' in text
+    for name in ("tbf_bot_equity_usd", "tbf_bot_drawdown_ratio", "tbf_bot_return_ratio", "pdxgap_open_pnl_usd"):
+        assert name not in text
+    h2 = H()
+    h2.sched.now = T0 + 16000
+    h2.eng.restore(h.eng.snapshot())
+    restored = h2.eng.account
+    assert restored.started_ms == account.started_ms and restored.peak == peak
+    assert restored.max_dd == account.max_dd and restored.equity is None
+    h2.eng.start(T0 + 16000)
+    h2.md.mark_times[M] = T0 - 121000
+    h2.bn(18000, 96)
+    h2.at(20000)
+    assert restored.equity is None  # Paradex のマークが古い
+    h2.eng.on_pdx_frame({"tid": sbe.SUMMARY, "m": M, "mark": 101}, T0 + 20200)
+    h2.at(25000)
+    assert restored.peak > peak and restored.max_dd == account.max_dd
+
+
+def test_paper_unknown_hedge_is_not_valued_even_with_current_prices():
+    h = H()
+    h.md.mark_times[M] = T0
+    _filled(h, bq=2.0)
+    h.at(6000)
+    assert h.eng.episodes[M].hedge_unknown_qty > 0
+    assert 'tbf_bot_equity_usd' not in _paper_metrics(h, 6000)
+    _close(h)
+    assert h.eng.account.equity == 1000 and h.eng.totals.excluded_unknown == 1
+
+
+def test_paper_feed_health_and_errors_are_not_hardcoded():
+    h = H()
+    h.start()
+    labels = '{mode="paper",bot="pdxgap"}'
+    h.eng.counters.add("rest_errors")
+    text = _paper_metrics(h, 600, decode_errors=2)
+    assert f"tbf_bot_running{labels} 1" in text and f"tbf_bot_errors_1h{labels} 3" in text
+    assert f"tbf_bot_running{labels} 0" in _paper_metrics(h, 700, connected=False, decode_errors=2)
+    assert f"tbf_bot_errors_1h{labels} 0" in _paper_metrics(h, 3600600, decode_errors=2)
+    assert 'tbf_bot_equity_usd' not in _paper_metrics(h, 3600600, decode_errors=2)
+
+
+def test_account_requires_all_positions_to_be_priced_and_ignores_bad_quotes():
+    from dataclasses import replace
+
+    h = H()
+    h.md.mark_times[M] = T0
+    _filled(h)
+    assert h.eng.account.equity is not None
+    other = replace(INFO, pdx="ABC-USD-PERP", bn="ABCUSDT")
+    h.eng.set_markets([INFO, other])
+    h.eng.episodes[other.pdx] = replace(h.eng.episodes[M], market=other.pdx)
+    h.md.marks[other.pdx] = 100
+    h.md.mark_times[other.pdx] = T0
+    h.md.set_bn_quote_raw(other.bn, T0 + 2100, '{"data":{}}')
+    h.at(5000)
+    assert h.eng.account.equity is None
+    text = _paper_metrics(h, 5100)
+    assert text.count('\npdxgap_unrealized_pnl_usd{') == 1
+    assert "tbf_bot_equity_usd" not in text
+    h.md.set_bn_quote(other.bn, T0 + 5300, 95.9, 100, 96.1, 100)
+    h.at(10000)
+    assert h.eng.account.equity == pytest.approx(1000 + 2 * h.eng.unrealized(h.eng.episodes[M]))

@@ -73,7 +73,7 @@ def unknown_instruments(rows: Sequence[Mapping[str, Any]], bots: Sequence[Bot]) 
         bot = by_id.get(r["bot_id"])
         if bot is None or not r.get("portfolio"):
             continue
-        lost = {a: q for a, q in open_positions(r).items() if a not in bot.instruments}
+        lost = {a: q for a, q in open_positions(r).items() if bot.instrument(a) is None}
         if lost:
             out[bot.id] = lost
     return out
@@ -148,15 +148,30 @@ def _signal_metrics(m: _Metrics, bots: Sequence[Bot], stats: Mapping[str, Mappin
         m.add(
             "tbf_signal_timestamp_seconds", "Recent signals (one series per signal)", int(row["time"]) / 1000,
             bot=bot.id, id=str(row["id"]), symbol=str(row["symbol"]), price=str(price)[:20],
-            tradable="yes" if row["symbol"] in bot.instruments else "no",
+            tradable="yes" if bot.instrument(row["symbol"]) else "no",
             delivered="yes" if row.get("consumed_at") else "no",
         )
 
 
-def _watch_metrics(m: _Metrics, bot_id: str, strategy_state: str) -> None:
+def watch_end(w: Mapping[str, Any], bar: Any, watch_days: Any) -> Optional[int]:
+    """見張りが (買わずに) 終わる時刻 ms。数え方は bots/alt_pump_follow の strategy と同じ:
+    点灯より後に始まった日足 (1 時間は大目に見る) を watch_days 本見終えた時。足が取れなくても watch_days + 2 日で終わる。
+    bar は最後に見た日足の始まり (state["bar"])"""
+    if not isinstance(watch_days, (int, float)):
+        return None
+    day, t = TIMEFRAME_MS["1d"], int(w["t"])
+    start = -(-(t - TIMEFRAME_MS["1h"]) // day) * day  # 最初に数える足の始まり
+    if isinstance(bar, (int, float)):
+        start = max(start, int(bar) + day)  # 次に数える足の始まり
+    return int(min(start + (watch_days - w.get("n", 0)) * day, t + (watch_days + 2) * day))
+
+
+def _watch_metrics(m: _Metrics, bot: Bot, strategy_state: str) -> None:
     """通知を受けて動く bot (alt_pump_follow) が strategy_state に残す、見張り中の銘柄と買わなかった理由。
     約束ごと: state["watch"] = {銘柄: {"t": 点灯の時刻 ms, "n": 見た足の本数}}、
-              state["skipped"] = [{"t": ms, "symbol": 銘柄, "why": 理由}, ...]。無い bot では何も出さない"""
+              state["skipped"] = [{"t": ms, "symbol": 銘柄, "why": 理由}, ...]。無い bot では何も出さない。
+    見張りの終わりは params の watch_days がある bot だけ出す"""
+    bot_id = bot.id
     try:
         state = json.loads(strategy_state or "{}")
     except ValueError:
@@ -171,6 +186,12 @@ def _watch_metrics(m: _Metrics, bot_id: str, strategy_state: str) -> None:
                     "tbf_bot_watch_started_timestamp_seconds", "Symbols being watched after a signal", w["t"] / 1000,
                     bot=bot_id, symbol=str(symbol), bars=str(w.get("n", 0)),
                 )
+                end = watch_end(w, state.get("bar"), bot.params.get("watch_days"))
+                if end is not None:
+                    m.add(
+                        "tbf_bot_watch_ends_timestamp_seconds", "When the watch ends if nothing is bought", end / 1000,
+                        bot=bot_id, symbol=str(symbol), bars=str(w.get("n", 0)),
+                    )
     skipped = state.get("skipped")
     if isinstance(skipped, list):
         seen = set()
@@ -211,6 +232,7 @@ def render_metrics(
 
     by_id = {r.bot_id: r for r in rows}
     for bot in bots:
+        m.add("tbf_bot_info", "Strategy description (Bot.description)", 1, bot=bot.id, description=bot.description)
         r = by_id.get(bot.id)
         m.add("tbf_bot_errors_1h", "Error events in the last hour", errors_1h.get(bot.id, 0), bot=bot.id)
         ex = (execution or {}).get(bot.id)
@@ -240,8 +262,8 @@ def render_metrics(
             m.add("tbf_bot_last_candle_timestamp_seconds", "Last candle the strategy evaluated", r.last_candle / 1000, bot=bot.id)
         for alias, pos in r.load_portfolio(bot).holdings.items():
             if pos.qty:
-                m.add("tbf_bot_position_qty", "Position size", pos.qty, bot=bot.id, instrument=str(bot.instruments.get(alias, alias)))
-        _watch_metrics(m, bot.id, r.strategy_state)
+                m.add("tbf_bot_position_qty", "Position size", pos.qty, bot=bot.id, instrument=str(bot.instrument(alias) or alias))
+        _watch_metrics(m, bot, r.strategy_state)
 
     _signal_metrics(m, bots, signal_stats or {}, signals)
 

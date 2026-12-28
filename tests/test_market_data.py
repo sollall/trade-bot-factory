@@ -28,6 +28,8 @@ from tbf.market.hyperliquid import HyperliquidMarket
 from tbf.registry import bot_ids, load_bot
 from tbf.worker.app import Settings
 
+import sample_bots
+
 H = TIMEFRAME_MS["1h"]
 NOW = 1_800_000_000_000 // H * H + 30_000  # 足が確定した 30 秒後
 
@@ -70,7 +72,7 @@ def test_every_bot_can_get_a_price_on_the_worker(bot_id):
 
 def test_build_refuses_a_bot_whose_price_venue_has_no_implementation():
     """国内業者で建てる bot が price_source を付け忘れたら、デプロイ前に落ちること"""
-    bot = load_bot("btc_carry_breaker")
+    bot = sample_bots.domestic_carry
     broken = bot.with_settings(instruments={**bot.instruments, "spot": spot("BTCUSDT", venue="gmo")})
     errors = build.price_errors(broken)
     assert len(errors) == 1 and "gmo" in errors[0] and "spot" in errors[0]
@@ -78,7 +80,7 @@ def test_build_refuses_a_bot_whose_price_venue_has_no_implementation():
 
 def test_build_refuses_a_price_venue_that_workers_cannot_reach():
     """TRA-81 の再発防止: Binance から価格を取る bot はデプロイできない"""
-    bot = load_bot("sma_cross")
+    bot = sample_bots.sma
     broken = bot.with_settings(
         instruments={"BTCUSDT": spot("BTCUSDT", price_source=("binance", "BTCUSDT"))}
     )
@@ -89,7 +91,7 @@ def test_build_refuses_a_price_venue_that_workers_cannot_reach():
 def test_build_refuses_a_timeframe_the_price_venue_does_not_have():
     """Coinbase に 30m・4h 足は無い。使おうとしたらデプロイ前に落ちること"""
     for missing in ("30m", "4h"):
-        errors = build.price_errors(load_bot("sma_cross").with_settings(timeframe=missing))
+        errors = build.price_errors(sample_bots.sma.with_settings(timeframe=missing))
         assert len(errors) == 1 and missing in errors[0] and "coinbase" in errors[0]
 
 

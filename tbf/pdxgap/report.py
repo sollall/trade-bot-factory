@@ -83,6 +83,16 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
             f"遅れて届いた約定: 指値が閉じたあと (時刻は効いていた間なので数えた) {t.get('late_fills', 0)} 件 {t.get('late_fill_usd', 0):,.2f} USD、"
             f"取得が閉じたあとの出口 (数えていない) {t.get('orphan_fills', 0)} 件 {t.get('orphan_fill_usd', 0):,.2f} USD"
         )
+    account = state.get("paper_account")
+    if account:
+        capital, equity = account["capital_usd"], account["equity_usd"]
+        summary = f"paper 口座 (保存時点、期間指定に関係なく累計): 元本 {capital:,.2f} USD"
+        if equity is None:
+            summary += "、評価額不明"
+        else:
+            summary += (f"、評価額 {equity:,.2f}、未決済 {account['unrealized_usd']:+,.2f}"
+                        f"、リターン {equity / capital - 1:+.2%}、DD {1 - equity / account['peak_equity_usd']:.2%}")
+        lines.append(summary + f"、計測開始後の最大 DD {account['max_drawdown_ratio']:.2%}")
     gaps = [g for g in read_jsonl(store.gaps_path) if g.get("to", 0) >= since_ms]
     if gaps:
         lines.append(

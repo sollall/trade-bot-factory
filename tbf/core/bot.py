@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Mapping, Optional, Union
+from typing import Any, Callable, Iterable, Mapping, Optional, Union
 
 from tbf.core.instrument import Fees, Instrument, spot
 from tbf.core.types import HOUR, TIMEFRAME_MS, Candle, Fill, FundingPoint, Mode, Position
@@ -197,6 +197,10 @@ class Bot:
     description: str = ""
     # 秒。指定すると「高頻度 bot」: 確定足ごとではなく、サーバー内のループで interval 秒ごとに戦略が呼ばれる (docs/vps.md)
     interval: Optional[float] = None
+    # 別名 -> 銘柄 を作る関数。指定すると、instruments に無い銘柄も扱える (通知で動く高頻度 bot 用)。
+    # 動かすときに見るのは、主銘柄と「いま関係のある銘柄」(持っている・state["watch"] にある・通知が届いた) だけ (tbf/worker/fast.py)。
+    # 価格が取れない銘柄は ctx.instruments / ctx.prices に入らない。instruments はバックテストの対象と、主銘柄 (先頭) を決めるのに使う
+    any_instrument: Optional[Callable[[str], Instrument]] = None
 
     def __post_init__(self) -> None:
         if not _ID_RE.match(self.id):
@@ -212,6 +216,8 @@ class Bot:
         if self.interval is not None and not (math.isfinite(self.interval) and self.interval >= 1):
             # 発注 ID が秒単位なので、同じ秒に 2 回動くと ID が重なる
             raise ValueError(f"{self.id}: interval must be >= 1 (秒)")
+        if self.any_instrument is not None and self.interval is None:
+            raise ValueError(f"{self.id}: any_instrument を使えるのは高頻度 bot (interval) だけです")
         insts = dict(self.instruments)
         if self.symbol:
             if insts:
@@ -234,6 +240,20 @@ class Bot:
     @property
     def venues(self) -> list[str]:
         return list(dict.fromkeys(i.venue for i in self.instruments.values()))
+
+    def instrument(self, alias: str) -> Optional[Instrument]:
+        """別名の銘柄。扱わない別名なら None"""
+        inst = self.instruments.get(alias)
+        if inst is None and self.any_instrument is not None:
+            inst = self.any_instrument(alias)
+        return inst
+
+    def focused(self, aliases: Iterable[str]) -> "Bot":
+        """instruments を主銘柄と aliases だけにした bot (any_instrument の bot 用。ほかの bot はそのまま)"""
+        if self.any_instrument is None:
+            return self
+        names = dict.fromkeys([self.primary, *aliases])
+        return self.with_settings(instruments={a: self.instrument(a) for a in names})
 
     def with_params(self, **overrides: Any) -> "Bot":
         return replace(self, params={**self.params, **overrides}, symbol=None)

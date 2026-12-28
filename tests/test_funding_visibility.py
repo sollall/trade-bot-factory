@@ -23,6 +23,8 @@ from tbf.registry import load_bot
 from tbf.worker.app import App, Settings
 from tbf.worker.db import SqliteDB
 
+import sample_bots
+
 ROOT = Path(tbf.__file__).resolve().parent.parent
 T0 = 1_767_225_600_000  # 2026-01-01
 
@@ -66,7 +68,7 @@ class FakeHL:
 
 
 class FakeSpot:
-    """現物の価格の取得元の代役 (btc_carry_breaker の現物レッグ用)。HL と同じ足を返す"""
+    """現物の価格の取得元の代役 (見本の現物レッグ用)。HL と同じ足を返す"""
 
     def __init__(self, hl):
         self.hl = hl
@@ -116,7 +118,19 @@ def orders(fills):
     return sorted((t, a, s) for t, a, s, _ in fills)
 
 
-# ---- 遮断器 (btc_carry_breaker): tests/test_carry_breaker.py と同じ人工データ ----
+# ---- 遮断器: 旧 btc_carry_breaker の遮断・復帰時刻をテスト用の見本で検証する ----
+
+
+def breaker_strategy(ctx):
+    apr = ctx.funding_apr("perp", 72)
+    if apr is not None:
+        if apr < -25:
+            ctx.state["breaker_open"] = True
+        elif apr >= -10:
+            ctx.state["breaker_open"] = False
+    if ctx.state.get("breaker_open"):
+        return {} if ctx.holding("perp").qty else None
+    return sample_bots.hedged_strategy(ctx)
 
 
 def breaker_data():
@@ -128,7 +142,8 @@ def breaker_data():
 
 async def test_breaker_trips_and_restores_at_the_same_hours_in_backtest_and_paper():
     bars, funding = breaker_data()
-    bt, paper, errors = await both(load_bot("btc_carry_breaker"), bars, funding, offset_ms=16)
+    bot = sample_bots.domestic_carry.with_settings(strategy=breaker_strategy)
+    bt, paper, errors = await both(bot, bars, funding, offset_ms=16)
     assert errors == []
     assert paper
     assert orders(bt) == orders(paper)
