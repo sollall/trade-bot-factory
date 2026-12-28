@@ -3,7 +3,7 @@
   "title": "価格差 bot (paper)",
   "description": "Paradex・Hyperliquid・Aster の ±5% の主口座を切り替えて表示します。仮想元本は各 1,000 USD、片側の指値上限は Paradex が 10,000 USD、他は 1,000 USD。証拠金・清算は未反映です。",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -160,6 +160,627 @@
   },
   "panels": [
     {
+      "id": 10,
+      "type": "table",
+      "title": "3 つの比較 (名前を押すと下の表示が切り替わる)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Binance との差を取る 3 つの paper 口座 (どれも ±5% の主口座)。割合は仮想元本に対するもの。評価を保留している間は資産・累計・DD が「—」。指値の片側上限が bot ごとに違うときは、金額はそのまま比べない",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (tbf_bot_errors_1h{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (tbf_bot_return_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} > 0))",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} > 0))",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "-max by (bot) (tbf_bot_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "H",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "-max by (bot) (gap_paper_max_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "I",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (gap_paper_orders{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "J",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (gap_paper_closed{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "K",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot) (gap_paper_realized_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "bot": 0,
+              "Value #B": 1,
+              "Value #C": 2,
+              "Value #D": 3,
+              "Value #E": 4,
+              "Value #F": 5,
+              "Value #G": 6,
+              "Value #H": 7,
+              "Value #I": 8,
+              "Value #J": 9,
+              "Value #K": 10,
+              "Value #A": 11
+            },
+            "renameByName": {
+              "Value #B": "状態",
+              "Value #C": "資産",
+              "Value #D": "累計",
+              "Value #E": "24 時間",
+              "Value #F": "7 日",
+              "Value #G": "DD (今)",
+              "Value #H": "最大 DD",
+              "Value #I": "指値",
+              "Value #J": "決済",
+              "Value #K": "実現損益",
+              "Value #A": "エラー (1 時間)"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bot"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pdxgap": {
+                        "text": "pdxgap (Paradex)",
+                        "index": 0
+                      },
+                      "astergap": {
+                        "text": "astergap (Aster)",
+                        "index": 1
+                      },
+                      "hlgap": {
+                        "text": "hlgap (Hyperliquid)",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "${__value.raw} を下に表示",
+                    "url": "${__url.path}?var-bot=${__value.raw}&${__url_time_range}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状態"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "異常",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "稼働中",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "資産"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "累計"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "24 時間"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "7 日"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "—",
+                        "color": "text"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "DD (今)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "最大 DD"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "指値"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "決済"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "実現損益"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "エラー (1 時間)"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      }
+    },
+    {
       "id": 63,
       "type": "stat",
       "title": "$bot · ±5% 口座 (USD)",
@@ -170,7 +791,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 6,
         "w": 6,
         "h": 4
       },
@@ -239,7 +860,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 0,
+        "y": 6,
         "w": 8,
         "h": 4
       },
@@ -323,7 +944,7 @@
       },
       "gridPos": {
         "x": 14,
-        "y": 0,
+        "y": 6,
         "w": 5,
         "h": 4
       },
@@ -385,7 +1006,7 @@
       },
       "gridPos": {
         "x": 19,
-        "y": 0,
+        "y": 6,
         "w": 5,
         "h": 4
       },
@@ -476,7 +1097,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 10,
         "w": 12,
         "h": 4
       },
@@ -611,7 +1232,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 10,
         "w": 12,
         "h": 4
       },
@@ -683,7 +1304,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 14,
         "w": 11,
         "h": 8
       },
@@ -898,7 +1519,7 @@
       },
       "gridPos": {
         "x": 11,
-        "y": 8,
+        "y": 14,
         "w": 13,
         "h": 8
       },
@@ -961,7 +1582,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 22,
         "w": 24,
         "h": 9
       },
@@ -1046,7 +1667,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 25,
+        "y": 31,
         "w": 12,
         "h": 8
       },
@@ -1111,7 +1732,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 25,
+        "y": 31,
         "w": 12,
         "h": 8
       },
@@ -1164,7 +1785,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 39,
         "w": 8,
         "h": 8
       },
@@ -1255,7 +1876,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 33,
+        "y": 39,
         "w": 8,
         "h": 8
       },
@@ -1346,7 +1967,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 33,
+        "y": 39,
         "w": 8,
         "h": 8
       },
