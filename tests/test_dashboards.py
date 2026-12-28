@@ -159,7 +159,7 @@ def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
 
 def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    for panel in _panels(GAP):
+    for panel in _panels(GAP)[1:]:  # 先頭は 3 つの比較表 (下のテスト)
         for target in panel["targets"]:
             expr = target["expr"]
             assert 'mode="paper",bot="$bot"' in expr and "or vector(0)" not in expr
@@ -209,3 +209,19 @@ def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
             expr = t["expr"]
             assert "gap_paper_order_distance_bps" in expr and "market_gap" not in expr
             assert "clamp_min(" in expr and "/ 100" in expr
+
+
+def test_gap_page_starts_with_a_comparison_of_the_three_bots():
+    # いちばん上は 3 つの bot の比較。どれも主口座 (±5%) を 1 行ずつ。名前を押すと、下の表示がその bot に切り替わる
+    src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
+    compare = GAP["panels"][0]
+    assert compare["type"] == "table" and compare["title"].startswith("3 つの比較") and compare["gridPos"]["y"] == 0
+    bots = {o["value"] for o in GAP["templating"]["list"][0]["options"]}
+    for t in compare["targets"]:
+        expr = t["expr"]
+        assert t["instant"] and "max by (bot) (" in expr and "$bot" not in expr and "gap_bp" not in expr
+        assert set(re.search(r'bot=~"([a-z|]+)"', expr)[1].split("|")) == bots
+        assert all(f'"{name}"' in src for name in re.findall(r"\bgap_paper_[a-z0-9_]+", expr))
+    name = next(o for o in compare["fieldConfig"]["overrides"] if o["matcher"]["options"] == "bot")
+    link, = next(p["value"] for p in name["properties"] if p["id"] == "links")
+    assert link["url"] == "${__url.path}?var-bot=${__value.raw}&${__url_time_range}"
