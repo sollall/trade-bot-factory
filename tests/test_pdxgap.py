@@ -633,6 +633,10 @@ def test_gap_metrics_show_distance_from_binance_without_fills():
     # 買い 95.00 まで最良買い 99 から 421 bps、売り 105.00 まで最良売り 101.5 から 345 bps
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="buy"} 421.05' in text
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="sell"} 344.83' in text
+    # 銘柄を選んでチャートにする用: Binance の基準・板の最良・置いている指値の値段
+    prices = {l.split('kind="')[1].split('"')[0]: float(l.rsplit(" ", 1)[1]) for l in text.splitlines() if l.startswith("gap_paper_price{")}
+    assert prices == {"ref": 100.0, "best_bid": 99.0, "best_ask": 101.5, "entry_buy": 95.0, "entry_sell": 105.0}
+    assert 'gap_paper_price{mode="paper",bot="pdxgap",symbol="XYZ",kind="ref"} 100' in text
     assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="buy"} 421.05' in text
     assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="sell"} 344.83' in text
     assert 'gap_paper_order_distance_bps{' not in _paper_metrics(h, 12000)  # 古い基準値

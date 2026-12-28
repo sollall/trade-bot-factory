@@ -165,4 +165,10 @@ def paper_bot_metrics(
         for mk, side, bps in distances if mk in ready
     ]
     out.metric("gap_paper_order_distance_bps", "Distance from same-side quote to entry order (bps)", "gauge", entries)
+    # 銘柄を選んでチャートにする用 (Grafana)。値段と、いま置いている指値の位置。銘柄の略称は上の距離と同じ
+    prices = [
+        ({**labels, "symbol": mk.removesuffix(suffix), "kind": kind}, price)
+        for mk, kind, price in eng.price_levels(now) if mk in ready
+    ]
+    out.metric("gap_paper_price", "Reference, best bid/ask and resting order prices (maker venue units)", "gauge", prices)
     return valid
