@@ -3,7 +3,7 @@
   "title": "監視の状態",
   "description": "サービスの応答・巡回・動いている版",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -57,19 +57,7 @@
     },
     {
       "type": "link",
-      "title": "pdxgap",
-      "url": "/d/trade-bot-factory-pdxgap",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "Aster / Hyperliquid",
+      "title": "価格差 bot",
       "url": "/d/trade-bot-factory-gap",
       "icon": "bolt",
       "keepTime": true,
@@ -77,7 +65,19 @@
       "targetBlank": false,
       "asDropdown": false,
       "tags": [],
-      "tooltip": ""
+      "tooltip": "pdxgap・hlgap・astergap の paper 口座と指値"
+    },
+    {
+      "type": "link",
+      "title": "Paradex 詳細",
+      "url": "/d/trade-bot-factory-pdxgap",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": "pdxgap の配信・約定・持ち高の詳細"
     },
     {
       "type": "link",

@@ -633,6 +633,9 @@ def test_gap_metrics_show_distance_from_binance_without_fills():
     # 買い 95.00 まで最良買い 99 から 421 bps、売り 105.00 まで最良売り 101.5 から 345 bps
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="buy"} 421.05' in text
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="sell"} 344.83' in text
+    assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="buy"} 421.05' in text
+    assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="sell"} 344.83' in text
+    assert 'gap_paper_order_distance_bps{' not in _paper_metrics(h, 12000)  # 古い基準値
     # 1 分たつと最大は窓から抜ける (格子で取り直した分だけ残る)
     h.bn(60_000, 100.0)
     h.at(70_000)
@@ -647,6 +650,7 @@ def test_order_distance_ignores_excluded_markets_and_exit_orders():
     text = metrics.render(h.eng, [], now=lambda: (T0 + 800) / 1000)
     assert 'pdxgap_market_gap_max_bps{market="XYZ-USD-PERP",dir="up"} 490000.0' in text
     assert "pdxgap_order_distance_bps{" not in text
+    assert "gap_paper_order_distance_bps{" not in text
 
     h = H()
     _filled(h)
@@ -655,6 +659,7 @@ def test_order_distance_ignores_excluded_markets_and_exit_orders():
     now = h.at(5500)
     assert EXIT in h.orders()
     assert not h.eng.order_distances(now)
+    assert "gap_paper_order_distance_bps{" not in _paper_metrics(h, 5500)
 
 
 def test_dashboard_and_alerts_use_existing_metrics():
@@ -727,6 +732,9 @@ def test_paper_bot_adopts_legacy_positions_and_pnl_without_recounting(tmp_path):
     assert 'tbf_bot_info{mode="paper",bot="pdxgap",description=' in text
     assert text.count('\ntbf_bot_position_qty{') == 1 and 'mode="live"' not in text
     assert 'pdxgap_excluded_episodes_total 1' in text
+    assert f"gap_paper_excluded{labels} 1" in text
+    assert f"gap_paper_realized_usd{labels} 40" in text
+    assert text.count("\ngap_paper_position_qty{") == 2
     _close(resumed)
     assert len(read_episodes(store)) == 2
     assert account.equity == pytest.approx(1040 + read_episodes(store)[-1]["pnl"])

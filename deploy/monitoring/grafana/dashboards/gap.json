@@ -1,9 +1,9 @@
 {
   "uid": "trade-bot-factory-gap",
-  "title": "Aster / Hyperliquid (paper)",
-  "description": "Binance 基準値から ±5% の口座を各市場 1 件ずつ集計。仮想元本と指値の片側上限は各 1,000 USD。証拠金と清算は未反映。",
+  "title": "価格差 bot (paper)",
+  "description": "Paradex・Hyperliquid・Aster の ±5% の主口座を切り替えて表示します。仮想元本は各 1,000 USD、片側の指値上限は Paradex が 10,000 USD、他は 1,000 USD。証拠金・清算は未反映です。",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -57,19 +57,7 @@
     },
     {
       "type": "link",
-      "title": "pdxgap",
-      "url": "/d/trade-bot-factory-pdxgap",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "Aster / Hyperliquid",
+      "title": "価格差 bot",
       "url": "/d/trade-bot-factory-gap",
       "icon": "bolt",
       "keepTime": true,
@@ -77,7 +65,19 @@
       "targetBlank": false,
       "asDropdown": false,
       "tags": [],
-      "tooltip": ""
+      "tooltip": "pdxgap・hlgap・astergap の paper 口座と指値"
+    },
+    {
+      "type": "link",
+      "title": "Paradex 詳細",
+      "url": "/d/trade-bot-factory-pdxgap",
+      "icon": "bolt",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": "pdxgap の配信・約定・持ち高の詳細"
     },
     {
       "type": "link",
@@ -108,27 +108,53 @@
     "list": [
       {
         "name": "bot",
-        "label": "市場",
+        "label": "bot",
         "type": "custom",
-        "query": "astergap,hlgap",
+        "query": "pdxgap,hlgap,astergap",
         "current": {
-          "text": "astergap",
-          "value": "astergap"
+          "text": "pdxgap",
+          "value": "pdxgap"
         },
         "options": [
           {
-            "text": "astergap",
-            "value": "astergap",
+            "text": "pdxgap",
+            "value": "pdxgap",
             "selected": true
           },
           {
             "text": "hlgap",
             "value": "hlgap",
             "selected": false
+          },
+          {
+            "text": "astergap",
+            "value": "astergap",
+            "selected": false
           }
         ],
         "multi": false,
         "includeAll": false
+      },
+      {
+        "name": "market",
+        "label": "指値の推移",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "query_result(sort(min by (symbol) (gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"})))",
+          "refId": "market"
+        },
+        "definition": "query_result(sort(min by (symbol) (gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"})))",
+        "regex": "/symbol=\"([^\"]+)\"/",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {}
       }
     ]
   },
@@ -136,7 +162,7 @@
     {
       "id": 63,
       "type": "stat",
-      "title": "±5% の paper 口座 (USD)",
+      "title": "$bot · ±5% 口座 (USD)",
       "description": "評価額は元本に通算実現損益と両脚の未決済損益を加えた値。比較用の元本で、証拠金や清算のシミュレーションは含まない。",
       "datasource": {
         "type": "prometheus",
@@ -196,7 +222,7 @@
       "fieldConfig": {
         "defaults": {
           "decimals": 2,
-          "unit": "currencyUSD",
+          "unit": "locale",
           "noValue": "—"
         },
         "overrides": []
@@ -271,7 +297,11 @@
         },
         "colorMode": "none",
         "textMode": "value_and_name",
-        "graphMode": "none"
+        "graphMode": "none",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 26
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -329,7 +359,11 @@
         },
         "colorMode": "none",
         "textMode": "value_and_name",
-        "graphMode": "none"
+        "graphMode": "none",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 26
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -372,7 +406,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_excluded\",mode=\"paper\",gap_bp=\"500\"}",
+          "expr": "gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "除外決済",
           "refId": "B",
           "instant": true,
@@ -387,7 +421,11 @@
         },
         "colorMode": "none",
         "textMode": "value_and_name",
-        "graphMode": "none"
+        "graphMode": "none",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 26
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -431,7 +469,7 @@
       "id": 67,
       "type": "stat",
       "title": "稼働と注文 · ±5%",
-      "description": "保有は両脚で 1 銘柄。決済件数は除外を含む。エラーは起動後の直近 1 時間の配信切断とヘッジ失敗。",
+      "description": "保有は両脚で 1 銘柄。決済件数には集計除外分を含みます。エラーは直近 1 時間の件数です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -449,7 +487,7 @@
             "uid": "prometheus"
           },
           "expr": "tbf_bot_running{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "稼働 (1 = 正常)",
+          "legendFormat": "稼働",
           "refId": "A",
           "instant": true,
           "range": false
@@ -459,7 +497,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_ready_markets\",mode=\"paper\",gap_bp=\"500\"}",
+          "expr": "gap_paper_ready_markets{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "価格有効",
           "refId": "B",
           "instant": true,
@@ -470,7 +508,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_orders\",mode=\"paper\",gap_bp=\"500\"}",
+          "expr": "gap_paper_orders{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "指値",
           "refId": "C",
           "instant": true,
@@ -481,7 +519,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_positions\",mode=\"paper\",gap_bp=\"500\"}",
+          "expr": "gap_paper_positions{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "保有",
           "refId": "D",
           "instant": true,
@@ -492,7 +530,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_closed\",mode=\"paper\",gap_bp=\"500\"}",
+          "expr": "gap_paper_closed{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "決済",
           "refId": "E",
           "instant": true,
@@ -516,7 +554,36 @@
           "noValue": "—",
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "稼働"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "要確認",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "正常",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -526,7 +593,11 @@
         },
         "colorMode": "none",
         "textMode": "value_and_name",
-        "graphMode": "none"
+        "graphMode": "none",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 26
+        }
       }
     },
     {
@@ -550,7 +621,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_realized_usdt\",mode=\"paper\",gap_bp=\"500\"}",
+          "expr": "gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "実現",
           "refId": "A",
           "instant": true,
@@ -595,7 +666,373 @@
         },
         "colorMode": "none",
         "textMode": "value_and_name",
-        "graphMode": "none"
+        "graphMode": "none",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 26
+        }
+      }
+    },
+    {
+      "id": 56,
+      "type": "table",
+      "title": "指値に近い順 · 上位6銘柄",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 11,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sort(clamp_min(bottomk(6, bottomk by (symbol) (1, min by (symbol, side) (gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"}))), 0) / 100)",
+          "format": "table",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "clamp_min(min by (symbol) (min_over_time(gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"}[30m])) and on (symbol) bottomk(6, bottomk by (symbol) (1, min by (symbol, side) (gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"}))), 0) / 100",
+          "format": "table",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "symbol": 0,
+              "side": 1,
+              "Value #A": 2,
+              "Value #B": 3
+            },
+            "renameByName": {
+              "symbol": "銘柄",
+              "side": "近い側",
+              "Value #A": "あと",
+              "Value #B": "30分最小"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "あと",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "noValue": "—",
+          "custom": {
+            "minWidth": 65,
+            "align": "right",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "銘柄"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "${__value.raw} の推移を表示",
+                    "url": "${__url.path}?var-bot=${bot}&var-market=${__value.raw}&${__url_time_range}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "近い側"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "buy": {
+                        "index": 0,
+                        "text": "↓ 買い",
+                        "color": "light-blue"
+                      },
+                      "sell": {
+                        "index": 1,
+                        "text": "↑ 売り",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "あと"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "orange",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 0.25
+                    },
+                    {
+                      "color": "light-blue",
+                      "value": 1
+                    },
+                    {
+                      "color": "text",
+                      "value": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "description": "入口指値がある銘柄を、同じ側の最良気配から指値までの距離で並べます。0% は気配が指値に到達または通過した状態で、約定とは限りません。30分最小は両側の観測値の最小です。銘柄名を押すと推移を切り替えます。",
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 57,
+      "type": "timeseries",
+      "title": "$market 指値まで",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 11,
+        "y": 8,
+        "w": 13,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "clamp_min(min(gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\",symbol=\"$market\"}), 0) / 100",
+          "format": "time_series",
+          "legendFormat": "距離",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 13,
+            "spanNulls": false,
+            "showPoints": "auto",
+            "drawStyle": "line",
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": []
+      },
+      "description": "各時点で買いと売りのうち指値に近い側を表示します。指値・気配がない時間は空白です。表の銘柄名または上部の選択欄で切り替えられます。",
+      "timeFrom": "30m",
+      "interval": "1m",
+      "maxDataPoints": 60,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 74,
+      "type": "status-history",
+      "title": "5分ごとの最短距離",
+      "description": "期間末の直近1時間で最も指値に近づいた6銘柄を固定し、各時刻までの5分間の観測最小値を表示します。オレンジは0.25%未満、黄は1%未満、青は2%未満、グレーは2%以上。観測なしは空白です。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 9
+      },
+      "timeFrom": "1h",
+      "interval": "5m",
+      "maxDataPoints": 12,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "clamp_min(min by (symbol) (min_over_time(gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"}[5m])) and on (symbol) bottomk(6, min by (symbol) (min_over_time(gap_paper_order_distance_bps{mode=\"paper\",bot=\"$bot\"}[1h] @ end()))), 0) / 100",
+          "format": "time_series",
+          "legendFormat": "{{symbol}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#FF9438",
+                "value": null
+              },
+              {
+                "color": "#F3CE6D",
+                "value": 0.25
+              },
+              {
+                "color": "#497EA6",
+                "value": 1
+              },
+              {
+                "color": "#414C5B",
+                "value": 2
+              }
+            ]
+          },
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 95
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "colWidth": 0.94,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       }
     },
     {
@@ -609,7 +1046,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 25,
         "w": 12,
         "h": 8
       },
@@ -674,7 +1111,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 8,
+        "y": 25,
         "w": 12,
         "h": 8
       },
@@ -720,14 +1157,14 @@
       "id": 71,
       "type": "timeseries",
       "title": "累計実現損益 (USD) · 乖離率別",
-      "description": "500 bp は 5%。Aster の 550 bp と 600 bp は別々に再現した比較条件。同じ流動性のため合算しない。Hyperliquid は 500 bp のみ。",
+      "description": "±5% は主口座。Aster では同じ配信で試した ±5.5%・±6% も表示します。比較用のため合算しません。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 33,
         "w": 8,
         "h": 8
       },
@@ -737,7 +1174,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_realized_usdt\",mode=\"paper\"}",
+          "expr": "{__name__=\"${bot}_realized_usdt\",mode=\"paper\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -756,7 +1193,44 @@
             "spanNulls": false
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "500 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±5%"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "550 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±5.5%"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "600 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±6%"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -774,14 +1248,14 @@
       "id": 72,
       "type": "timeseries",
       "title": "累計決済件数 · 乖離率別",
-      "description": "500 bp は 5%。Aster の 550 bp と 600 bp は別々に再現した比較条件。同じ流動性のため合算しない。Hyperliquid は 500 bp のみ。",
+      "description": "±5% は主口座。Aster では同じ配信で試した ±5.5%・±6% も表示します。比較用のため合算しません。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 8,
-        "y": 16,
+        "y": 33,
         "w": 8,
         "h": 8
       },
@@ -791,7 +1265,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_closed\",mode=\"paper\"}",
+          "expr": "{__name__=\"${bot}_closed\",mode=\"paper\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -810,7 +1284,44 @@
             "spanNulls": false
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "500 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±5%"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "550 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±5.5%"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "600 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±6%"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -828,14 +1339,14 @@
       "id": 73,
       "type": "timeseries",
       "title": "累計除外件数 · 乖離率別",
-      "description": "500 bp は 5%。Aster の 550 bp と 600 bp は別々に再現した比較条件。同じ流動性のため合算しない。Hyperliquid は 500 bp のみ。",
+      "description": "±5% は主口座。Aster では同じ配信で試した ±5.5%・±6% も表示します。比較用のため合算しません。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 16,
-        "y": 16,
+        "y": 33,
         "w": 8,
         "h": 8
       },
@@ -845,7 +1356,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_excluded\",mode=\"paper\"}",
+          "expr": "{__name__=\"${bot}_excluded\",mode=\"paper\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -864,7 +1375,44 @@
             "spanNulls": false
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "500 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±5%"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "550 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±5.5%"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "600 bp"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "±6%"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {

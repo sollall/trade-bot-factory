@@ -316,7 +316,7 @@ uv run python -m tbf.pdxgap run       # 動かす (状態は data/pdxgap/。再�
 uv run python -m tbf.pdxgap report    # 集計
 ```
 
-設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「pdxgap」のページに出る)。
+設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「価格差 bot (paper)」と「Paradex 詳細」に出る)。
 手元でも上の `uv run` で同じものが動きます。詳細と live に残っていることは [docs/pdxgap.md](docs/pdxgap.md)。
 
 ## ラップトークンの割安の見張り (ペーパー)
