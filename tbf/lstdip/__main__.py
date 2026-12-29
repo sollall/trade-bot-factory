@@ -25,6 +25,7 @@ import signal
 import threading
 import time
 import tomllib
+from collections import deque
 from pathlib import Path
 
 from tbf.http import UrllibHttp
@@ -38,6 +39,7 @@ from tbf.worker.notify import Notifier
 
 
 BACKFILL_SEC = 3600
+FAILED: dict[str, deque[float]] = {}  # チェーンごとの、読み取りに失敗した時刻 (/metrics 用)
 LAST_OK: dict[str, float] = {}  # チェーンごとの、最後に読めた時刻 (/metrics 用)
 
 
@@ -108,9 +110,12 @@ def loop(cfg: dict, name: str, db: str, stop: threading.Event) -> None:
             w.tick()
             store.poll(name, t0)
             LAST_OK[name] = t0
+            if not w.usd_fresh():  # ドル価格が古いまま。見張りは続くが、口座は止まっている
+                FAILED.setdefault(name, deque(maxlen=1000)).append(t0)
             fails = 0
         except RpcError as err:
             fails += 1
+            FAILED.setdefault(name, deque(maxlen=1000)).append(t0)
             store.poll(name, t0, str(err)[:200])
             if fails in (1, 10, 100):
                 log(f"{name}: 読み取り失敗 {fails} 回連続 {err}")
@@ -119,9 +124,13 @@ def loop(cfg: dict, name: str, db: str, stop: threading.Event) -> None:
 
 
 def serve_metrics(db: str, port: int, sizes: list[int]) -> None:
+    def errors() -> dict[str, int]:
+        since = time.time() - 3600
+        return {name: sum(t > since for t in list(ts)) for name, ts in list(FAILED.items())}
+
     async def main() -> None:
         store = Store(db)
-        async with await serve(port, lambda: metrics(store, LAST_OK, sizes)) as s:
+        async with await serve(port, lambda: metrics(store, LAST_OK, sizes, errors())) as s:
             await s.serve_forever()
 
     asyncio.run(main())

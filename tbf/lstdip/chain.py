@@ -190,7 +190,8 @@ class Chain:
         for _ in range(12):
             if abs(t - ts) <= tolerance:
                 return b
-            nb = max(1, b - round((t - ts) / sec) or b - 1)
+            # 直近だけ間隔が短いとき、古い日を探して Multicall の無い初期ブロックまで飛ばない。
+            nb = max(1, b // 2, b - round((t - ts) / sec))
             nt = self.read([], nb).ts
             if nb != b and nt != t:
                 sec = max((t - nt) / (b - nb), 0.01)

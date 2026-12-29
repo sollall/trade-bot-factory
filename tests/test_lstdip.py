@@ -1,14 +1,18 @@
 """割安の見張り (tbf/lstdip)。通信はしない"""
 
 import dataclasses
+import json
+import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from tbf.lstdip import engine as e
 from tbf.lstdip.__main__ import load
 from tbf.lstdip import fair
+from tbf.lstdip.account import Account, Sig
 from tbf.lstdip.chain import Chain, Route, RpcError, Snapshot, decode_multicall, encode_multicall
 from tbf.lstdip.report import metrics, report
 from tbf.lstdip.store import Store
@@ -176,6 +180,7 @@ def test_rpc_failure_keeps_state(world):
 def test_block_at_with_changed_block_time():
     class C(Chain):
         def read(self, quotes, block=None):  # 1000 番から 1 ブロック 0.2 秒、その前は 2 秒
+            assert block > 1  # 過去へ行き過ぎると Multicall がまだ無い
             return Snapshot(int(5000 + (block - 5000) * (0.2 if block >= 5000 else 2)), [])
 
     c = C("base", [])
@@ -267,6 +272,9 @@ def test_loop_keeps_watching_when_archive_is_down(tmp_path, monkeypatch):
     class W:
         routes = [ROUTE]
 
+        def usd_fresh(self):
+            return True
+
         def backfill(self, budget_sec):
             raise RpcError("archive down")
 
@@ -277,6 +285,20 @@ def test_loop_keeps_watching_when_archive_is_down(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "watcher_of", lambda *a: W())
     m.loop({"poll_interval_sec": 5, "bot": "lstdip-ethereum"}, "ethereum", str(tmp_path / "x.sqlite"), stop)
     assert ticks == [1]
+
+
+def test_slow_first_backfill_gets_several_days_before_the_deadline(monkeypatch):
+    import tbf.lstdip.watcher as module
+
+    ch, st = FakeChain(), Store(":memory:")
+    w = Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    clock = iter(range(30))
+    monkeypatch.setattr(module.time, "monotonic", lambda: next(clock))
+    assert w.backfill(budget_sec=7) == (7, False)
+    assert w.ref(ROUTE, D0) == 1.0
+    assert len(st.rows("SELECT DISTINCT day FROM filled")) == 7
+    assert w.backfill(budget_sec=7) == (7, False)
+    assert len(st.rows("SELECT ts FROM prices")) == 14  # 次回も同じ時刻を読んで回数だけ増やさない
 
 
 def test_backfill_reads_today_from_live_rpc():
@@ -626,6 +648,7 @@ def _old_records(path):
         st.run("INSERT INTO routes VALUES (?,?)", r.key, __import__("json").dumps(dataclasses.asdict(r)))
         st.run("INSERT INTO excluded VALUES (?,5000)", r.key)
         st.run("INSERT INTO status VALUES (?,1,1,1)", r.key)
+        st.run("INSERT INTO account(chain, started_ts, capital, peak, max_dd) VALUES (?,1,5000,5000,0)", r.chain)
         st.poll(r.chain, D0)
     return st
 
@@ -642,9 +665,9 @@ def test_split_bot_takes_over_only_its_own_chain(tmp_path):
     assert old.read_bytes() == before and [f.name for f in new.parent.iterdir()] == ["x.sqlite"]
     st = Store(new)
     tables = [x[0] for x in st.rows("SELECT name FROM sqlite_master WHERE type = 'table'")]
-    assert len(tables) == 10
+    assert len(tables) == 11
     for t in tables:
-        col = "chain" if t == "polls" else "route"
+        col = "chain" if t in ("polls", "account") else "route"
         assert [x[0].split(":")[0] for x in st.rows(f"SELECT {col} FROM {t}")] == ["base"], t
         assert alive.rows(f"SELECT COUNT(*) FROM {t}")[0][0] == 2  # 元は減らない
     assert "lstdip_trades_open{size=\"5000\"} 1" in metrics(st, {})
@@ -723,11 +746,339 @@ def test_dashboard_uses_metrics_that_exist(tmp_path):
 
     page = json.loads(Path("deploy/monitoring/grafana/dashboards/lstdip.json").read_text())
     names = {n for p in page["panels"] for t in p["targets"] for n in re.findall(r"\blstdip_[a-z_]+", t["expr"])}
-    text = metrics(_old_records(tmp_path / "x.sqlite"), {"base": 1.0})
-    assert len(names) == 7 and all(f"\n{n}{{" in text or f"\n{n} " in text for n in names), names
+    st = _old_records(tmp_path / "x.sqlite")
+    Account(st, "base", 5000).observe(1, {"ETH": 3000.0})
+    text = metrics(st, {"base": 1.0})
+    assert {"lstdip_account_closed_pnl_usd", "lstdip_account_closed_pnl_ex_move_usd", "lstdip_account_closed_pnl_at_trade_usd"} <= names
+    assert len(names) == 12 and all(f"\n{n}{{" in text or f"\n{n} " in text for n in names), names
 
 
 def test_metrics_show_zero_before_the_first_trade():
     text = metrics(Store(":memory:"), {}, [5000])
     for n in ("excluded_routes", "trades_open", "trades_closed", "pnl_usd", "spot_pnl_usd"):
         assert f'\nlstdip_{n}{{size="5000"}} 0' in text, n
+
+
+# ---- paper 口座 (Bot 一覧) ----
+GAS = 400_000 * 2e-9 * 3000
+
+
+def _bot(st, now, name, errors=None, ok=D0):
+    text = metrics(st, {"ethereum": ok}, [5000], errors or {}, now=now)
+    m = re.search(rf'^tbf_bot_{name}{{mode="paper",bot="lstdip-ethereum"[^}}]*}} (.+)$', text, re.M)
+    return float(m[1]) if m else None
+
+
+def _both(ch, w, sec, a, b):
+    ch.price[OTHER.pool] = b
+    step(ch, w, sec, a)
+
+
+def _mine(st):
+    return st.rows("SELECT * FROM trades WHERE account_cost IS NOT NULL")
+
+
+def test_account_orders_the_cheapest_at_the_signal_not_at_the_fill(world):
+    ch, st, w = world
+    step(ch, w, 12, 1.0)
+    assert _bot(st, D0, "equity_usd") == 5000 and _bot(st, D0, "position_qty") is None
+    _both(ch, w, 12, 0.95, 0.96)
+    _both(ch, w, 24, 0.96, 0.94)  # 後から見れば OTHER のほうが安いが、注文はもう出している
+    assert len(st.rows("SELECT * FROM trades")) == 2  # 見張りは両方とも記録する
+    (t,) = _mine(st)
+    assert t["route"] == ROUTE.key and t["account_cost"] == pytest.approx(5)
+    assert _bot(st, D0, "equity_usd") is None  # 買った直後は、まだ売値を読んでいない
+    assert _bot(st, D0, "position_qty") == pytest.approx(t["got"])
+    _both(ch, w, 12, 1.0, 1.0)
+    _both(ch, w, 24, 1.0, 1.0)
+    # 売り買い 2 回と、両替 2 回のガス代
+    assert _bot(st, D0, "equity_usd") == pytest.approx(5000 / 0.96 - 5 - 4 * GAS)
+    assert _bot(st, D0, "position_qty") is None
+    assert "決済 1 回" in report(st, [5000]).splitlines()[2]
+
+
+def test_account_separates_market_move_and_spread_after_costs(world):
+    ch, st, w = world
+    msgs = []
+    w.say = msgs.append
+    step(ch, w, 12, 0.96)
+    step(ch, w, 36, 0.96)
+    w.usd["ETH"] = 1500
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    # 売り時のガス代のドル換算も半分。値動きなしの数字でも、払ったガス代は同じ。
+    net = 2500 / 0.96 - 5000 - 5 - 3 * GAS
+    fixed = 5000 / 0.96 - 5000 - 5 - 3 * GAS
+    text = metrics(st, {"ethereum": ch.ts}, now=ch.ts)
+    for suffix, expected in [("", net), ("_ex_move", fixed)]:
+        line = next(line for line in text.splitlines() if line.startswith(f"lstdip_account_closed_pnl{suffix}_usd{{"))
+        assert float(line.split()[-1]) == pytest.approx(expected)
+    assert _bot(st, ch.ts, "equity_usd") == pytest.approx(5000 + net)
+    r = report(st, [5000])
+    assert f"決済 1 回 {net:+.2f} ドル (負け 1 回)" in r and f"値動きを除くと {fixed:+.2f}" in r
+    assert "口座の予約 1 回、購入 1 回" in r and "中央値 36 秒" in r
+    assert f"値動き・両替込み {net:+.1f}" in msgs[-1]
+
+
+def test_account_records_trade_time_quotes_without_changing_cash_flow(world, monkeypatch):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    # 口座の通常のドル価格は 3000 のまま。検算には売買時の 2 つの価格を使う。
+    price = 2700.0
+
+    def quote(at):
+        # 最新値は売買より未来。ブロックを指定して取り直すまで使えない。
+        if at is None:
+            return ch.ts + 12, {"ETH": 9000}
+        return at, {"ETH": price}
+
+    monkeypatch.setattr(w, "_quote_usd", quote)
+    step(ch, w, 24, 0.96)
+    price = 3600.0
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    (t,) = _mine(st)
+    assert t["fx_open_ts"] == t["open_ts"] and t["fx_close_ts"] == t["close_ts"]
+    assert (t["fx_open_usd"], t["fx_close_usd"]) == (2700, 3600)
+    assert t["usd"] == t["usd_now"] == 3000
+    assert _bot(st, ch.ts, "equity_usd") == pytest.approx(5000 / 0.96 - 5 - 4 * GAS)
+    mark = t["sold"] * 3600 - t["paid"] * 2700 - 5 - 2 * (0.9 + 1.2) * GAS
+    text = metrics(st, {"ethereum": ch.ts}, now=ch.ts)
+    line = next(line for line in text.splitlines() if line.startswith("lstdip_account_closed_pnl_at_trade_usd{"))
+    assert float(line.split()[-1]) == pytest.approx(mark)
+    assert f"売買時のドル価格で再評価すると {mark:+.2f}" in report(st, [5000])
+
+
+def test_missing_trade_quote_does_not_erase_a_fill_or_count_as_zero(world, monkeypatch):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+
+    def unavailable(at):
+        raise RpcError("down")
+
+    with monkeypatch.context() as m:
+        m.setattr(w, "_quote_usd", unavailable)
+        step(ch, w, 24, 0.96)
+    step(ch, w, 12, 1.0)
+    step(ch, w, 24, 1.0)
+    (t,) = _mine(st)
+    assert t["close_ts"] and t["fx_open_usd"] is None and t["fx_close_usd"] == 3000
+    assert _bot(st, ch.ts, "equity_usd") > 5000
+    text = metrics(st, {"ethereum": ch.ts}, now=ch.ts)
+    assert "lstdip_account_closed_pnl_at_trade_usd{" not in text and "lstdip_account_closed_pnl_usd{" in text
+    assert "価格欠損のため不明" in report(st, [5000])
+
+
+def test_account_missed_order_does_not_become_another_pool(world):
+    ch, st, w = world
+    _both(ch, w, 12, 0.95, 0.96)
+    _both(ch, w, 24, 1.0, 0.96)  # 注文した ROUTE は戻ってしまい、買えなかった
+    assert len(st.rows("SELECT * FROM trades")) == 1 and not _mine(st)
+    assert w.account.order is None
+
+
+def test_account_cannot_spend_money_it_gets_later(world):
+    ch, st, w = world
+    _both(ch, w, 12, 0.96, 1.0)
+    _both(ch, w, 24, 0.96, 1.0)
+    ch.sell = {ROUTE.pool: 1.0, OTHER.pool: 1.0}
+    _both(ch, w, 12, 0.96, 0.95)  # 保有中に OTHER の合図
+    _both(ch, w, 24, 0.96, 0.95)  # 売れたのと同じ回に、見張りは OTHER を買う
+    assert st.rows("SELECT close_ts FROM trades")[0]["close_ts"] and len(st.rows("SELECT * FROM trades")) == 2
+    assert [x["route"] for x in _mine(st)] == [ROUTE.key]
+
+
+def test_account_pays_only_eth_or_wbtc():
+    ch, st = FakeChain(), Store(":memory:")
+    a = Account(st, ch.name, 5000)
+    a.observe(D0, {"ETH": 3000.0})
+    sig = lambda i, d, **kw: Sig(i, dataclasses.replace(ROUTE, **kw), 5000, 1, 1, 1, d)  # noqa: E731
+    got = a.candidates([sig(1, 0.05, quote="rETH"), sig(2, 0.019), sig(3, 0.03), sig(4, 0.04)])
+    assert [x.id for x in got] == [4, 3]
+
+
+def test_account_does_not_order_a_pool_it_could_not_buy():
+    ch, st = FakeChain(), Store(":memory:")
+    thin = dataclasses.replace(ROUTE, asset_addr="0x" + "99" * 20)  # 売り先が自分のプールだけの別の組
+    w = Watcher(ch, ch, [thin, OTHER], st, [5000], 400_000, 1.0, say=lambda m: None)
+    w.backfill()
+    w._check = (lambda real: lambda r, *a: ("thin", None, 1.0, 1.0) if r.key == thin.key else real(r, *a))(w._check)
+    _both(ch, w, 12, 0.90, 0.96)  # 一番安いのは、出口が薄くて買えない
+    _both(ch, w, 24, 0.90, 0.96)
+    assert [x["route"] for x in _mine(st)] == [OTHER.key]
+
+
+def test_account_check_failure_does_not_stop_the_watch(world):
+    ch, st, w = world
+    real, w._check = w._check, lambda *a: (_ for _ in ()).throw(RpcError("down"))
+    step(ch, w, 12, 0.96)
+    w._check = real
+    step(ch, w, 24, 0.96)
+    assert len(st.rows("SELECT * FROM trades")) == 1 and not _mine(st)
+
+
+def test_stale_dollar_at_fill_cancels_only_the_paper_order(world, monkeypatch):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    assert w.account.order
+    w.usd_at -= 901
+    monkeypatch.setattr(w, "_update_usd", lambda block: (_ for _ in ()).throw(RpcError("down")))
+    step(ch, w, 24, 0.96)
+    assert not _mine(st) and w.account.order is None
+    (sig,) = st.rows("SELECT * FROM signals")
+    assert sig["result"] == "open" and sig["account_result"] == "stale_usd"
+    assert len(st.rows("SELECT * FROM trades")) == 1
+
+
+def test_restart_marks_pending_account_order_lost(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    assert w.account.order
+    w = Watcher(ch, ch, [ROUTE, OTHER], st, [5000], 400_000, 1.0, say=lambda m: None)
+    step(ch, w, 24, 1.0)
+    (sig,) = st.rows("SELECT * FROM signals")
+    assert sig["account_result"] == sig["result"] == "lost"
+    assert not _mine(st) and "停止で不明 1 件" in report(st, [5000])
+
+
+def test_account_waits_for_a_fresh_dollar_price(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    step(ch, w, 24, 0.96)
+    step(ch, w, 12, 1.0)
+    assert _bot(st, D0, "equity_usd") > 5000
+
+    def down(block):
+        raise RpcError("down")
+
+    good = w._update_usd
+    w._update_usd = down
+    w.usd_at -= 1000
+    step(ch, w, 12, 1.0)
+    assert _bot(st, D0, "equity_usd") is None and not w.usd_fresh()
+    step(ch, w, 24, 1.0)
+    (t,) = _mine(st)
+    assert t["close_ts"] and _bot(st, D0, "equity_usd") is None  # 売れたが、いくらになったかはまだ分からない
+    assert "ドル換算待ち 1 件" in report(st, [5000])
+    assert "lstdip_account_closed_pnl_usd{" not in metrics(st, {"ethereum": ch.ts}, now=ch.ts)
+    step(ch, w, 12, 0.96)
+    assert w.account.order is None  # 新しくは買わない
+    w._update_usd, w.usd, w.usd_at = good, {"ETH": 1500.0, "BTC": 1.0}, time.time()
+    step(ch, w, 12, 1.0)
+    assert _bot(st, D0, "equity_usd") == pytest.approx(2500 / 0.96 - 5 - 4 * GAS)
+
+
+def test_account_restarts_when_the_size_changes(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    step(ch, w, 24, 0.96)
+    w = Watcher(ch, ch, [ROUTE, OTHER], st, [20000], 400_000, 1.0, say=lambda m: None)
+    step(ch, w, 12, 1.0)
+    assert _bot(st, D0, "capital_usd") == 5000  # 持っている間は前の口座のまま
+    step(ch, w, 24, 1.0)
+    assert _bot(st, D0, "capital_usd") == _bot(st, D0, "equity_usd") == 20000
+
+
+def test_account_row_exists_before_the_first_read():
+    ch, st = FakeChain(), Store(":memory:")
+    Watcher(ch, ch, [ROUTE], st, [5000], 400_000, 1.0, say=lambda m: None)
+    assert _bot(st, D0, "running") is None and _bot(st, D0, "equity_usd") is None
+    assert _bot(st, D0 + 301, "running") == 0  # 初期化の猶予を過ぎても読めなければ停止
+    assert _bot(st, D0, "errors_1h") == 0 and "None" not in metrics(st, {"ethereum": D0}, now=D0)
+
+
+def test_account_skips_signals_while_holding(world):
+    ch, st, w = world
+    _both(ch, w, 12, 0.96, 1.0)
+    _both(ch, w, 24, 0.96, 1.0)
+    ch.sell = {ROUTE.pool: 0.96, OTHER.pool: 0.96}
+    _both(ch, w, 200, 0.96, 0.95)
+    _both(ch, w, 24, 0.96, 0.95)
+    assert len(st.rows("SELECT * FROM trades")) == 2
+    assert [x["route"] for x in st.rows("SELECT * FROM trades WHERE account_cost IS NOT NULL")] == [ROUTE.key]
+
+
+def test_account_follows_eth_price_and_remembers_drawdown_after_restart(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    step(ch, w, 24, 0.96)
+    w.usd["ETH"] = 1500  # 持っている間に ETH が半分になった
+    step(ch, w, 12, 0.96)
+    low = _bot(st, D0, "equity_usd")
+    assert low == pytest.approx(2500 - 5 - 4 * GAS) and _bot(st, D0, "drawdown_ratio") == pytest.approx(1 - low / 5000)
+    w = Watcher(ch, ch, [ROUTE, OTHER], st, [5000], 400_000, 1.0, say=lambda m: None)
+    step(ch, w, 12, 0.96)
+    (a,) = st.rows("SELECT * FROM account")
+    assert a["max_dd"] == pytest.approx(1 - low / 5000) and a["equity"] > 4900 and a["started_ts"] < a["updated_ts"]
+
+
+def test_account_counts_a_dead_pool_as_loss_only_after_the_deadline(world):
+    ch, st, w = world
+    step(ch, w, 12, 0.96)
+    step(ch, w, 24, 0.96)
+    ch.sell = {ROUTE.pool: None, OTHER.pool: None}
+    ch.price[OTHER.pool] = None
+    step(ch, w, 12, None)
+    assert _bot(st, D0, "equity_usd") is None and st.rows("SELECT max_dd FROM account")[0]["max_dd"] < 0.01
+    ch.ts += int(R.max_hold_sec)
+    w.backfill()
+    step(ch, w, 0, None)
+    assert st.rows("SELECT max_dd FROM account")[0]["max_dd"] < 0.01  # 期限の時に 1 回読めなかっただけでは決めない
+    step(ch, w, 3600, None)
+    assert _bot(st, ch.ts, "equity_usd", ok=ch.ts) == pytest.approx(-5 - 4 * GAS)
+
+
+def test_account_stops_showing_value_when_reads_stop(world):
+    ch, st, w = world
+    step(ch, w, 12, 1.0)
+    assert _bot(st, D0 + 300, "running") == 1 and _bot(st, D0 + 301, "running") == 0
+    assert _bot(st, D0 + 301, "equity_usd") is None and _bot(st, D0, "errors_1h", {"ethereum": 3}) == 3
+
+
+def test_lstdip_is_listed_once_on_the_overview():
+    d = json.loads(Path("deploy/monitoring/grafana/dashboards/overview.json").read_text())
+    p = {x["id"]: x for x in d["panels"]}
+    assert '"page", "trade-bot-factory-lstdip", "bot", "lstdip-.+")' in p[10]["targets"][0]["expr"]
+    assert all('service!~"lstdip-.+"' in t["expr"] for t in p[13]["targets"])
+
+
+@pytest.mark.parametrize("offset", [-2, 3])
+def test_l2_replay_refreshes_usd_and_rates_using_only_known_blocks(offset):
+    class Ethereum(FakeChain):
+        def block_at(self, ts, tolerance, near=None):
+            return int(ts // 12) + offset
+
+        def read(self, quotes, block=None):
+            if not quotes:
+                return Snapshot(block * 12, [])
+            usd_blocks.append(block)
+            return Snapshot(block * 12, [3000 if block * 12 < D0 + 300 else 1500, 900])
+
+        def call_many(self, calls, block=None):
+            rate_blocks.append(block)
+            return super().call_many(calls, block)
+
+    ch, eth, st = FakeChain(), Ethereum(), Store(":memory:")
+    usd_blocks, rate_blocks = [], []
+    ch.name = "base"
+    w = Watcher(ch, eth, [dataclasses.replace(ROUTE, chain="base")], st, [5000], 400_000, 1.0, say=lambda m: None)
+    w.backfill(D0)
+    w.tick(D0 + 5)
+    eth.rate = 1.1
+    w.tick(D0 + 304)
+    assert w.usd["ETH"] == 3000 and w.rates["RETH"] == 1
+    w.tick(D0 + 305)
+    assert w.usd["ETH"] == 1500 and w.rates["RETH"] == pytest.approx(1.1)
+    assert usd_blocks == rate_blocks == [D0 // 12, (D0 + 300) // 12]
+
+
+def test_replay_expires_stale_prices_using_block_time(world, monkeypatch):
+    ch, st, w = world
+    w.tick(D0)
+    assert w.usd_fresh() and w.rates
+    monkeypatch.setattr(w, "_update_usd", lambda block: (_ for _ in ()).throw(RpcError("down")))
+    ch.rate = None
+    w.tick(D0 + 901)
+    assert not w.usd_fresh() and w.rates
+    w.tick(D0 + 3601)
+    assert not w.rates

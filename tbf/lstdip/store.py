@@ -23,14 +23,26 @@ CREATE TABLE IF NOT EXISTS sizes(route TEXT, size INTEGER, day INTEGER, loss REA
 CREATE TABLE IF NOT EXISTS routes(route TEXT PRIMARY KEY, body TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS excluded(route TEXT, size INTEGER, PRIMARY KEY(route, size)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS status(route TEXT PRIMARY KEY, ts INTEGER, has_ref INTEGER, has_quote INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS account(chain TEXT PRIMARY KEY, started_ts INTEGER, capital REAL, peak REAL, max_dd REAL, equity REAL, updated_ts INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS polls(chain TEXT, hour INTEGER, ok INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, last_error TEXT, PRIMARY KEY(chain, hour)) WITHOUT ROWID;
 """
 
 # 後から足した列。すでにある DB には起動時に足す (消さない・名前を変えない)
 # rules: 売買の決まりの版 (空 = 2026-12-25 までの、買ったプールだけで売る決まり)
 # sold_pool: 売ったプール / own_out: 買ったプールで売った場合の量 / fair: 買った時の発行元の価値
+# account_cost: paper 口座が取った売買だけに入る、両替の費用 (tbf/lstdip/account.py)
 # spot_pnl_usd: ETH・BTC の値動きも入れた損益 / usd_now: 最後に見たドル価格
-ADDED = {"trades": {"rules": "INTEGER", "sold_pool": "TEXT", "own_out": "REAL", "fair": "REAL", "spot_pnl_usd": "REAL", "usd_now": "REAL"}}
+# account_result: 口座が選んだ合図だけに入る。予約中は pending、結果は open・missed・stale_usd など
+ADDED = {
+    "signals": {"account_result": "TEXT"},
+    "trades": {
+        "rules": "INTEGER", "sold_pool": "TEXT", "own_out": "REAL", "fair": "REAL",
+        "spot_pnl_usd": "REAL", "usd_now": "REAL", "account_cost": "REAL",
+        # 検算用。売買時点の Ethereum ブロックの時刻・ドル価格・その価格で換算したガス代
+        "fx_open_ts": "INTEGER", "fx_open_usd": "REAL", "fx_open_gas": "REAL",
+        "fx_close_ts": "INTEGER", "fx_close_usd": "REAL", "fx_close_gas": "REAL",
+    },
+}
 RULES = 2
 
 
