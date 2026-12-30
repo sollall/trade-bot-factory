@@ -105,6 +105,48 @@ def test_rotation_restart(tmp_path, monkeypatch):
     body = runner.metrics.render(path, "rotation")
     assert 'exitpaper_open{model="rotation"} 1' in body
     assert 'exitpaper_closed{model="rotation"} 0' in body
+    assert 'exitpaper_signals{model="rotation"} 1' in body
+    assert 'exitpaper_last_event{model="rotation",event="OPEN"} 1' in body
+
+
+def test_alusd_failure_before_first_quote(tmp_path):
+    path = tmp_path / "alusd.sqlite"
+    db = sqlite3.connect(path)
+    runner.initialize(db)
+    assert "exitpaper_last_failure_reason" not in runner.metrics.render(path, "alusd")
+    db.execute("INSERT INTO failures VALUES (100, 'ValueError: insufficient observed backing')")
+    db.commit()
+    body = runner.metrics.render(path, "alusd")
+    assert 'exitpaper_last_success_seconds{model="alusd"} 0' in body
+    assert 'exitpaper_last_failure_reason{model="alusd",reason="BACKING"} 1' in body
+    db.execute("INSERT INTO failures VALUES (200, 'ValueError: private detail')")
+    db.commit()
+    db.close()
+    body = runner.metrics.render(path, "alusd")
+    assert 'exitpaper_last_failure_seconds{model="alusd"} 200' in body
+    assert 'exitpaper_last_failure_reason{model="alusd",reason="OTHER"} 1' in body
+    assert "private detail" not in body and "BACKING" not in body
+
+
+def test_alusd_metrics_keep_last_daily_result_between_quotes(tmp_path):
+    path = tmp_path / "alusd.sqlite"
+    db = sqlite3.connect(path)
+    runner.initialize(db)
+    assert "exitpaper_last_event" not in runner.metrics.render(path, "alusd")
+    quote = {"four": 10_000_000, "two": 9_000_000, "advantage": 990_000}
+    db.executemany("INSERT INTO samples VALUES (?, ?, 'hash', ?, ?, '{}')", [
+        (1, 100, "RECHECK", json.dumps(dict(quote, confirmed4=False, confirmed2=True))),
+        (2, 200, "RECHECK", json.dumps(dict(quote, confirmed4=True, confirmed2=False))),
+        (3, 300, "QUOTE", json.dumps(quote)),
+    ])
+    db.commit()
+    db.close()
+    body = runner.metrics.render(path, "alusd")
+    assert 'exitpaper_last_event{model="alusd",event="QUOTE"} 1' in body
+    assert 'exitpaper_last_recheck_seconds{model="alusd"} 200' in body
+    assert 'exitpaper_confirmed{model="alusd",legs="4"} 1' in body
+    assert 'exitpaper_confirmed{model="alusd",legs="2"} 0' in body
+    assert "exitpaper_signals" not in body
 
 
 def test_daily_reorg_does_not_pass(tmp_path, monkeypatch):
@@ -127,4 +169,5 @@ def test_daily_reorg_does_not_pass(tmp_path, monkeypatch):
     body = runner.metrics.render(path, "alusd")
     assert 'exitpaper_advantage_usdc{model="alusd"} 0.99' in body
     assert 'exitpaper_last_recheck_seconds{model="alusd"} 0' in body
+    assert "exitpaper_confirmed" not in body
     assert "excess_steth" not in body

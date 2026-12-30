@@ -3,7 +3,7 @@
   "title": "Bot 一覧",
   "description": "bot の成績、保有中のポジション、常駐の道具を一覧で確認できます。",
   "schemaVersion": 39,
-  "version": 9,
+  "version": 10,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -2014,7 +2014,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!~\"lstdip-.+\"}), \"page\", \"trade-bot-services\", \"\", \"\")",
+          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!~\"lstdip-.+\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(alusd-paper|redeem-paper|rotation-paper)\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -2030,6 +2030,30 @@
           "format": "table",
           "instant": true,
           "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "min by (service) (exitpaper_last_success_seconds{service=~\"alusd-paper|rotation-paper\"} or redeempaper_last_sample_seconds{service=\"redeem-paper\"}) * 1000 and on (service) up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!~\"lstdip-.+\"}",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (service) (exitpaper_last_failure_seconds{service=~\"alusd-paper|rotation-paper\"} > 0 or redeempaper_last_failure_seconds{service=\"redeem-paper\"} > 0) * 1000 and on (service) up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!~\"lstdip-.+\"}",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
@@ -2046,14 +2070,18 @@
             "indexByName": {
               "service": 0,
               "Value #A": 1,
-              "Value #B": 2,
-              "page": 3
+              "Value #B": 4,
+              "page": 5,
+              "Value #C": 2,
+              "Value #D": 3
             },
             "renameByName": {
               "service": "道具",
-              "Value #A": "状態",
+              "Value #A": "監視データ",
               "Value #B": "注文",
-              "page": "page"
+              "page": "page",
+              "Value #C": "最終観測",
+              "Value #D": "直近の失敗"
             }
           }
         }
@@ -2099,7 +2127,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "状態"
+              "options": "監視データ"
             },
             "properties": [
               {
@@ -2114,7 +2142,7 @@
                         "index": 0
                       },
                       "1": {
-                        "text": "動作中",
+                        "text": "応答あり",
                         "color": "green",
                         "index": 1
                       }
@@ -2173,6 +2201,45 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "最終観測"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "未観測",
+                        "color": "orange",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "直近の失敗"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              }
+            ]
           }
         ]
       },
@@ -2194,7 +2261,7 @@
           }
         ]
       },
-      "description": "「bot の比較」に載るサービスは除く。mode の絞り込みは効かない。",
+      "description": "監視データの応答と観測結果の更新は別です。3つの paper の最終観測と直近の失敗を表示します。redeem-paper は5経路のうち最も古い観測と、ネットワーク単位の失敗を表示します。「bot の比較」に載るサービスは除きます。mode の絞り込みは効きません。",
       "gridPos": {
         "x": 0,
         "y": 34,
