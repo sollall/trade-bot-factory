@@ -9,7 +9,7 @@ from tbf.astergap.__main__ import report, resume, streams
 from tbf.astergap.markets import Rules, load_config, rules_for
 from tbf.astergap.paper import AsterEngine
 from tbf.pdxgap.config import Config
-from tbf.pdxgap.market import MarketInfo
+from tbf.pdxgap.market import BUY, MarketInfo
 from tbf.pdxgap.state import StateStore, read_jsonl
 
 S = "AKEUSDT"
@@ -45,7 +45,7 @@ def trade(e, t, px=94, sell=True, qty=8, number=None):
 
 
 def session(**params):
-    e = AsterEngine(CFG, RULES, 0)
+    e = AsterEngine(CFG, RULES.copy(), 0)
     e.on_trades_up([S], 0)
     quotes(e, 4900, **params)
     return e
@@ -225,3 +225,65 @@ def test_minimum_hedge_notional_and_price_band():
     e.advance(6600)
     ep = e.episodes[S]
     assert ep.bn_pos == 0 and "hedge_size" in ep.flags and e.episode_record(ep)["pnl_excluded"]
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_small_binance_closes_after_split_aster_exit(short):
+    e = session()
+    e.broker.rules[S] = replace(RULES[S], bn_min_usd=250)
+    trade(e, 5600, 106 if short else 94, not short)
+    e.advance(6600)
+    ep = e.episodes[S]
+    assert ep.bn_pos == (4 if short else -4)
+    quotes(e, 9600, due=16000)
+    # Two pending closes, each below the minimum. The first only reduces the position.
+    for t in (10510, 10520):
+        trade(e, t, 99 if short else 101, short, qty=4)
+    assert ep.pdx_pos == 0
+    e.advance(11510)
+    assert ep.bn_pos == (2 if short else -2)
+    e.advance(11520)
+    assert not e.episodes and e.totals.episodes == 1
+    assert e.broker.counters.get("hedge_reduce_only") == 2
+    assert not e.counters.get("hedge_failed")
+    assert ep.fills[-1]["fee_rate"] == CFG.fees.bn_taker
+    assert ep.fills[-1]["px"] == (99 if short else 101)
+
+
+def test_resume_closes_binance_remainder_only_on_fresh_depth(tmp_path):
+    store = StateStore(tmp_path / "state.json")
+    e = session()
+    resume(e, store)
+    trade(e, 5600)
+    quotes(e, 9600, due=16000)
+    trade(e, 10510, 101, False)
+    rules = {S: replace(RULES[S], bn_min_usd=500)}
+    new = AsterEngine(CFG, rules, 10600)
+    resume(new, store)
+    new.advance(11600)
+    assert new.broker.counters.get("hedge_stale") == 1
+    depth(new, 13000, qty=1)
+    new.advance(13600)
+    assert new.broker.counters.get("hedge_thin") == 1
+    depth(new, 15000)
+    new.advance(15600)
+    assert not new.episodes and not store.load()["episodes"]
+    assert new.broker.counters.get("hedge_reduce_only") == 1
+    (rec,) = read_jsonl(store.episodes_path)
+    assert rec["pnl_excluded"] and "restarted" in rec["flags"]
+    new.advance(21000)
+    assert new.counters.get("hedge_failed") == 2 and new.totals.pnl == 0
+
+
+@pytest.mark.parametrize("maker,pos,qty", [(0, -4, 1), (0, 4, 2), (0, -4, 5), (0, 0, 2), (2, -4, 2)])
+def test_small_hedge_still_checks_lot_direction_and_remaining_position(maker, pos, qty):
+    e = session()
+    trade(e, 5600)
+    e.advance(6600)
+    e.broker.rules[S] = replace(RULES[S], bn_min_usd=1000, bn_min_qty=2)
+    ep = e.episodes[S]
+    ep.pdx_pos, ep.bn_pos, ep.bn_pending = maker, pos, qty
+    fills = []
+    e.broker._on_hedge = fills.append
+    e.broker._apply_hedge(6600, RULES[S].info, BUY, qty)
+    assert not fills[0].ok and fills[0].reason == "size"

@@ -2,6 +2,7 @@
 
 import math
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from tbf.astergap.markets import Rules
@@ -30,6 +31,7 @@ def fresh(book: Book, t: int, age: int) -> bool:
 
 @dataclass
 class DepthBroker(PaperBroker):
+    can_reduce: Callable[[str, int, float], bool] = field(kw_only=True)
     maker_venue: str = "aster"
     rules: dict[str, Rules] = field(default_factory=dict)
     depth: dict[str, Book] = field(default_factory=dict)
@@ -85,8 +87,14 @@ class DepthBroker(PaperBroker):
                     break
             if remaining >= info.bn_step * 1e-6:
                 reason = "thin"
-            elif not rule.bn_min_qty <= qty <= rule.bn_max_qty or value < rule.bn_min_usd:
+            elif not rule.bn_min_qty <= qty <= rule.bn_max_qty:
                 reason = "size"
+            elif value < rule.bn_min_usd:
+                # Binance USD-M exempts reduce-only orders from MIN_NOTIONAL (-4164).
+                if self.can_reduce(m, side, qty):
+                    self.counters.add("hedge_reduce_only")
+                else:
+                    reason = "size"
         if reason:
             self.counters.add("hedge_" + reason)
             self._on_hedge(HedgeFill(m, side, qty, 0.0, 0.0, t, ok=False, reason=reason))
@@ -105,7 +113,8 @@ class AsterEngine(Engine):
             raise ValueError("supports paper/keep only")
         md, sched = MarketData(), Scheduler(now)
         broker = DepthBroker(
-            cfg, md, sched, maker_venue=self.maker_venue, rules=rules, depth={m: Book() for m in rules}
+            cfg, md, sched, maker_venue=self.maker_venue, rules=rules, depth={m: Book() for m in rules},
+            can_reduce=self._can_reduce,
         )
         super().__init__(cfg, md, broker, sched, **hooks)
         self.set_markets([r.info for r in rules.values()])
@@ -153,6 +162,17 @@ class AsterEngine(Engine):
             self._cancel(info.pdx, EXIT, g)
             return
         super()._place_exit(info, ep, ref, g)
+
+    def _can_reduce(self, m, side, qty):
+        # Split exits may have several hedges in flight. Check the filled position
+        # at execution, never the net pending quantity, and do not cross through zero.
+        ep = self.episodes.get(m)
+        return (
+            self.maker_venue == "aster"
+            and ep is not None
+            and ep.pdx_pos == 0
+            and 0 < qty <= -side * ep.bn_pos
+        )
 
     def _rehedge(self, m, at):
         ep = self.episodes.get(m)
