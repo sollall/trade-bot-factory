@@ -331,6 +331,8 @@ def render_metrics(path, failures):
         gauge("capital_usd", book["capital"])
         gauge("return_ratio", data["equity"] / book["capital"] - 1)
         gauge("drawdown_ratio", -data["drawdown"])
+        if "high_water" in book:  # ほかの bot と同じ形 (Grafana の個別ページの上部は全部の bot で共通)
+            gauge("peak_equity_usd", book["high_water"])
         out.metric("tbf_bot_position_qty", "Position size", "gauge", [
             ({**labels, "instrument": sym}, pos["qty"]) for sym, pos in book["positions"].items()
         ])

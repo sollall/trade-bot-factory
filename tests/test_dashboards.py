@@ -34,6 +34,72 @@ def _panel(d: dict, title: str) -> dict:
     return p
 
 
+INDIVIDUAL = {  # 個別ページと、上部で見る bot の絞り方
+    "bot": 'mode="$mode", bot="$bot"',
+    "monpump": 'mode="paper", bot="monpump"',
+    "gap": 'mode="paper",bot="$bot"',
+    "pdxgap": 'mode="paper",bot="pdxgap"',
+    "lstdip": 'mode="paper", bot="$bot"',
+}
+
+
+def _top(d: dict) -> list[dict]:
+    """個別ページの上部 (どの bot にもある共通の数字)。区切りの段より上"""
+    i = next(i for i, p in enumerate(d["panels"]) if p["type"] == "row" and p["title"].startswith("ここから下は"))
+    return d["panels"][:i]
+
+
+def _own(d: dict) -> list[dict]:
+    """個別ページの下部 (そのページだけの数字)。区切りの段より下"""
+    return d["panels"][len(_top(d)) + 1:]
+
+
+def test_individual_pages_share_the_same_top():
+    # 個別ページは、上が全部の bot に共通の数字 (同じ並び・同じ見た目)、下がそのページだけの数字
+    assert set(INDIVIDUAL) == set(PAGES) - {"overview", "services"}
+    want = json.dumps(_top(BOT), ensure_ascii=False, sort_keys=True)
+    titles = [p["title"] for p in _top(BOT)]
+    assert titles[:9] == ["状態", "資産", "累計", "24 時間", "7 日", "30 日", "DD (今)", "最大 DD (30 日)", "エラー (1 時間)"]
+    assert titles[9:] == ["資産", "ドローダウン", "持ち高 (枚。マイナスは売り)", "いまの持ち高"]
+    for name, select in INDIVIDUAL.items():
+        top = _top(PAGES[name])
+        same = json.dumps(top, ensure_ascii=False, sort_keys=True).replace(json.dumps(select)[1:-1], json.dumps(INDIVIDUAL["bot"])[1:-1])
+        assert same == want, name
+        # 上部は、どの bot も出している数字だけを使い、その bot だけに絞る
+        for p in top:
+            assert p["gridPos"]["y"] + p["gridPos"]["h"] <= 19
+            for t in p["targets"]:
+                assert select in t["expr"] and set(re.findall(r"\b[a-z]+_[a-z0-9_]+(?={)", t["expr"])) <= COMMON, t["expr"]
+        row = PAGES[name]["panels"][len(top)]
+        assert row["gridPos"] == {"x": 0, "y": 19, "w": 24, "h": 1} and not row["collapsed"]
+        own = _own(PAGES[name])
+        assert own and all(p["gridPos"]["y"] >= 20 for p in own)
+        # 下部で上部と同じ数字を繰り返さない (題が同じパネルを置かない)
+        assert not {p["title"] for p in own} & set(titles), name
+    for d in ("7d", "30d"):
+        assert any(f"offset {d})" in t["expr"] and "tbf_bot_capital_usd" in t["expr"] for p in _top(BOT) for t in p["targets"])
+
+
+def test_common_numbers_come_from_every_kind_of_bot():
+    # 上部で使う数字は、共通の仕組みの bot も、常駐の道具 (monpump・価格差 bot・lstdip) も出している
+    sources = {
+        "worker": (ROOT / "tbf/worker/ops.py").read_text(),
+        "gap": (ROOT / "tbf/pdxgap/metrics.py").read_text(),
+        "lstdip": "".join(f.read_text() for f in (ROOT / "tbf/lstdip").glob("*.py")),
+    }
+    for name in COMMON:
+        assert all(f'"{name}"' in src for src in sources.values()), name
+    monpump = (ROOT / "tbf/monpump/__main__.py").read_text()
+    assert '"tbf_bot_" + name' in monpump
+    assert all(f'gauge("{n.removeprefix("tbf_bot_")}"' in monpump or f'"{n}"' in monpump for n in COMMON), COMMON
+
+
+COMMON = {
+    "tbf_bot_running", "tbf_bot_equity_usd", "tbf_bot_peak_equity_usd", "tbf_bot_capital_usd", "tbf_bot_return_ratio",
+    "tbf_bot_drawdown_ratio", "tbf_bot_errors_1h", "tbf_bot_position_qty",
+}
+
+
 def test_every_page_links_to_every_page():
     uids = {d["uid"] for d in PAGES.values()}
     assert len(uids) == len({d["title"] for d in PAGES.values()}) == len(PAGES)
@@ -159,8 +225,10 @@ def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
 
 def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    for panel in _panels(GAP)[1:]:  # 先頭は 3 つの比較表 (下のテスト)
-        for target in panel["targets"]:
+    for panel in _panels(GAP):
+        if panel["title"].startswith("3 つの比較"):  # 3 つを並べる表 (下のテスト)
+            continue
+        for target in panel.get("targets", []):
             expr = target["expr"]
             assert 'mode="paper",bot="$bot"' in expr and "or vector(0)" not in expr
             assert all(f'"{name}"' in src for name in re.findall(r"\bgap_paper_[a-z0-9_]+", expr))
@@ -170,11 +238,7 @@ def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
             else:
                 assert "${bot}_" not in expr
     assert len([p for p in _panels(GAP) if "乖離率別" in p["title"]]) == 3
-    returns = _panel(GAP, "リターン (仮想元本比)")
-    assert all(t["instant"] for t in returns["targets"])
-    for offset in ("1d", "7d", "30d"):
-        assert any(f"offset {offset})" in t["expr"] and "tbf_bot_capital_usd" in t["expr"] for t in returns["targets"])
-    assert any("gap_paper_max_drawdown_ratio" in e for e in _exprs(GAP))
+    # 期間別のリターンは、どのページにも共通の上部 (test_individual_pages_share_the_same_top) にある
 
 
 def test_gap_ranks_current_entries_and_links_to_one_market_in_the_selected_bot():
@@ -214,8 +278,8 @@ def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
 def test_gap_page_starts_with_a_comparison_of_the_three_bots():
     # いちばん上は 3 つの bot の比較。どれも主口座 (±5%) を 1 行ずつ。名前を押すと、下の表示がその bot に切り替わる
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    compare = GAP["panels"][0]
-    assert compare["type"] == "table" and compare["title"].startswith("3 つの比較") and compare["gridPos"]["y"] == 0
+    compare = _panel(GAP, "3 つの比較")
+    assert compare["type"] == "table" and compare is _own(GAP)[0]  # 共通の上部のすぐ下
     bots = {o["value"] for o in GAP["templating"]["list"][0]["options"]}
     for t in compare["targets"]:
         expr = t["expr"]
@@ -241,3 +305,20 @@ def test_gap_page_charts_one_market_with_its_resting_orders():
     assert "lastNotNull" in chart["options"]["legend"]["calcs"]  # 今の指値の位置を数字でも読める
     # 距離の表のすぐ上に置く (銘柄を押すとチャートが切り替わる)
     assert chart["gridPos"]["y"] + chart["gridPos"]["h"] == _panel(GAP, "指値に近い順")["gridPos"]["y"]
+
+
+def test_bot_page_lists_recent_fills_newest_first():
+    table = _panel(BOT, "約定の履歴")
+    assert table["type"] == "table"
+    (target,) = table["targets"]
+    assert target["instant"] and target["expr"] == 'tbf_fill_timestamp_seconds{mode="$mode", bot="$bot"} * 1000'
+    organize, convert, sort = table["transformations"]
+    names = organize["options"]["renameByName"]
+    # ラベルに入れて出している項目 (tbf/worker/ops.py) を全部、日本語の列名で出す
+    src = (ROOT / "tbf/worker/ops.py").read_text()
+    assert all(f"{label}=" in src for label in names if label != "Value")
+    assert [names[k] for k in sorted(organize["options"]["indexByName"], key=organize["options"]["indexByName"].get)][:3] == ["時刻", "銘柄", "売買"]
+    # 数字の列はラベル (文字) なので、色付けや桁そろえのために数に直す。値段は銘柄で桁が違うので、丸めずそのまま出す
+    assert {c["targetField"] for c in convert["options"]["conversions"]} == {"数量 (枚)", "手数料", "実現損益"}
+    assert sort["options"]["sort"] == [{"field": "時刻", "desc": True}]
+    assert table is _own(BOT)[0]  # 共通の上部のすぐ下

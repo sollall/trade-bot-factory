@@ -745,7 +745,7 @@ def test_dashboard_uses_metrics_that_exist(tmp_path):
     from pathlib import Path
 
     page = json.loads(Path("deploy/monitoring/grafana/dashboards/lstdip.json").read_text())
-    names = {n for p in page["panels"] for t in p["targets"] for n in re.findall(r"\blstdip_[a-z_]+", t["expr"])}
+    names = {n for p in page["panels"] for t in p.get("targets", []) for n in re.findall(r"\blstdip_[a-z_]+", t["expr"])}
     st = _old_records(tmp_path / "x.sqlite")
     Account(st, "base", 5000).observe(1, {"ETH": 3000.0})
     text = metrics(st, {"base": 1.0})

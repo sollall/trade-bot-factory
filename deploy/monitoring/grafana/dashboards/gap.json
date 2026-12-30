@@ -3,7 +3,7 @@
   "title": "価格差 bot (paper)",
   "description": "Paradex・Hyperliquid・Aster の ±5% の主口座を切り替えて表示します。仮想元本は各 1,000 USD、片側の指値上限は Paradex が 10,000 USD、他は 1,000 USD。証拠金・清算は未反映です。",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -160,6 +160,1057 @@
   },
   "panels": [
     {
+      "id": 901,
+      "type": "stat",
+      "title": "状態",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_running{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "停止中",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "稼働中",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "noValue": "初回実行待ち"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "id": 902,
+      "type": "stat",
+      "title": "資産",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "prefix:$",
+          "decimals": 2,
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 3,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "id": 903,
+      "type": "stat",
+      "title": "累計",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_return_ratio{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 5e-05
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "割当資金に対する増減",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "id": 904,
+      "type": "stat",
+      "title": "24 時間",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"} > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 5e-05
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 0,
+        "w": 2,
+        "h": 4
+      }
+    },
+    {
+      "id": 905,
+      "type": "stat",
+      "title": "7 日",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"} > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 5e-05
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 11,
+        "y": 0,
+        "w": 2,
+        "h": 4
+      },
+      "description": "割当資金に対する増減。7 日前の記録が無いと「—」"
+    },
+    {
+      "id": 906,
+      "type": "stat",
+      "title": "30 日",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} offset 30d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"} > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 5e-05
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 13,
+        "y": 0,
+        "w": 2,
+        "h": 4
+      },
+      "description": "割当資金に対する増減。30 日前の記録が無いと「—」"
+    },
+    {
+      "id": 907,
+      "type": "stat",
+      "title": "DD (今)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "id": 908,
+      "type": "stat",
+      "title": "最大 DD (30 日)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "-max_over_time(tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"$bot\"}[30d])",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "id": 909,
+      "type": "stat",
+      "title": "エラー (1 時間)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_errors_1h{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "直近 1 時間",
+      "gridPos": {
+        "x": 21,
+        "y": 0,
+        "w": 3,
+        "h": 4
+      }
+    },
+    {
+      "id": 910,
+      "type": "timeseries",
+      "title": "資産",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "資産"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_peak_equity_usd{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "最高値"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "割当資金"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": 300000,
+            "axisBorderShow": false,
+            "lineInterpolation": "linear"
+          },
+          "unit": "prefix:$"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "最高値"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    2,
+                    4
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "割当資金"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    6
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "資産"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 911,
+      "type": "timeseries",
+      "title": "ドローダウン",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "ドローダウン"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "showPoints": "never",
+            "spanNulls": 300000,
+            "axisBorderShow": false,
+            "lineInterpolation": "linear"
+          },
+          "unit": "percentunit",
+          "max": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ドローダウン"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#eb6263"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 912,
+      "type": "timeseries",
+      "title": "持ち高 (枚。マイナスは売り)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_bot_position_qty{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "{{instrument}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": 300000,
+            "axisBorderShow": false,
+            "lineInterpolation": "stepAfter"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 7
+      }
+    },
+    {
+      "id": 913,
+      "type": "table",
+      "title": "いまの持ち高",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (instrument) (tbf_bot_position_qty{mode=\"paper\",bot=\"$bot\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "instrument": 0,
+              "Value": 1
+            },
+            "renameByName": {
+              "instrument": "銘柄",
+              "Value": "数量 (枚)"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "持ち高なし",
+          "custom": {
+            "align": "auto",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "数量 (枚)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 6
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "description": "持ち高が無いときは空になる",
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 7
+      }
+    },
+    {
+      "id": 919,
+      "type": "row",
+      "title": "ここから下は価格差 bot だけの数字 (3 つの比較・注文・指値までの距離・条件別の比較)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
       "id": 10,
       "type": "table",
       "title": "3 つの比較 (名前を押すと下の表示が切り替わる)",
@@ -170,7 +1221,7 @@
       "description": "Binance との差を取る 3 つの paper 口座 (どれも ±5% の主口座)。割合は仮想元本に対するもの。評価を保留している間は資産・累計・DD が「—」。指値の片側上限が bot ごとに違うときは、金額はそのまま比べない",
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 20,
         "w": 24,
         "h": 6
       },
@@ -781,312 +1832,6 @@
       }
     },
     {
-      "id": 63,
-      "type": "stat",
-      "title": "$bot · ±5% 口座 (USD)",
-      "description": "評価額は元本に通算実現損益と両脚の未決済損益を加えた値。比較用の元本で、証拠金や清算のシミュレーションは含まない。",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 6,
-        "w": 6,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "仮想元本",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "評価額",
-          "refId": "B",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "tbf_bot_peak_equity_usd{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "最高値",
-          "refId": "C",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "textMode": "value_and_name",
-        "graphMode": "none"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "unit": "locale",
-          "noValue": "—"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 64,
-      "type": "stat",
-      "title": "リターン (仮想元本比)",
-      "description": "各期間の評価額の差を元本で割る。累計は引き継いだ実現損益を含む。期間の両端の記録が揃わない場合は値を出さない。",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 6,
-        "y": 6,
-        "w": 8,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "tbf_bot_return_ratio{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "累計",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"} > 0)",
-          "legendFormat": "24 時間",
-          "refId": "B",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"} > 0)",
-          "legendFormat": "7 日",
-          "refId": "C",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"$bot\"} offset 30d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"$bot\"} > 0)",
-          "legendFormat": "30 日",
-          "refId": "D",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "textMode": "value_and_name",
-        "graphMode": "none",
-        "text": {
-          "titleSize": 13,
-          "valueSize": 26
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "unit": "percentunit",
-          "noValue": "—"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 65,
-      "type": "stat",
-      "title": "最高値からの下落率",
-      "description": "元本と計測開始後の最高評価額を基準に下落幅を正の比率で表示。最大値は再起動後も引き継ぐ。",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 14,
-        "y": 6,
-        "w": 5,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "現在",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "gap_paper_max_drawdown_ratio{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "計測後最大",
-          "refId": "B",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "textMode": "value_and_name",
-        "graphMode": "none",
-        "text": {
-          "titleSize": 13,
-          "valueSize": 26
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 2,
-          "unit": "percentunit",
-          "noValue": "—"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 66,
-      "type": "stat",
-      "title": "損益の集計状況",
-      "description": "価格の欠損や集計除外の印が付いた保有があると評価を保留する。除外決済は純損益に含めなかった累積件数。",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 19,
-        "y": 6,
-        "w": 5,
-        "h": 4
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "gap_paper_equity_available{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "評価可能",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "除外決済",
-          "refId": "B",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "none",
-        "textMode": "value_and_name",
-        "graphMode": "none",
-        "text": {
-          "titleSize": 13,
-          "valueSize": 26
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "unit": "short",
-          "noValue": "—"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "評価可能"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "不明",
-                        "color": "orange",
-                        "index": 0
-                      },
-                      "1": {
-                        "text": "可",
-                        "color": "green",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": 67,
       "type": "stat",
       "title": "稼働と注文 · ±5%",
@@ -1097,8 +1842,8 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 10,
-        "w": 12,
+        "y": 26,
+        "w": 10,
         "h": 4
       },
       "targets": [
@@ -1231,9 +1976,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 10,
-        "w": 12,
+        "x": 10,
+        "y": 26,
+        "w": 9,
         "h": 4
       },
       "targets": [
@@ -1295,6 +2040,97 @@
       }
     },
     {
+      "id": 66,
+      "type": "stat",
+      "title": "損益の集計状況",
+      "description": "価格の欠損や集計除外の印が付いた保有があると評価を保留する。除外決済は純損益に含めなかった累積件数。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 26,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "gap_paper_equity_available{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "評価可能",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "除外決済",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "none",
+        "textMode": "value_and_name",
+        "graphMode": "none",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 26
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "short",
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "評価可能"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "不明",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "可",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 180,
       "type": "timeseries",
       "title": "$market の値段と指値の位置",
@@ -1305,7 +2141,7 @@
       "description": "上の「銘柄」を選ぶ (または「指値に近い順」の銘柄名を押す) と、その銘柄の値段と、いま置いている指値の位置が出る。値段はどれも指値を置く市場の単位。Binance の基準は Binance の最後の約定値、破線が置いている指値 (入口の買い・売り、持ち高があるときは出口)。1 分ごとの記録なので、その間の動きは出ない。右の表は今の値",
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 30,
         "w": 24,
         "h": 9
       },
@@ -1566,7 +2402,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 39,
         "w": 11,
         "h": 8
       },
@@ -1781,7 +2617,7 @@
       },
       "gridPos": {
         "x": 11,
-        "y": 23,
+        "y": 39,
         "w": 13,
         "h": 8
       },
@@ -1844,7 +2680,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 47,
         "w": 24,
         "h": 9
       },
@@ -1919,83 +2755,18 @@
       }
     },
     {
-      "id": 69,
-      "type": "timeseries",
-      "title": "リターンと下落率 · ±5%",
-      "description": "累計は仮想元本比。グラフでは最高評価額からの下落を負の値で表示する。",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "tbf_bot_return_ratio{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "累計リターン",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "最高値からの下落",
-          "refId": "B",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "noValue": "—",
-          "decimals": 2,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
       "id": 70,
       "type": "timeseries",
-      "title": "持ち高 · ±5% (枚)",
+      "title": "両脚の持ち高 · ±5% (枚)",
       "description": "選んだ市場と Binance の数量をそれぞれ表示する。買いは正、売りは負。保有なしの場合は空欄。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 40,
-        "w": 12,
+        "x": 0,
+        "y": 56,
+        "w": 24,
         "h": 8
       },
       "targets": [
@@ -2047,7 +2818,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 64,
         "w": 8,
         "h": 8
       },
@@ -2138,7 +2909,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 48,
+        "y": 64,
         "w": 8,
         "h": 8
       },
@@ -2229,7 +3000,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 48,
+        "y": 64,
         "w": 8,
         "h": 8
       },
