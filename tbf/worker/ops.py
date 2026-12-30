@@ -153,6 +153,31 @@ def _signal_metrics(m: _Metrics, bots: Sequence[Bot], stats: Mapping[str, Mappin
         )
 
 
+FILL_LIST = 30
+
+
+def _num(v: Any) -> str:
+    try:
+        return f"{float(v):.10g}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _fill_metrics(m: _Metrics, bots: Sequence[Bot], fills: Mapping[str, Sequence[Mapping[str, Any]]]) -> None:
+    """約定の履歴 (bot ごとに直近 FILL_LIST 件)。Grafana の表用で、1 約定 = 1 系列、値は約定の時刻。
+    数量や値段はラベルに入れる (表でしか使わない)"""
+    for bot in bots:
+        for row in list(fills.get(bot.id) or ())[-FILL_LIST:]:
+            alias = row.get("instrument") or ""
+            m.add(
+                "tbf_fill_timestamp_seconds", "Recent fills (one series per fill)", int(row["time"]) / 1000,
+                bot=bot.id, id=str(row["id"]), instrument=str(bot.instrument(alias) or alias),
+                side=str(row["side"]), kind="close" if row.get("reduce") else "open",
+                qty=_num(row["qty"]), price=_num(row["price"]), fee=_num(row["fee"]), pnl=_num(row["realized_pnl"]),
+                reason=str(row.get("reason") or "")[:80],
+            )
+
+
 def watch_end(w: Mapping[str, Any], bar: Any, watch_days: Any) -> Optional[int]:
     """見張りが (買わずに) 終わる時刻 ms。数え方は bots/alt_pump_follow の strategy と同じ:
     点灯より後に始まった日足 (1 時間は大目に見る) を watch_days 本見終えた時。足が取れなくても watch_days + 2 日で終わる。
@@ -219,6 +244,7 @@ def render_metrics(
     execution: Optional[Mapping[str, Mapping[str, float]]] = None,
     signal_stats: Optional[Mapping[str, Mapping[str, int]]] = None,
     signals: Sequence[Mapping[str, Any]] = (),
+    fills: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
 ) -> str:
     m = _Metrics(mode)
     m.add("tbf_build_info", "Deployed build (commit)", 1, build=build)
@@ -266,6 +292,7 @@ def render_metrics(
         _watch_metrics(m, bot, r.strategy_state)
 
     _signal_metrics(m, bots, signal_stats or {}, signals)
+    _fill_metrics(m, bots, fills or {})
 
     for bot_id, pos in unmanaged_positions([asdict(r) for r in rows], [b.id for b in bots]).items():
         for alias, qty in pos.items():

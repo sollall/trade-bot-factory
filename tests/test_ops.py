@@ -1,4 +1,5 @@
 import json
+import re
 
 from tbf import Bot
 from tbf.worker.app import App, Settings
@@ -70,6 +71,32 @@ async def test_metrics():
     assert any(l.startswith('tbf_bot_position_qty{mode="paper",bot="carry",instrument="ETH:perp@hyperliquid"} -') for l in lines)
     assert "# TYPE tbf_bot_drawdown_ratio gauge" in lines
     assert "tbf_unmanaged_position_qty" not in res.body
+    # 約定の履歴 (Grafana の表用)。建てた 2 本 (現物の買い・先物の売り) が 1 行ずつ
+    assert "tbf_fill_timestamp_seconds" not in before.body
+    fills = [l for l in lines if l.startswith("tbf_fill_timestamp_seconds{")]
+    assert len(fills) == 2 and all(l.endswith(f" {NOW / 1000:.10g}") and 'kind="open"' in l and 'bot="carry"' in l for l in fills)
+    assert {(i, s) for l in fills for i in re.findall(r'instrument="([^"]+)"', l) for s in re.findall(r'side="([^"]+)"', l)} == {
+        ("ETHUSDT:spot@binance", "buy"), ("ETH:perp@hyperliquid", "sell"),
+    }
+    assert all(float(v) > 0 for l in fills for k in ("qty", "price") for v in re.findall(rf'{k}="([^"]+)"', l))
+
+
+def test_fill_metrics_keep_only_the_latest_per_bot():
+    from tbf.worker.ops import FILL_LIST, render_metrics
+
+    bot = carry_bot()
+    rows = [  # 古い順 (store.fill_rows と同じ)
+        {"id": i, "time": NOW + i * 1000, "side": "sell" if i % 2 else "buy", "qty": 0.5, "price": 100 + i, "fee": 0.01,
+         "realized_pnl": 1.25 if i % 2 else 0, "instrument": "perp", "reduce": i % 2, "reason": "x" * 200}
+        for i in range(FILL_LIST + 5)
+    ]
+    text = render_metrics("paper", "b", NOW, [bot], [], None, {}, fills={"carry": rows, "gone": rows})
+    lines = [l for l in text.splitlines() if l.startswith("tbf_fill_timestamp_seconds{")]
+    assert len(lines) == FILL_LIST and all('bot="carry"' in l for l in lines)  # デプロイから外した bot は出さない
+    assert 'id="4"' not in text and 'id="5"' in text and f'id="{FILL_LIST + 4}"' in text
+    last = lines[-1]
+    assert 'side="buy"' in last and 'kind="open"' in last and 'pnl="0"' in last and f'price="{100 + FILL_LIST + 4}"' in last
+    assert 'kind="close"' in lines[-2] and 'pnl="1.25"' in lines[-2] and 'reason="' + "x" * 80 + '"' in lines[-2]
 
 
 async def test_unmanaged_positions_reported():

@@ -3,7 +3,7 @@
   "title": "Bot 個別",
   "description": "bot 1 つの成績・持ち高・約定・ログ。上の mode と bot で切り替える",
   "schemaVersion": 39,
-  "version": 6,
+  "version": 7,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -150,7 +150,7 @@
   },
   "panels": [
     {
-      "id": 1,
+      "id": 901,
       "type": "stat",
       "title": "状態",
       "datasource": {
@@ -229,7 +229,7 @@
       }
     },
     {
-      "id": 2,
+      "id": 902,
       "type": "stat",
       "title": "資産",
       "datasource": {
@@ -288,12 +288,12 @@
       "gridPos": {
         "x": 3,
         "y": 0,
-        "w": 4,
+        "w": 3,
         "h": 4
       }
     },
     {
-      "id": 3,
+      "id": 903,
       "type": "stat",
       "title": "累計",
       "datasource": {
@@ -338,7 +338,19 @@
           },
           "unit": "percentunit",
           "decimals": 2,
-          "noValue": "—"
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -359,14 +371,14 @@
       },
       "description": "割当資金に対する増減",
       "gridPos": {
-        "x": 7,
+        "x": 6,
         "y": 0,
         "w": 3,
         "h": 4
       }
     },
     {
-      "id": 4,
+      "id": 904,
       "type": "stat",
       "title": "24 時間",
       "datasource": {
@@ -411,7 +423,19 @@
           },
           "unit": "percentunit",
           "decimals": 2,
-          "noValue": "—"
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -431,14 +455,184 @@
         }
       },
       "gridPos": {
-        "x": 10,
+        "x": 9,
         "y": 0,
-        "w": 3,
+        "w": 2,
         "h": 4
       }
     },
     {
-      "id": 5,
+      "id": 905,
+      "type": "stat",
+      "title": "7 日",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(tbf_bot_equity_usd{mode=\"$mode\", bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"$mode\", bot=\"$bot\"} offset 7d) / (tbf_bot_capital_usd{mode=\"$mode\", bot=\"$bot\"} > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 5e-05
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 11,
+        "y": 0,
+        "w": 2,
+        "h": 4
+      },
+      "description": "割当資金に対する増減。7 日前の記録が無いと「—」"
+    },
+    {
+      "id": 906,
+      "type": "stat",
+      "title": "30 日",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "(tbf_bot_equity_usd{mode=\"$mode\", bot=\"$bot\"} - tbf_bot_equity_usd{mode=\"$mode\", bot=\"$bot\"} offset 30d) / (tbf_bot_capital_usd{mode=\"$mode\", bot=\"$bot\"} > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 0
+              },
+              {
+                "color": "green",
+                "value": 5e-05
+              }
+            ]
+          },
+          "unit": "percentunit",
+          "decimals": 2,
+          "noValue": "—",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "text"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "gridPos": {
+        "x": 13,
+        "y": 0,
+        "w": 2,
+        "h": 4
+      },
+      "description": "割当資金に対する増減。30 日前の記録が無いと「—」"
+    },
+    {
+      "id": 907,
       "type": "stat",
       "title": "DD (今)",
       "datasource": {
@@ -495,14 +689,14 @@
         }
       },
       "gridPos": {
-        "x": 13,
+        "x": 15,
         "y": 0,
         "w": 3,
         "h": 4
       }
     },
     {
-      "id": 6,
+      "id": 908,
       "type": "stat",
       "title": "最大 DD (30 日)",
       "datasource": {
@@ -559,16 +753,16 @@
         }
       },
       "gridPos": {
-        "x": 16,
+        "x": 18,
         "y": 0,
         "w": 3,
         "h": 4
       }
     },
     {
-      "id": 7,
+      "id": 909,
       "type": "stat",
-      "title": "エラー",
+      "title": "エラー (1 時間)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -626,71 +820,6 @@
       },
       "description": "直近 1 時間",
       "gridPos": {
-        "x": 19,
-        "y": 0,
-        "w": 2,
-        "h": 4
-      }
-    },
-    {
-      "id": 8,
-      "type": "stat",
-      "title": "足の経過",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "editorMode": "code",
-          "expr": "time() - tbf_bot_last_candle_timestamp_seconds{mode=\"$mode\", bot=\"$bot\"}",
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
-          "unit": "s",
-          "decimals": 1,
-          "noValue": "—"
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "textMode": "auto",
-        "wideLayout": true,
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      },
-      "description": "戦略が最後に判断した足の時刻からの経過。足 3 本分より古いとアラートが出る",
-      "gridPos": {
         "x": 21,
         "y": 0,
         "w": 3,
@@ -698,7 +827,7 @@
       }
     },
     {
-      "id": 9,
+      "id": 910,
       "type": "timeseries",
       "title": "資産",
       "datasource": {
@@ -843,12 +972,12 @@
       "gridPos": {
         "x": 0,
         "y": 4,
-        "w": 24,
-        "h": 10
+        "w": 12,
+        "h": 8
       }
     },
     {
-      "id": 11,
+      "id": 911,
       "type": "timeseries",
       "title": "ドローダウン",
       "datasource": {
@@ -914,14 +1043,14 @@
         }
       },
       "gridPos": {
-        "x": 0,
-        "y": 14,
+        "x": 12,
+        "y": 4,
         "w": 12,
         "h": 8
       }
     },
     {
-      "id": 12,
+      "id": 912,
       "type": "timeseries",
       "title": "持ち高 (枚。マイナスは売り)",
       "datasource": {
@@ -969,14 +1098,14 @@
         }
       },
       "gridPos": {
-        "x": 12,
-        "y": 14,
+        "x": 0,
+        "y": 12,
         "w": 12,
-        "h": 8
+        "h": 7
       }
     },
     {
-      "id": 15,
+      "id": 913,
       "type": "table",
       "title": "いまの持ち高",
       "datasource": {
@@ -1052,10 +1181,328 @@
       },
       "description": "持ち高が無いときは空になる",
       "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 7
+      }
+    },
+    {
+      "id": 919,
+      "type": "row",
+      "title": "ここから下は、共通の仕組みで動く bot だけの数字 (約定・足・通知・ログ)",
+      "collapsed": false,
+      "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 19,
         "w": 24,
-        "h": 5
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "約定の履歴 (直近 30 件・新しい順)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "この bot の約定を新しい順に 30 件まで。実現損益は、持ち高を減らす約定 (決済) で確定した額 (手数料込み)。建てる約定は 0。理由は戦略が付けた注文の理由",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "tbf_fill_timestamp_seconds{mode=\"$mode\", bot=\"$bot\"} * 1000",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "mode": true,
+              "bot": true,
+              "id": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "instrument": 1,
+              "side": 2,
+              "kind": 3,
+              "qty": 4,
+              "price": 5,
+              "fee": 6,
+              "pnl": 7,
+              "reason": 8
+            },
+            "renameByName": {
+              "Value": "時刻",
+              "instrument": "銘柄",
+              "side": "売買",
+              "kind": "種類",
+              "qty": "数量 (枚)",
+              "price": "値段",
+              "fee": "手数料",
+              "pnl": "実現損益",
+              "reason": "理由"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "数量 (枚)",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "手数料",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "実現損益",
+                "destinationType": "number"
+              }
+            ],
+            "fields": {}
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "売買"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "buy": {
+                        "text": "買い",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "sell": {
+                        "text": "売り",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "種類"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "open": {
+                        "text": "建てる",
+                        "index": 0
+                      },
+                      "close": {
+                        "text": "決済",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "数量 (枚)"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 6
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "値段"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "手数料"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "実現損益"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
       }
     },
     {
@@ -1065,7 +1512,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 30,
         "w": 24,
         "h": 1
       },
@@ -1163,8 +1610,8 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 28,
-        "w": 8,
+        "y": 31,
+        "w": 6,
         "h": 8
       }
     },
@@ -1235,9 +1682,9 @@
       },
       "description": "単位は bps (0.01%)",
       "gridPos": {
-        "x": 8,
-        "y": 28,
-        "w": 8,
+        "x": 6,
+        "y": 31,
+        "w": 6,
         "h": 8
       }
     },
@@ -1307,9 +1754,74 @@
         }
       },
       "gridPos": {
-        "x": 16,
-        "y": 28,
-        "w": 8,
+        "x": 12,
+        "y": 31,
+        "w": 6,
+        "h": 8
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "足の経過",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "time() - tbf_bot_last_candle_timestamp_seconds{mode=\"$mode\", bot=\"$bot\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s",
+          "decimals": 1,
+          "noValue": "—"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "description": "戦略が最後に判断した足の時刻からの経過。足 3 本分より古いとアラートが出る",
+      "gridPos": {
+        "x": 18,
+        "y": 31,
+        "w": 6,
         "h": 8
       }
     },
@@ -1320,7 +1832,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 39,
         "w": 24,
         "h": 1
       },
@@ -1335,7 +1847,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 37,
+            "y": 40,
             "w": 6,
             "h": 4
           },
@@ -1378,7 +1890,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 37,
+            "y": 40,
             "w": 6,
             "h": 4
           },
@@ -1420,7 +1932,7 @@
           },
           "gridPos": {
             "x": 12,
-            "y": 37,
+            "y": 40,
             "w": 6,
             "h": 4
           },
@@ -1463,7 +1975,7 @@
           },
           "gridPos": {
             "x": 18,
-            "y": 37,
+            "y": 40,
             "w": 6,
             "h": 4
           },
@@ -1506,7 +2018,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 41,
+            "y": 44,
             "w": 8,
             "h": 9
           },
@@ -1622,7 +2134,7 @@
           },
           "gridPos": {
             "x": 8,
-            "y": 41,
+            "y": 44,
             "w": 8,
             "h": 9
           },
@@ -1725,7 +2237,7 @@
           },
           "gridPos": {
             "x": 16,
-            "y": 41,
+            "y": 44,
             "w": 8,
             "h": 9
           },
@@ -1851,7 +2363,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 40,
         "w": 24,
         "h": 1
       },
@@ -1868,7 +2380,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 41,
         "w": 24,
         "h": 10
       },

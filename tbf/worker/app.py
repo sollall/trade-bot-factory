@@ -20,7 +20,7 @@ from tbf.worker.dashboard import RANGES, BotSummary, drawdown_curve, render_bot_
 from tbf.worker.db import DB
 from tbf.worker.fast import FastCache, fast_tick
 from tbf.worker.notify import Notifier
-from tbf.worker.ops import EXECUTION_WINDOW_MS, execution_summary, health, render_metrics, unmanaged_positions
+from tbf.worker.ops import EXECUTION_WINDOW_MS, FILL_LIST, execution_summary, health, render_metrics, unmanaged_positions
 from tbf.worker.runner import Runtime, bots_for_mode, daily_report, fetch_prices, halt, tick
 from tbf.worker.signals import parse_signal
 from tbf.worker.store import Store
@@ -291,6 +291,7 @@ class App:
                 execution_summary(await self.store.execution_rows(now - EXECUTION_WINDOW_MS)),
                 signal_stats=await self.store.signal_stats(now - 86_400_000),
                 signals=await self.store.recent_signals(now - 7 * 86_400_000),
+                fills={b.id: await self.store.fill_rows(b.id, FILL_LIST) for b in self.bots},
             )
             return HttpResponse(200, text, "text/plain; version=0.0.4")
         if not parts or parts[0] != "api":
