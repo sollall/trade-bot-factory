@@ -1,7 +1,7 @@
 {
   "uid": "trade-bot-factory-paper",
   "title": "Bot 個別",
-  "description": "専用ページがまだ無い bot も含め、共通の仕組みで動く bot を 1 つ選んで見る。戦略ごとの数字は、その bot の専用ページにある",
+  "description": "専用ページが無い bot を 1 つ選んで見る。その bot だけの数字ができたら、専用ページを作ってそこに置く",
   "schemaVersion": 39,
   "version": 8,
   "editable": true,

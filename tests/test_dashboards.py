@@ -41,10 +41,11 @@ INDIVIDUAL = {  # 個別ページと、上部で見る bot の絞り方
     "pdxgap": 'mode="paper",bot="pdxgap"',
     "lstdip": 'mode="paper", bot="$bot"',
     "cbrs_funding": 'mode="paper", bot="cbrs_funding"',
-    **{b: f'mode="$mode", bot="{b}"' for b in ("alt_pump_follow", "btc_trend_funding_throttle", "btc_vol_breakout", "x2_multicoin")},
+    "alt_pump_follow": 'mode="$mode", bot="alt_pump_follow"',
 }
-# 共通の仕組みで動く bot のうち、専用ページがあるもの (戦略が違う bot はページを分ける)
-OWN_PAGE = ("alt_pump_follow", "btc_trend_funding_throttle", "btc_vol_breakout", "x2_multicoin")
+# 共通の仕組みで動く bot のうち、専用ページがあるもの。その bot だけの数字 (下部に置くもの) ができたら作る。
+# 無い間は Bot 個別で切り替えて見る (中身が同じページを増やすと、ページの一覧が混む)
+OWN_PAGE = ("alt_pump_follow",)
 
 
 def _top(d: dict) -> list[dict]:
@@ -123,12 +124,12 @@ def test_every_page_can_reach_every_page():
 
 
 def test_bots_with_their_own_strategy_get_their_own_page():
-    # 同じ戦略で会場が違うだけの bot は 1 ページで切り替える (価格差 bot・lstdip)。戦略が違う bot はページを分ける。
-    # 専用ページは、共通ページ (Bot 個別) と同じ形で、bot を固定したもの。alt_pump_follow だけ通知の段が加わる
+    # 同じ戦略で会場が違うだけの bot は 1 ページで切り替える (価格差 bot・lstdip)。戦略が違って固有の数字がある bot はページを分ける。
+    # 専用ページは、共通ページ (Bot 個別) と同じ形で bot を固定し、固有の段 (alt_pump_follow なら通知) を足したもの
     generic = PAGES["bot"]
     from tbf.registry import load_all
 
-    assert {b.id for b in load_all()} == set(OWN_PAGE)  # bot を足したら専用ページを作る (無い間は Bot 個別で見られる)
+    assert set(OWN_PAGE) <= {b.id for b in load_all()}
     for b in OWN_PAGE:
         page = PAGES[b]
         # 頭は trade-bot-factory- が基本。40 文字に収まらない名前だけ trade-bot- に縮める
