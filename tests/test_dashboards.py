@@ -40,7 +40,11 @@ INDIVIDUAL = {  # 個別ページと、上部で見る bot の絞り方
     "gap": 'mode="paper",bot="$bot"',
     "pdxgap": 'mode="paper",bot="pdxgap"',
     "lstdip": 'mode="paper", bot="$bot"',
+    "cbrs_funding": 'mode="paper", bot="cbrs_funding"',
+    **{b: f'mode="$mode", bot="{b}"' for b in ("alt_pump_follow", "btc_trend_funding_throttle", "btc_vol_breakout", "x2_multicoin")},
 }
+# 共通の仕組みで動く bot のうち、専用ページがあるもの (戦略が違う bot はページを分ける)
+OWN_PAGE = ("alt_pump_follow", "btc_trend_funding_throttle", "btc_vol_breakout", "x2_multicoin")
 
 
 def _top(d: dict) -> list[dict]:
@@ -105,14 +109,58 @@ COMMON = {
 }
 
 
-def test_every_page_links_to_every_page():
+def test_every_page_can_reach_every_page():
+    # ページが増えたので、右上は「一覧」「ページを選ぶ」(全ページのプルダウン)「監視の状態」の 3 つ
     uids = {d["uid"] for d in PAGES.values()}
     assert len(uids) == len({d["title"] for d in PAGES.values()}) == len(PAGES)
     for d in PAGES.values():
-        assert "trade-bot-factory" in d["tags"]
-        assert {x["url"] for x in d["links"]} == {f"/d/{u}" for u in uids}
+        assert d["tags"] == ["trade-bot-factory"]
+        home, pick, health = d["links"]
+        assert (home["url"], health["url"]) == ("/d/trade-bot-factory", "/d/trade-bot-services")
+        assert pick["type"] == "dashboards" and pick["asDropdown"] and pick["tags"] == d["tags"] and pick["keepTime"]
         ids = [p["id"] for p in _panels(d)]
         assert len(ids) == len(set(ids))
+
+
+def test_bots_with_their_own_strategy_get_their_own_page():
+    # 同じ戦略で会場が違うだけの bot は 1 ページで切り替える (価格差 bot・lstdip)。戦略が違う bot はページを分ける。
+    # 専用ページは、共通ページ (Bot 個別) と同じ形で、bot を固定したもの。alt_pump_follow だけ通知の段が加わる
+    generic = PAGES["bot"]
+    from tbf.registry import load_all
+
+    assert {b.id for b in load_all()} == set(OWN_PAGE)  # bot を足したら専用ページを作る (無い間は Bot 個別で見られる)
+    for b in OWN_PAGE:
+        page = PAGES[b]
+        # 頭は trade-bot-factory- が基本。40 文字に収まらない名前だけ trade-bot- に縮める
+        assert page["uid"] in {p + b.replace("_", "-") for p in ("trade-bot-factory-", "trade-bot-")} and page["title"].startswith(b)
+        (mode,) = page["templating"]["list"]
+        assert mode["name"] == "mode" and f'bot="{b}"' in mode["query"]["query"]
+        assert all(f'mode="$mode", bot="{b}"' in e for e in _exprs(page))
+        fixed = json.loads(json.dumps(_own(generic), ensure_ascii=False).replace('bot=\\"$bot\\"', f'bot=\\"{b}\\"'))
+        own = json.loads(json.dumps(_own(page)))
+        if b == "alt_pump_follow":
+            extra, own = own[:7], own[7:]
+            assert [p["type"] for p in extra] == ["stat"] * 4 + ["table"] * 3
+            shift = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in extra) - 20
+            for p in own:
+                p["gridPos"]["y"] -= shift
+        assert own == fixed, b
+        for title in ("bot の比較", "保有中のポジション"):
+            assert f'"page", "{page["uid"]}", "bot", "{b}")' in _panel(OVERVIEW, title)["targets"][0]["expr"]
+
+
+def test_cbrs_funding_has_its_own_page_with_its_own_log():
+    page = PAGES["cbrs_funding"]
+    assert page["uid"] == "trade-bot-factory-cbrs-funding" and not page["templating"]["list"]
+    src = (ROOT / "tbf/cbrspaper/book.py").read_text()
+    names = {n for e in _exprs(page) for n in re.findall(r"\b(?:cbrspaper|tbf_bot)_[a-z0-9_]+", e)}
+    assert "cbrspaper_funding_spread_7d" in names and all(f'"{n}"' in src for n in names), names
+    assert all('mode="paper", bot="cbrs_funding"' in e for e in _exprs(page))
+    # ログは自分の unit だけ (共通ページだと trade-bot@paper のログが出てしまう)。その unit を Loki に送っていること
+    assert _log_exprs(page) == ['{job="systemd", unit="cbrs-paper.service"}']
+    assert "|cbrs-paper)" in (ROOT / "deploy/monitoring/alloy/config.alloy").read_text()
+    for title in ("bot の比較", "保有中のポジション"):
+        assert f'"page", "{page["uid"]}", "bot", "cbrs_funding")' in _panel(OVERVIEW, title)["targets"][0]["expr"]
 
 
 def test_uids_of_the_former_pages_are_reused():
@@ -154,7 +202,7 @@ def test_overview_compares_all_bots_and_links_to_their_pages():
     uids = {d["uid"] for d in PAGES.values()}
     for title in ("bot の比較", "常駐の道具"):
         first = _panel(OVERVIEW, title)["targets"][0]["expr"]
-        linked = set(re.findall(r'"page", "(trade-bot-[a-z-]+)"', first))
+        linked = set(re.findall(r'"page", "(trade-bot-[a-z0-9-]+)"', first))
         assert linked and linked <= uids
         m = re.search(r'"page", "trade-bot-factory-\$1", "service", "\((.+?)\)"', first)
         if m:
@@ -195,8 +243,8 @@ def test_open_positions_keep_modes_separate_and_link_to_the_correct_page():
     expr = table["targets"][0]["expr"]
     assert "max by (mode, bot, instrument)" in expr
     assert 'tbf_unmanaged_position_qty{mode=~"$mode"} != 0' in expr and "管理外" in expr
-    pages = set(re.findall(r'"page", "(trade-bot-[a-z-]+)"', expr))
-    assert pages == {PAGES[n]["uid"] for n in ("bot", "gap", "lstdip", "monpump", "services")}
+    pages = set(re.findall(r'"page", "(trade-bot-[a-z0-9-]+)"', expr))
+    assert pages == {PAGES[n]["uid"] for n in ("bot", "gap", "lstdip", "monpump", "services", "cbrs_funding", *OWN_PAGE)}
     for p in (table, _panel(OVERVIEW, "bot の比較")):
         fields = {
             o["matcher"]["options"]: {prop["id"]: prop["value"] for prop in o["properties"]}
@@ -392,3 +440,9 @@ def test_bot_page_lists_recent_fills_newest_first():
     assert {c["targetField"] for c in convert["options"]["conversions"]} == {"数量 (枚)", "手数料", "実現損益"}
     assert sort["options"]["sort"] == [{"field": "時刻", "desc": True}]
     assert table is _own(BOT)[0]  # 共通の上部のすぐ下
+
+
+def test_page_ids_fit_grafanas_limit():
+    # Grafana は 40 文字を超える uid のページを読み込まない (一覧からのリンクも切れる)。
+    for name, page in PAGES.items():
+        assert len(page["uid"]) <= 40, name

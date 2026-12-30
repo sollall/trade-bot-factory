@@ -32,64 +32,18 @@
       "tooltip": ""
     },
     {
-      "type": "link",
-      "title": "bot",
-      "url": "/d/trade-bot-factory-paper",
-      "icon": "bolt",
+      "type": "dashboards",
+      "title": "ページを選ぶ",
+      "tags": [
+        "trade-bot-factory"
+      ],
+      "asDropdown": true,
+      "icon": "external link",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "monpump",
-      "url": "/d/trade-bot-factory-monpump",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
-    },
-    {
-      "type": "link",
-      "title": "価格差 bot",
-      "url": "/d/trade-bot-factory-gap",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": "pdxgap・hlgap・astergap の paper 口座と指値"
-    },
-    {
-      "type": "link",
-      "title": "Paradex 詳細",
-      "url": "/d/trade-bot-factory-pdxgap",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": "pdxgap の配信・約定・持ち高の詳細"
-    },
-    {
-      "type": "link",
-      "title": "lstdip",
-      "url": "/d/trade-bot-factory-lstdip",
-      "icon": "bolt",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false,
-      "asDropdown": false,
-      "tags": [],
-      "tooltip": ""
+      "tooltip": "",
+      "url": ""
     },
     {
       "type": "link",
@@ -616,7 +570,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\"), \"page\", \"trade-bot-btc-trend-funding-throttle\", \"bot\", \"btc_trend_funding_throttle\"), \"page\", \"trade-bot-factory-btc-vol-breakout\", \"bot\", \"btc_vol_breakout\"), \"page\", \"trade-bot-factory-x2-multicoin\", \"bot\", \"x2_multicoin\"), \"page\", \"trade-bot-factory-cbrs-funding\", \"bot\", \"cbrs_funding\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1373,7 +1327,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\"), \"page\", \"trade-bot-btc-trend-funding-throttle\", \"bot\", \"btc_trend_funding_throttle\"), \"page\", \"trade-bot-factory-btc-vol-breakout\", \"bot\", \"btc_vol_breakout\"), \"page\", \"trade-bot-factory-x2-multicoin\", \"bot\", \"x2_multicoin\"), \"page\", \"trade-bot-factory-cbrs-funding\", \"bot\", \"cbrs_funding\")",
           "format": "table",
           "instant": true,
           "range": false

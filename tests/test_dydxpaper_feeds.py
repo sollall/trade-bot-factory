@@ -68,7 +68,7 @@ def test_transient_lock_blocks_quotes_then_recovers_and_persistent_cross_resets(
     assert decode(message(2, "v4_orderbook", {"bids": [["101", "0"]]}))[0]["bid"] == 100
     assert decode(message(3, "v4_orderbook", {"asks": [["99", "1"]]})) == [{"type": "book_unavailable"}]
     assert decode(message(4, "v4_orderbook", {"asks": [["99", "2"]]})) == []
-    monkeypatch.setattr(feeds.time, "monotonic", lambda: decode.invalid_since + 1)
+    monkeypatch.setattr(feeds.time, "monotonic", lambda: decode.invalid_since + 2)  # ちょうど 1 秒だと小数の丸めで 1 未満になることがある
     with pytest.raises(ValueError, match="book unavailable"):
         decode(message(5, "v4_orderbook", {"asks": [["99", "3"]]}))
 

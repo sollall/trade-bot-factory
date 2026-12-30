@@ -607,10 +607,12 @@ def test_dashboard_panels_only_use_metrics_that_exist():
     """ダッシュボードの通知の行が、/metrics に無い名前を見ていないこと"""
     import re
 
-    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/bot.json").read_text())
-    row = next(p for p in d["panels"] if p["type"] == "row" and "alt_pump_follow" in p["title"])
-    panels = row["panels"]  # 畳んだ行の中身
-    assert len(panels) == 7
+    # 通知の UI は alt_pump_follow の専用ページだけに置く (ほかの bot を選んだときに見えないように)
+    generic = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/bot.json").read_text())
+    assert "通知" not in json.dumps(generic["panels"], ensure_ascii=False)
+    d = json.loads((ROOT / "deploy/monitoring/grafana/dashboards/alt_pump_follow.json").read_text())
+    panels = [p for p in d["panels"] if any("signal" in t["expr"] or "watch" in t["expr"] or "skip" in t["expr"] for t in p.get("targets", []))]
+    assert len(panels) == 7 and all('bot="alt_pump_follow"' in t["expr"] for p in panels for t in p["targets"])
     names = {n for p in panels for t in p["targets"] for n in re.findall(r"tbf_[a-z0-9_]+", t["expr"])}
     src = (ROOT / "tbf/worker/ops.py").read_text()
     assert names and all(f'"{n}"' in src for n in names), names
