@@ -57,6 +57,30 @@ def after(t, seconds=48, blocks=4, **kw):
     return replace(t, ts=t.ts + seconds, block=t.block + blocks, **kw)
 
 
+def test_metrics_only_include_current_entry_quote_and_bounded_action():
+    t = quote()
+    with closing(Book()) as book:
+        assert "redeempaper_last_action{" not in book.metrics()
+        book.record(t)
+        body = book.metrics()
+        assert 'redeempaper_last_action{route="mETH",unit="ETH",action="SIGNAL",reason="再見積もり待ち"} 1' in body
+        assert f'redeempaper_net_ratio{{route="mETH",unit="ETH"}} {t.net()/t.rule.size}' in body
+        book.record(after(t, reason="読取失敗 RpcError private detail"))
+        body = book.metrics()
+        assert 'redeempaper_last_action{route="mETH",unit="ETH",action="READ_ERROR",reason="読取失敗"} 1' in body
+        assert "private detail" not in body
+        assert "redeempaper_net_ratio{" not in body
+        book.record(after(t, 96, 8, gas=0))
+        body = book.metrics()
+        assert 'redeempaper_last_action{route="mETH",unit="ETH",action="SKIP",reason="見積もり不備"} 1' in body
+        assert "redeempaper_net_ratio{" not in body
+        book.record(after(t, 144, 12, reason="private detail"))
+        book.record(replace(quote("Stata"), reason="Balancer 停止・復旧モード"))
+        body = book.metrics()
+        assert 'action="SKIP",reason="その他"' in body and "private detail" not in body
+        assert 'action="SKIP",reason="Balancer 停止・復旧モード"' in body
+
+
 def open_position(t):
     s = State()
     assert step(s, t)[0] == "SIGNAL"
@@ -97,6 +121,8 @@ def test_restart_keeps_held_capital_and_pnl_once(tmp_path):
         assert "OPEN" in book.record(buy)
         assert "WAIT" in book.record(waiting)
         assert "拘束中" in book.report()
+        assert 'redeempaper_last_action{route="mETH",unit="ETH",action="WAIT",reason="償還待ち"} 1' in book.metrics()
+        assert "redeempaper_net_ratio{" not in book.metrics()
     with closing(Book(p)) as book:
         assert "IGNORE" in book.record(t)
         assert "CLOSE" in book.record(close)

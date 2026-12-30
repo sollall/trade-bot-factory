@@ -45,6 +45,7 @@ INDIVIDUAL = {  # 個別ページと、上部で見る bot の絞り方
 # 共通の仕組みで動く bot のうち、専用ページがあるもの。その bot だけの数字 (下部に置くもの) ができたら作る。
 # 無い間は Bot 個別で切り替えて見る (中身が同じページを増やすと、ページの一覧が混む)
 OWN_PAGE = ("alt_pump_follow",)
+PAPER_TOOLS = {"alusd-paper", "redeem-paper", "rotation-paper"}
 
 
 def _top(d: dict) -> list[dict]:
@@ -60,7 +61,7 @@ def _own(d: dict) -> list[dict]:
 
 def test_individual_pages_share_the_same_top():
     # 個別ページは、上が全部の bot に共通の数字 (同じ並び・同じ見た目)、下がそのページだけの数字
-    assert set(INDIVIDUAL) == set(PAGES) - {"overview", "services"}
+    assert set(INDIVIDUAL) == set(PAGES) - {"overview", "services"} - PAPER_TOOLS
     want = json.dumps(_top(BOT), ensure_ascii=False, sort_keys=True)
     titles = [p["title"] for p in _top(BOT)]
     assert titles[:9] == ["状態", "資産", "累計", "24 時間", "7 日", "30 日", "DD (今)", "最大 DD (30 日)", "エラー (1 時間)"]
@@ -260,6 +261,71 @@ def test_tool_metrics_used_by_pages_exist():
         src = (ROOT / f"tbf/{tool}/metrics.py").read_text()
         names = {n for d in PAGES.values() for e in _exprs(d) for n in re.findall(rf"\b{tool}_[a-z0-9_]+", e)}
         assert len(names) > 5 and all(f'"{n}"' in src for n in names), names
+
+
+def test_paper_tools_link_to_their_own_monitoring_pages():
+    tools = _panel(OVERVIEW, "常駐の道具")
+    first = tools["targets"][0]["expr"]
+    assert '"page", "trade-bot-services"' in first  # 専用画面がない道具
+    services = re.search(r'"trade-bot-factory-\$1", "service", "\(([^)]+)\)"', first)
+    assert services and set(services[1].split("|")) == PAPER_TOOLS
+    for name in PAPER_TOOLS:
+        page = PAGES[name]
+        assert page["uid"] == "trade-bot-factory-" + name
+        assert page["title"].startswith(name)
+        # 売買口座の無い道具は、共通の先頭に収集と観測を分けて表示する。
+        top = page["panels"][:4]
+        assert [p["type"] for p in top] == ["stat"] * 4
+        assert [p["gridPos"] for p in top] == [p["gridPos"] for p in PAGES["redeem-paper"]["panels"][:4]]
+        assert top[0]["targets"][0]["expr"] == f'up{{service="{name}"}}'
+        clock = "redeempaper_last_sample_seconds" if name == "redeem-paper" else "exitpaper_last_success_seconds"
+        assert clock in top[1]["targets"][0]["expr"] and "time()" in top[1]["targets"][0]["expr"]
+        assert clock in top[2]["targets"][0]["expr"] and "last_failure_seconds" in top[3]["targets"][0]["expr"]
+        assert all(f'service="{name}"' in e or e == "vector(0.02)" for e in _exprs(page))
+        assert not any("tbf_bot_" in e or "or vector(0)" in e for e in _exprs(page))
+
+
+def test_paper_tool_metrics_match_ledgers_and_keep_units_separate(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from tbf.exitpaper.__main__ import initialize
+    from tbf.exitpaper.metrics import render
+    from tbf.redeempaper.book import Book
+    from tbf.redeempaper.engine import Tick, UNIT
+
+    def check_metrics(name, text):
+        metrics = set(re.findall(r"\b(?:redeem|exit)paper_\w+", " ".join(_exprs(PAGES[name]))))
+        assert len(metrics) >= 7
+        assert all(f"\n{m}{{" in text for m in metrics), metrics
+
+    with closing(Book()) as book:
+        book.record(Tick("stETH", 1, 100, tokens=8 * UNIT, payout=8 * UNIT, gas=1))
+        book.fault("ethereum", 110, "test", ["stETH"])
+        check_metrics("redeem-paper", book.metrics())
+    for model in ("rotation", "alusd"):
+        path = tmp_path / f"{model}.sqlite"
+        with closing(sqlite3.connect(path)) as db:
+            initialize(db)
+            event = "SKIP" if model == "rotation" else "RECHECK"
+            body = ({"payout": 8 * UNIT} if model == "rotation" else
+                    {"four": 100, "two": 80, "advantage": 15, "confirmed4": True, "confirmed2": False})
+            db.execute("INSERT INTO samples VALUES (1,100,'hash',?,?,'{}')", (event, json.dumps(body)))
+            db.execute("INSERT INTO failures VALUES (90, 'test')")
+            db.commit()
+        check_metrics(model + "-paper", render(path, model))
+
+    redeem = PAGES["redeem-paper"]
+    table = _panel(redeem, "5経路")
+    assert all(t["instant"] and t["format"] == "table" for t in table["targets"])
+    assert {"action", "reason", "route", "unit"} <= set(table["transformations"][1]["options"]["renameByName"])
+    for unit in ("ETH", "BTC"):
+        expr = _panel(redeem, f"決済損益の累計（{unit}）")["targets"][0]["expr"]
+        assert "redeempaper_pnl_native" in expr and f'unit="{unit}"' in expr and "sum(" not in expr
+    for e in _exprs(PAGES["alusd-paper"]):
+        if "_usdc{" in e:
+            assert "time() - 2100" in e and "exitpaper_last_failure_seconds" in e
+    assert all("sum(" not in e for e in _exprs(PAGES["alusd-paper"]))
+    assert not any("redeempaper_" in e for e in _exprs(PAGES["rotation-paper"]))
 
 
 def test_service_summary_discovers_workers_and_services():
