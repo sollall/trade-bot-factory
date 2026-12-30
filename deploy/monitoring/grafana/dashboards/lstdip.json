@@ -3,7 +3,7 @@
   "title": "lstdip (ラップトークンの割安, paper)",
   "description": "",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "editable": true,
   "time": {
     "from": "now-30d",
@@ -109,10 +109,10 @@
   },
   "panels": [
     {
-      "id": 1,
+      "id": 5,
       "type": "table",
-      "title": "チェーンごとの bot",
-      "description": "実際の注文はしていない。2% 安は年に数回なので、決済が 0 のままなのが普通。",
+      "title": "paper 口座 (資金 1 つ、一度に 1 つだけ持つ)",
+      "description": "Bot 一覧に出るのはこの口座。元本は 1 回の金額と同じ。ETH・BTC の値動き、ガス代、ドルとの両替の費用を入れたドルの成績。値段が読めないとき、評価額は「—」。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -120,6 +120,439 @@
       "gridPos": {
         "x": 0,
         "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) (tbf_bot_capital_usd{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) (tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) (tbf_bot_return_ratio{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "D",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"} offset 1d) / tbf_bot_capital_usd{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "E",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"} offset 7d) / tbf_bot_capital_usd{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "F",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"lstdip-.+\"} offset 30d) / tbf_bot_capital_usd{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "G",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "-max by (bot) (tbf_bot_drawdown_ratio{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "H",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "-max by (bot) (lstdip_account_max_drawdown_ratio{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "I",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (bot) (lstdip_account_trades_closed{mode=\"paper\",bot=~\"lstdip-.+\"})",
+          "legendFormat": "",
+          "refId": "J",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (bot) (tbf_bot_position_qty{mode=\"paper\",bot=~\"lstdip-.+\"}) or on (bot) (0 * max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"lstdip-.+\"}))",
+          "legendFormat": "",
+          "refId": "K",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "bot": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #F": 6,
+              "Value #G": 7,
+              "Value #H": 8,
+              "Value #I": 9,
+              "Value #J": 10,
+              "Value #K": 11
+            },
+            "renameByName": {
+              "Value #A": "状態",
+              "Value #B": "元本",
+              "Value #C": "評価額",
+              "Value #D": "累計",
+              "Value #E": "24 時間",
+              "Value #F": "7 日",
+              "Value #G": "30 日",
+              "Value #H": "今の下げ",
+              "Value #I": "最大の下げ",
+              "Value #J": "決済",
+              "Value #K": "保有中"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "none",
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状態"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "止まっている",
+                        "color": "red"
+                      },
+                      "1": {
+                        "text": "動いている",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "累計"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "24 時間"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "7 日"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "30 日"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "今の下げ"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "最大の下げ"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "元本"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "評価額"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "口座のリターン (含み損益込み)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tbf_bot_return_ratio{mode=\"paper\",bot=~\"lstdip-.+\"}",
+          "legendFormat": "{{bot}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "custom": {
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "description": "Bot 一覧に出るのはこの口座。元本は 1 回の金額と同じ。ETH・BTC の値動き、ガス代、ドルとの両替の費用を入れたドルの成績。値段が読めないとき、評価額は「—」。"
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "口座の決済損益 (累計 USD)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lstdip_account_closed_pnl_usd{mode=\"paper\",bot=~\"lstdip-.+\"}",
+          "legendFormat": "{{bot}} 値動き込み",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lstdip_account_closed_pnl_ex_move_usd{mode=\"paper\",bot=~\"lstdip-.+\"}",
+          "legendFormat": "{{bot}} 値動き除外",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "lstdip_account_closed_pnl_at_trade_usd{mode=\"paper\",bot=~\"lstdip-.+\"}",
+          "legendFormat": "{{bot}} 売買時再評価",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 2,
+          "custom": {
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "description": "口座は通常 5 分更新のドル価格を使用。値動き除外は購入時の価格に固定。売買時再評価は同じ数量を各売買時の価格で換算した参考値。いずれも両替費用とガス代を控除。必要な価格が欠けた合計は表示しない。"
+    },
+    {
+      "id": 1,
+      "type": "table",
+      "title": "見張りの記録 (同時に当たったプールを全部買ったとした場合)",
+      "description": "実際の注文はしていない。2% 安は年に数回なので、決済が 0 のままなのが普通。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
         "w": 24,
         "h": 7
       },
@@ -301,7 +734,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 7,
+        "y": 21,
         "w": 12,
         "h": 9
       },
@@ -337,7 +770,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 7,
+        "y": 21,
         "w": 12,
         "h": 9
       },
@@ -373,7 +806,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 30,
         "w": 24,
         "h": 10
       },

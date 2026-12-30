@@ -3,7 +3,7 @@
   "title": "Bot 一覧",
   "description": "動かしている bot と道具の一覧と比較",
   "schemaVersion": 39,
-  "version": 7,
+  "version": 8,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -616,7 +616,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1348,7 +1348,7 @@
           }
         ]
       },
-      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。pdxgap・astergap・hlgap の元本は比較用の 1,000 USD。保有は両市場を合わせて 1 銘柄と数える。 Aster と Hyperliquid は 5% の口座だけを含む。",
+      "description": "割合はどれも割当資金に対するもの (DD は最高値からの下げ)。24 時間・7 日・30 日は、その長さの記録がまだ無い bot では「—」。始めた時期が違うので、累計は「記録の日数」(最長 90) と合わせて見る。持ち高は 0 でない銘柄の数。pdxgap・astergap・hlgap の元本は比較用の 1,000 USD。保有は両市場を合わせて 1 銘柄と数える。 Aster と Hyperliquid は 5% の口座だけを含む。 lstdip はチェーンごとの口座で、元本は 1 回の金額と同じ (Ethereum 20,000 USD、ほか 5,000 USD)。一度に 1 つだけ持ち、ETH・BTC の値動きと両替の費用も入る。",
       "gridPos": {
         "x": 0,
         "y": 4,
@@ -1508,6 +1508,51 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#F2A65A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^lstdip-ethereum( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8F9BFF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^lstdip-arbitrum( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5CB3FF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^lstdip-base( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#C792EA"
                 }
               }
             ]
@@ -1690,6 +1735,51 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^lstdip-ethereum( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8F9BFF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^lstdip-arbitrum( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5CB3FF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^lstdip-base( |$)/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#C792EA"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1728,7 +1818,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-lstdip\", \"service\", \"lstdip-.+\")",
+          "expr": "label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!~\"lstdip-.+\"}), \"page\", \"trade-bot-services\", \"\", \"\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1740,7 +1830,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\"} == 1)",
+          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!~\"lstdip-.+\"} == 1)",
           "format": "table",
           "instant": true,
           "range": false
