@@ -570,7 +570,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\"), \"page\", \"trade-bot-factory-cbrs-funding\", \"bot\", \"cbrs_funding\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1327,7 +1327,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\"), \"page\", \"trade-bot-factory-cbrs-funding\", \"bot\", \"cbrs_funding\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\")",
           "format": "table",
           "instant": true,
           "range": false

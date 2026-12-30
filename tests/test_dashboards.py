@@ -40,7 +40,6 @@ INDIVIDUAL = {  # 個別ページと、上部で見る bot の絞り方
     "gap": 'mode="paper",bot="$bot"',
     "pdxgap": 'mode="paper",bot="pdxgap"',
     "lstdip": 'mode="paper", bot="$bot"',
-    "cbrs_funding": 'mode="paper", bot="cbrs_funding"',
     "alt_pump_follow": 'mode="$mode", bot="alt_pump_follow"',
 }
 # 共通の仕組みで動く bot のうち、専用ページがあるもの。その bot だけの数字 (下部に置くもの) ができたら作る。
@@ -150,20 +149,6 @@ def test_bots_with_their_own_strategy_get_their_own_page():
             assert f'"page", "{page["uid"]}", "bot", "{b}")' in _panel(OVERVIEW, title)["targets"][0]["expr"]
 
 
-def test_cbrs_funding_has_its_own_page_with_its_own_log():
-    page = PAGES["cbrs_funding"]
-    assert page["uid"] == "trade-bot-factory-cbrs-funding" and not page["templating"]["list"]
-    src = (ROOT / "tbf/cbrspaper/book.py").read_text()
-    names = {n for e in _exprs(page) for n in re.findall(r"\b(?:cbrspaper|tbf_bot)_[a-z0-9_]+", e)}
-    assert "cbrspaper_funding_spread_7d" in names and all(f'"{n}"' in src for n in names), names
-    assert all('mode="paper", bot="cbrs_funding"' in e for e in _exprs(page))
-    # ログは自分の unit だけ (共通ページだと trade-bot@paper のログが出てしまう)。その unit を Loki に送っていること
-    assert _log_exprs(page) == ['{job="systemd", unit="cbrs-paper.service"}']
-    assert "|cbrs-paper)" in (ROOT / "deploy/monitoring/alloy/config.alloy").read_text()
-    for title in ("bot の比較", "保有中のポジション"):
-        assert f'"page", "{page["uid"]}", "bot", "cbrs_funding")' in _panel(OVERVIEW, title)["targets"][0]["expr"]
-
-
 def test_uids_of_the_former_pages_are_reused():
     # disableDeletion なので、uid を無くすと古いページが Grafana に残る
     assert {
@@ -245,7 +230,7 @@ def test_open_positions_keep_modes_separate_and_link_to_the_correct_page():
     assert "max by (mode, bot, instrument)" in expr
     assert 'tbf_unmanaged_position_qty{mode=~"$mode"} != 0' in expr and "管理外" in expr
     pages = set(re.findall(r'"page", "(trade-bot-[a-z0-9-]+)"', expr))
-    assert pages == {PAGES[n]["uid"] for n in ("bot", "gap", "lstdip", "monpump", "services", "cbrs_funding", *OWN_PAGE)}
+    assert pages == {PAGES[n]["uid"] for n in ("bot", "gap", "lstdip", "monpump", "services", *OWN_PAGE)}
     for p in (table, _panel(OVERVIEW, "bot の比較")):
         fields = {
             o["matcher"]["options"]: {prop["id"]: prop["value"] for prop in o["properties"]}
