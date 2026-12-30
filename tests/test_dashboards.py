@@ -65,11 +65,16 @@ def test_individual_pages_share_the_same_top():
         top = _top(PAGES[name])
         same = json.dumps(top, ensure_ascii=False, sort_keys=True).replace(json.dumps(select)[1:-1], json.dumps(INDIVIDUAL["bot"])[1:-1])
         assert same == want, name
-        # 上部は、どの bot も出している数字だけを使い、その bot だけに絞る
+        # 上部は共通メトリクスを使い、その bot だけに絞る。保有の表だけは、あれば両脚の内訳を優先する。
         for p in top:
             assert p["gridPos"]["y"] + p["gridPos"]["h"] <= 19
             for t in p["targets"]:
-                assert select in t["expr"] and set(re.findall(r"\b[a-z]+_[a-z0-9_]+(?={)", t["expr"])) <= COMMON, t["expr"]
+                metrics = set(re.findall(r"\b[a-z]+_[a-z0-9_]+(?={)", t["expr"]))
+                if p["title"] == "いまの持ち高":
+                    assert metrics == {"gap_paper_position_qty", "tbf_bot_position_qty"}
+                    assert t["expr"].count(select) == 2
+                else:
+                    assert select in t["expr"] and metrics <= COMMON, t["expr"]
         row = PAGES[name]["panels"][len(top)]
         assert row["gridPos"] == {"x": 0, "y": 19, "w": 24, "h": 1} and not row["collapsed"]
         own = _own(PAGES[name])
@@ -162,6 +167,47 @@ def test_live_and_paper_money_is_never_summed():
             assert e.startswith("sum by (mode)"), e
 
 
+def test_open_positions_show_direction_and_size_on_overview_and_each_bot_page():
+    overview = _panel(OVERVIEW, "保有中のポジション")
+    assert OVERVIEW["panels"].index(overview) == OVERVIEW["panels"].index(_panel(OVERVIEW, "bot の比較")) + 1
+    tables = [(overview, 'mode=~"$mode"')]
+    tables.extend((_panel(PAGES[name], "いまの持ち高"), select) for name, select in INDIVIDUAL.items())
+    for table, select in tables:
+        (t,) = table["targets"]
+        assert t["instant"] and not t["range"] and t["format"] == "table"
+        expr = t["expr"]
+        # 同じ bot の代表値と取引所ごとの数量を二重に並べない。片側だけ残った場合も市場名を付ける。
+        assert f'label_join(gap_paper_position_qty{{{select}}}, "instrument", " @", "market", "venue")' in expr
+        assert f'or on (mode, bot) tbf_bot_position_qty{{{select}}}' in expr
+        assert ") != 0" in expr and "sum(" not in expr
+        calc, organize = table["transformations"]
+        assert calc["options"]["unary"] == {"fieldName": "Value", "operator": "abs"}
+        assert calc["options"]["alias"] == "数量"
+        assert organize["options"]["renameByName"] == {"instrument": "銘柄", "Value": "売買"}
+        side = next(o for o in table["fieldConfig"]["overrides"] if o["matcher"]["options"] == "売買")
+        sell, buy = (m["options"] for m in next(p["value"] for p in side["properties"] if p["id"] == "mappings"))
+        assert sell["from"] < sell["to"] == 0 == buy["from"] < buy["to"]
+        assert (sell["result"]["text"], buy["result"]["text"]) == ("売り", "買い")
+
+
+def test_open_positions_keep_modes_separate_and_link_to_the_correct_page():
+    table = _panel(OVERVIEW, "保有中のポジション")
+    expr = table["targets"][0]["expr"]
+    assert "max by (mode, bot, instrument)" in expr
+    assert 'tbf_unmanaged_position_qty{mode=~"$mode"} != 0' in expr and "管理外" in expr
+    pages = set(re.findall(r'"page", "(trade-bot-[a-z-]+)"', expr))
+    assert pages == {PAGES[n]["uid"] for n in ("bot", "gap", "lstdip", "monpump", "services")}
+    for p in (table, _panel(OVERVIEW, "bot の比較")):
+        fields = {
+            o["matcher"]["options"]: {prop["id"]: prop["value"] for prop in o["properties"]}
+            for o in p["fieldConfig"]["overrides"]
+        }
+        assert "var-mode=${__data.fields.mode}&var-bot=${__data.fields.bot}" in fields["bot"]["links"][0]["url"]
+        # Grafana はリンクの mode にマッピング後の表示文字を使う。
+        for mode in ("live", "paper"):
+            assert fields["mode"]["mappings"][0]["options"][mode]["text"] == mode
+
+
 def test_bot_page_is_always_one_bot_in_one_mode():
     mode, bot = BOT["templating"]["list"]
     assert (mode["name"], bot["name"]) == ("mode", "bot") and not (mode["multi"] or bot["multi"])
@@ -225,8 +271,9 @@ def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
 
 def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
+    comparisons = (_panel(GAP, "3 つの比較"), _panel(GAP, "保有中のポジション"))
     for panel in _panels(GAP):
-        if panel["title"].startswith("3 つの比較"):  # 3 つを並べる表 (下のテスト)
+        if panel in comparisons:
             continue
         for target in panel.get("targets", []):
             expr = target["expr"]
@@ -289,6 +336,29 @@ def test_gap_page_starts_with_a_comparison_of_the_three_bots():
     name = next(o for o in compare["fieldConfig"]["overrides"] if o["matcher"]["options"] == "bot")
     link, = next(p["value"] for p in name["properties"] if p["id"] == "links")
     assert link["url"] == "${__url.path}?var-bot=${__value.raw}&${__url_time_range}"
+
+
+def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_flat():
+    table = _panel(GAP, "保有中のポジション")
+    assert table is _own(GAP)[1] and table["type"] == "table"
+    a, b, count = table["targets"]
+    for t in table["targets"]:
+        assert t["instant"] and not t["range"] and t["format"] == "table"
+        assert 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"' in t["expr"]
+        assert "$bot" not in t["expr"] and "$market" not in t["expr"]
+    # 保有中の組だけを選び、0 の脚もそのまま表示。両側とも 0 の銘柄は載せない。
+    assert 'venue=~"paradex|hyperliquid|aster"' in a["expr"]
+    assert 'venue="binance"' in b["expr"]
+    active = 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"} != 0'
+    for leg in (a, b):
+        assert leg["expr"].startswith("max by (bot, market)")
+        assert leg["expr"].endswith(f"and on (bot, market) ({active})")
+    assert count["expr"] == f"count by (bot, market) ({active})"
+    merge, organize = table["transformations"]
+    assert merge["id"] == "merge"
+    assert organize["options"]["renameByName"] == {
+        "market": "銘柄", "Value #A": "指値側 (枚)", "Value #B": "Binance (枚)", "Value #C": "保有状況",
+    }
 
 
 def test_gap_page_charts_one_market_with_its_resting_orders():
