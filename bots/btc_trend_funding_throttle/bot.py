@@ -104,6 +104,7 @@ def _fmt(apr) -> str:
 
 bot = Bot(
     id="btc_trend_funding_throttle",
+    category="順張り",
     description="BTC 先物の高値・安値抜け (Donchian) 順張り。ファンディングが自分の向きに過熱していたら量を絞る",
     instruments={"perp": perp("BTC")},  # Hyperliquid (足・ファンディングとも Hyperliquid から)
     timeframe="4h",

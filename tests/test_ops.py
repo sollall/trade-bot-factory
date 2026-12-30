@@ -54,12 +54,12 @@ async def test_heartbeat_counts_bot_errors():
 
 async def test_metrics():
     db = make_db()
-    app = make_app([carry_bot(description='現物ロング + 先物ショート "carry"')], db)
+    app = make_app([carry_bot(description='現物ロング + 先物ショート "carry"', category="金利差")], db)
     assert (await app.handle("GET", "https://w/metrics", {}, now=NOW)).status == 401
     before = await app.handle("GET", "https://w/metrics", {"Authorization": "Bearer t"}, now=NOW)
     assert 'tbf_bot_errors_1h{mode="paper",bot="carry"} 0' in before.body
     # Grafana の一覧に出す戦略の説明。初回の実行より前から出る
-    assert 'tbf_bot_info{mode="paper",bot="carry",description="現物ロング + 先物ショート \\"carry\\""} 1' in before.body.splitlines()
+    assert 'tbf_bot_info{mode="paper",bot="carry",description="現物ロング + 先物ショート \\"carry\\"",category="金利差"} 1' in before.body.splitlines()
     await app.scheduled("* * * * *", NOW)
     res = await app.handle("GET", "https://w/metrics", {"Authorization": "Bearer t"}, now=NOW + 5000)
     assert res.status == 200 and res.content_type.startswith("text/plain")

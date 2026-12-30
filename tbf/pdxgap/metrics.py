@@ -124,7 +124,7 @@ def paper_bot_metrics(
     gauge("tbf_bot_capital_usd", account.capital)
     gauge("tbf_bot_peak_equity_usd", account.peak)
     description = f"{venue} に ±{eng.cfg.gap_pct:.1%} の指値、Binance でヘッジ（片側 {eng.cfg.order_usd:,.0f} USD）"
-    out.metric("tbf_bot_info", "Strategy description", "gauge", [({**labels, "description": description}, 1)])
+    out.metric("tbf_bot_info", "Strategy description", "gauge", [({**labels, "description": description, "category": "価格差"}, 1)])
     positions = []
     for market, ep in eng.episodes.items():
         if ep.pdx_pos:

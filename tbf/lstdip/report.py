@@ -82,7 +82,7 @@ def _paper_bots(out: Lines, store: Store, last_ok: dict[str, float], errors: Map
             put("tbf_bot_updated_timestamp_seconds", a["updated_ts"])
         put("tbf_bot_capital_usd", a["capital"])
         put("tbf_bot_peak_equity_usd", a["peak"])
-        put("tbf_bot_info", 1, description=f"ETH・BTC のラップトークンが DEX で 2% 安くなったら買い、戻ったら売る（{a['chain']}、1 回 {a['capital']:,.0f} USD、一度に 1 つ）")
+        put("tbf_bot_info", 1, category="割安買い", description=f"ETH・BTC のラップトークンが DEX で 2% 安くなったら買い、戻ったら売る（{a['chain']}、1 回 {a['capital']:,.0f} USD、一度に 1 つ）")
         put("lstdip_account_max_drawdown_ratio", a["max_dd"])
         known, fixed, pending = _settled(mine)
         put("lstdip_account_trades_closed", len(known) + pending)

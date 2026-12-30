@@ -702,7 +702,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (mode, bot, description) (tbf_bot_info{mode=~\"$mode\"})",
+          "expr": "max by (mode, bot, category, description) (tbf_bot_info{mode=~\"$mode\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -722,20 +722,21 @@
             },
             "indexByName": {
               "bot": 0,
-              "mode": 1,
-              "Value #B": 2,
-              "Value #C": 3,
-              "Value #D": 4,
-              "Value #E": 5,
-              "Value #F": 6,
-              "Value #G": 7,
-              "Value #H": 8,
-              "Value #I": 9,
-              "Value #J": 10,
-              "Value #A": 11,
-              "Value #K": 12,
-              "description": 13,
-              "page": 14
+              "mode": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7,
+              "Value #G": 8,
+              "Value #H": 9,
+              "Value #I": 10,
+              "Value #J": 11,
+              "Value #A": 12,
+              "Value #K": 13,
+              "description": 14,
+              "page": 15,
+              "category": 1
             },
             "renameByName": {
               "bot": "bot",
@@ -752,7 +753,8 @@
               "Value #A": "エラー (1 時間)",
               "Value #K": "記録の日数",
               "page": "page",
-              "description": "戦略"
+              "description": "戦略",
+              "category": "種類"
             }
           }
         }
@@ -784,6 +786,26 @@
               {
                 "id": "custom.width",
                 "value": 240
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "種類"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "noValue",
+                "value": "—"
               }
             ]
           },

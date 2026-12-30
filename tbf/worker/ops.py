@@ -258,7 +258,7 @@ def render_metrics(
 
     by_id = {r.bot_id: r for r in rows}
     for bot in bots:
-        m.add("tbf_bot_info", "Strategy description (Bot.description)", 1, bot=bot.id, description=bot.description)
+        m.add("tbf_bot_info", "Strategy description (Bot.description)", 1, bot=bot.id, description=bot.description, category=bot.category)
         r = by_id.get(bot.id)
         m.add("tbf_bot_errors_1h", "Error events in the last hour", errors_1h.get(bot.id, 0), bot=bot.id)
         ex = (execution or {}).get(bot.id)

@@ -416,6 +416,8 @@ sudo -u tradebot sqlite3 /var/lib/trade-bot-live/bot.sqlite ".backup /var/lib/tr
 `tbf_bot_errors_1h`（0 件でも必須）、`tbf_bot_running`、`tbf_bot_equity_usd`、
 `tbf_bot_return_ratio`、`tbf_bot_drawdown_ratio`（下落幅を正の比率で表す）を出します。
 建玉は `tbf_bot_position_qty` に `instrument` を付けます。
+比較表の「種類」は戦略の種類 (順張り・急騰追い・マーケットメイク・価格差・金利差・割安買い) です。`bots/` の bot は `Bot(category=...)` に書き、サービスで動かすものは各自の出力に書いてあります。
+
 pdxgap・monpump・astergap・hlgap・lstdip はサービスのまま「Bot 一覧」の比較表に載せます。pdxgap・hlgap・astergap の名前を押すと「価格差 bot (paper)」がその bot を選んだ状態で開きます。monpump と lstdip はそれぞれの専用ページを開きます。
 astergap と hlgap の記録と比較条件は [Aster と Hyperliquid](astergap.md) にまとめています。
 pdxgap の期間別リターンと評価額の計算方法は [pdxgap の paper 口座](pdxgap.md#paper-の仮想元本と成績) を参照してください。

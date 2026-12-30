@@ -195,6 +195,7 @@ def okx_perp(coin: str):
 
 bot = Bot(
     id="alt_pump_follow",
+    category="急騰追い",
     description="alt pump search (TradingView) の点灯を Webhook で受け、数日見張って日足で上げた翌日にロング (OKX 先物)",
     # 別名は通知の symbol と同じ通貨名。急騰するアルトは最大レバレッジが低いことがあるので維持証拠金率は高めに置く
     instruments={c: okx_perp(c) for c in COINS},

@@ -165,7 +165,7 @@ class Book:
             out.metric(name, name, "gauge", [(labels | extra, value)])
 
         gauge("tbf_bot_running", int(healthy))
-        gauge("tbf_bot_info", 1, description="CBRS Lighter売り・xyz買い")
+        gauge("tbf_bot_info", 1, description="CBRS Lighter売り・xyz買い", category="金利差")
         gauge("tbf_bot_updated_timestamp_seconds", ts)
         gauge("tbf_bot_errors_1h", self.db.execute(
             "SELECT count(*) FROM samples WHERE ts>=? AND action IN ('ERROR','REVIEW')", (now-HOUR,)).fetchone()[0])

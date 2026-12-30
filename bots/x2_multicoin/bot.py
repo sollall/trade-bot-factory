@@ -130,6 +130,7 @@ def strategy(ctx: Context):
 
 bot = Bot(
     id="x2_multicoin",
+    category="マーケットメイク",
     description="Hyperliquid 先物の低頻度マーケットメイク X2 (BTC 連動) を ETH / LINK / AVAX / SOL で",
     instruments={
         **{c: perp(c, fees=FEES, maintenance_margin=MAINTENANCE[c]) for c in COINS},

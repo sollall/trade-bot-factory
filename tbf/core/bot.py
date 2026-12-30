@@ -195,6 +195,8 @@ class Bot:
     # 配分時に手数料ぶん残しておく現金の比率
     cash_buffer: float = 0.005
     description: str = ""
+    # 戦略の種類を短い言葉で (順張り・マーケットメイク・価格差 など)。監視の一覧に出て、同じ種類の bot を見分けるのに使う
+    category: str = ""
     # 秒。指定すると「高頻度 bot」: 確定足ごとではなく、サーバー内のループで interval 秒ごとに戦略が呼ばれる (docs/vps.md)
     interval: Optional[float] = None
     # 別名 -> 銘柄 を作る関数。指定すると、instruments に無い銘柄も扱える (通知で動く高頻度 bot 用)。

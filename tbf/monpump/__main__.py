@@ -319,6 +319,7 @@ def render_metrics(path, failures):
     def gauge(name, value):
         out.metric("tbf_bot_" + name, name, "gauge", [(labels, value)])
 
+    out.metric("tbf_bot_info", "Strategy category", "gauge", [({**labels, "category": "急騰追い"}, 1)])
     gauge("errors_1h", sum(n for stamp, n in failures if stamp > now - HOUR))
     if path.exists():
         book = json.loads(path.read_text())

@@ -65,6 +65,7 @@ def strategy(ctx: Context):
 
 bot = Bot(
     id="btc_vol_breakout",
+    category="順張り",
     description="BTC 現物の高値抜け (Donchian) ロング。持ち高は 目標ボラ ÷ 実現ボラ で 0〜1",
     instruments={
         # 価格・足は Coinbase から取る (Binance は Cloudflare Workers から取れない。docs/market-data.md)

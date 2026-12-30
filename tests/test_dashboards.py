@@ -199,6 +199,9 @@ def test_overview_compares_all_bots_and_links_to_their_pages():
     (info,) = [t for t in panel["targets"] if "tbf_bot_info" in t["expr"]]
     assert "description" in info["expr"] and "Value #" + info["refId"] in hidden
     assert organize["options"]["renameByName"]["description"] == "戦略"
+    # 種類 (順張り・価格差 など) も同じ系列のラベルから。bot 名のすぐ右に置いて、同じ種類を見比べやすくする
+    assert "category" in info["expr"] and organize["options"]["renameByName"]["category"] == "種類"
+    assert organize["options"]["indexByName"]["category"] == organize["options"]["indexByName"]["bot"] + 1
     uids = {d["uid"] for d in PAGES.values()}
     for title in ("bot の比較", "常駐の道具"):
         first = _panel(OVERVIEW, title)["targets"][0]["expr"]
@@ -446,3 +449,10 @@ def test_page_ids_fit_grafanas_limit():
     # Grafana は 40 文字を超える uid のページを読み込まない (一覧からのリンクも切れる)。
     for name, page in PAGES.items():
         assert len(page["uid"]) <= 40, name
+
+
+def test_every_deployed_bot_says_what_kind_of_strategy_it_is():
+    # 一覧の「種類」が空のままにならないように。bot を足したら category も書く
+    from tbf.registry import load_all
+
+    assert all(b.category for b in load_all())
