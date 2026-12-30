@@ -3,7 +3,7 @@
   "title": "価格差 bot (paper)",
   "description": "Paradex・Hyperliquid・Aster の ±5% の主口座を切り替えて表示します。仮想元本は各 1,000 USD、片側の指値上限は Paradex が 10,000 USD、他は 1,000 USD。証拠金・清算は未反映です。",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -1130,13 +1130,25 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (instrument) (tbf_bot_position_qty{mode=\"paper\",bot=\"$bot\"})",
+          "expr": "max by (instrument) (label_join(gap_paper_position_qty{mode=\"paper\",bot=\"$bot\"}, \"instrument\", \" @\", \"market\", \"venue\") or on (mode, bot) tbf_bot_position_qty{mode=\"paper\",bot=\"$bot\"}) != 0",
           "format": "table",
           "instant": true,
           "range": false
         }
       ],
       "transformations": [
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "数量",
+            "mode": "unary",
+            "unary": {
+              "fieldName": "Value",
+              "operator": "abs"
+            },
+            "replaceFields": false
+          }
+        },
         {
           "id": "organize",
           "options": {
@@ -1145,33 +1157,97 @@
             },
             "indexByName": {
               "instrument": 0,
-              "Value": 1
+              "Value": 1,
+              "数量": 2
             },
             "renameByName": {
               "instrument": "銘柄",
-              "Value": "数量 (枚)"
+              "Value": "売買"
             }
           }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "持ち高なし",
+          "noValue": "—",
           "custom": {
             "align": "auto",
-            "filterable": false
+            "filterable": true
           }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "数量 (枚)"
+              "options": "売買"
             },
             "properties": [
               {
-                "id": "decimals",
-                "value": 6
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": -1e+99,
+                      "to": 0,
+                      "result": {
+                        "text": "売り",
+                        "color": "red",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0,
+                      "to": 1e+99,
+                      "result": {
+                        "text": "買い",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "数量"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.filterable",
+                "value": false
+              },
+              {
+                "id": "custom.width",
+                "value": 160
               }
             ]
           }
@@ -1179,17 +1255,18 @@
       },
       "options": {
         "showHeader": true,
-        "cellHeight": "md",
+        "cellHeight": "sm",
         "footer": {
-          "show": false,
-          "reducer": [
-            "sum"
-          ],
-          "countRows": false,
-          "fields": ""
-        }
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "銘柄",
+            "desc": false
+          }
+        ]
       },
-      "description": "持ち高が無いときは空になる",
+      "description": "数量が残っている銘柄の売買方向と数量です。価格差 bot は取引所ごとに表示します。収集は 1 分ごとで、保有がないときやデータが未取得のときは空欄です。",
       "gridPos": {
         "x": 12,
         "y": 12,
@@ -1200,7 +1277,7 @@
     {
       "id": 919,
       "type": "row",
-      "title": "ここから下は価格差 bot だけの数字 (3 つの比較・注文・指値までの距離・条件別の比較)",
+      "title": "ここから下は価格差 bot だけの数字 (3 つの比較・ポジション一覧・注文・指値までの距離・条件別の比較)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1832,6 +1909,256 @@
       }
     },
     {
+      "id": 75,
+      "type": "table",
+      "title": "保有中のポジション · 3 つの bot (±5%、マイナスは売り)",
+      "description": "選択中の bot にかかわらず、各主口座の保有を 1 銘柄 1 行で表示します。正は買い、負は売り。片側のみは、どちらかの数量が 0 の状態です。取引所によって 1 枚の単位が異なることがあります。評価額の集計から外れた保有も含みます。収集は 1 分ごとです。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",venue=~\"paradex|hyperliquid|aster\"}) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",venue=\"binance\"}) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "bot": 0,
+              "market": 1,
+              "Value #C": 2,
+              "Value #A": 3,
+              "Value #B": 4
+            },
+            "renameByName": {
+              "market": "銘柄",
+              "Value #C": "保有状況",
+              "Value #A": "指値側 (枚)",
+              "Value #B": "Binance (枚)"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bot"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pdxgap": {
+                        "text": "pdxgap (Paradex)",
+                        "index": 0
+                      },
+                      "astergap": {
+                        "text": "astergap (Aster)",
+                        "index": 1
+                      },
+                      "hlgap": {
+                        "text": "hlgap (Hyperliquid)",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "${__value.raw} を下に表示",
+                    "url": "${__url.path}?var-bot=${__value.raw}&${__url_time_range}",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "保有状況"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "片側のみ",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "2": {
+                        "text": "両側",
+                        "color": "text",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 142
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(指値側|Binance) \\(枚\\)$"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.filterable",
+                "value": false
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "0",
+                        "color": "text",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": -1e+99,
+                      "to": 0,
+                      "result": {
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0,
+                      "to": 1e+99,
+                      "result": {
+                        "color": "green",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "bot",
+            "desc": false
+          },
+          {
+            "displayName": "銘柄",
+            "desc": false
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 8
+      }
+    },
+    {
       "id": 67,
       "type": "stat",
       "title": "稼働と注文 · ±5%",
@@ -1842,7 +2169,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 34,
         "w": 10,
         "h": 4
       },
@@ -1977,7 +2304,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 26,
+        "y": 34,
         "w": 9,
         "h": 4
       },
@@ -2050,7 +2377,7 @@
       },
       "gridPos": {
         "x": 19,
-        "y": 26,
+        "y": 34,
         "w": 5,
         "h": 4
       },
@@ -2141,7 +2468,7 @@
       "description": "上の「銘柄」を選ぶ (または「指値に近い順」の銘柄名を押す) と、その銘柄の値段と、いま置いている指値の位置が出る。値段はどれも指値を置く市場の単位。Binance の基準は Binance の最後の約定値、破線が置いている指値 (入口の買い・売り、持ち高があるときは出口)。1 分ごとの記録なので、その間の動きは出ない。右の表は今の値",
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 38,
         "w": 24,
         "h": 9
       },
@@ -2402,7 +2729,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 47,
         "w": 11,
         "h": 8
       },
@@ -2617,7 +2944,7 @@
       },
       "gridPos": {
         "x": 11,
-        "y": 39,
+        "y": 47,
         "w": 13,
         "h": 8
       },
@@ -2680,7 +3007,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 55,
         "w": 24,
         "h": 9
       },
@@ -2765,7 +3092,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 64,
         "w": 24,
         "h": 8
       },
@@ -2818,7 +3145,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 72,
         "w": 8,
         "h": 8
       },
@@ -2909,7 +3236,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 64,
+        "y": 72,
         "w": 8,
         "h": 8
       },
@@ -3000,7 +3327,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 64,
+        "y": 72,
         "w": 8,
         "h": 8
       },

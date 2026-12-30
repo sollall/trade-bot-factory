@@ -1,9 +1,9 @@
 {
   "uid": "trade-bot-factory",
   "title": "Bot 一覧",
-  "description": "動かしている bot と道具の一覧と比較",
+  "description": "bot の成績、保有中のポジション、常駐の道具を一覧で確認できます。",
   "schemaVersion": 39,
-  "version": 8,
+  "version": 9,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -881,7 +881,7 @@
                     "type": "value",
                     "options": {
                       "live": {
-                        "text": "本番",
+                        "text": "live",
                         "color": "orange",
                         "index": 0
                       },
@@ -1357,6 +1357,248 @@
       }
     },
     {
+      "id": 14,
+      "type": "table",
+      "title": "保有中のポジション",
+      "description": "選んだ mode の最新の保有を表示します。bot 名から詳細を開けます。価格差 bot は指値側の銘柄名に取引所を添えて、数量のある側を 1 行ずつ表示します。管理外は運用から外れた bot に残った分です。収集は 1 分ごとで、未取得の保有は表示できません。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|hlgap|astergap)\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\")",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "数量",
+            "mode": "unary",
+            "unary": {
+              "fieldName": "Value",
+              "operator": "abs"
+            },
+            "replaceFields": false
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "mode": 0,
+              "bot": 1,
+              "instrument": 2,
+              "Value": 3,
+              "数量": 4,
+              "page": 5
+            },
+            "renameByName": {
+              "instrument": "銘柄",
+              "Value": "売買"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mode"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "live": {
+                        "text": "live",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "paper": {
+                        "text": "paper",
+                        "color": "blue",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bot"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "${__data.fields.bot} のページを開く",
+                    "url": "/d/${__data.fields.page}?var-mode=${__data.fields.mode}&var-bot=${__data.fields.bot}&${__url_time_range}"
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 255
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "page"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "売買"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": -1e+99,
+                      "to": 0,
+                      "result": {
+                        "text": "売り",
+                        "color": "red",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0,
+                      "to": 1e+99,
+                      "result": {
+                        "text": "買い",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "数量"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.filterable",
+                "value": false
+              },
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "mode",
+            "desc": false
+          },
+          {
+            "displayName": "bot",
+            "desc": false
+          },
+          {
+            "displayName": "銘柄",
+            "desc": false
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 9
+      }
+    },
+    {
       "id": 11,
       "type": "timeseries",
       "title": "リターンの比較 (選んだ期間の始まりを 0% にそろえる)",
@@ -1574,7 +1816,7 @@
       "description": "割当資金に対する増減。期間の途中で始まった bot は、始めたときを 0% とする",
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 24,
         "w": 12,
         "h": 10
       }
@@ -1797,7 +2039,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 24,
         "w": 12,
         "h": 10
       }
@@ -2001,7 +2243,7 @@
       "description": "「bot の比較」に載るサービスは除く。mode の絞り込みは効かない。",
       "gridPos": {
         "x": 0,
-        "y": 25,
+        "y": 34,
         "w": 24,
         "h": 8
       }

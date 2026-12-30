@@ -3,7 +3,7 @@
   "title": "monpump (paper)",
   "description": "",
   "schemaVersion": 39,
-  "version": 7,
+  "version": 8,
   "editable": true,
   "time": {
     "from": "now-7d",
@@ -1079,13 +1079,25 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (instrument) (tbf_bot_position_qty{mode=\"paper\", bot=\"monpump\"})",
+          "expr": "max by (instrument) (label_join(gap_paper_position_qty{mode=\"paper\", bot=\"monpump\"}, \"instrument\", \" @\", \"market\", \"venue\") or on (mode, bot) tbf_bot_position_qty{mode=\"paper\", bot=\"monpump\"}) != 0",
           "format": "table",
           "instant": true,
           "range": false
         }
       ],
       "transformations": [
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "数量",
+            "mode": "unary",
+            "unary": {
+              "fieldName": "Value",
+              "operator": "abs"
+            },
+            "replaceFields": false
+          }
+        },
         {
           "id": "organize",
           "options": {
@@ -1094,33 +1106,97 @@
             },
             "indexByName": {
               "instrument": 0,
-              "Value": 1
+              "Value": 1,
+              "数量": 2
             },
             "renameByName": {
               "instrument": "銘柄",
-              "Value": "数量 (枚)"
+              "Value": "売買"
             }
           }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "持ち高なし",
+          "noValue": "—",
           "custom": {
             "align": "auto",
-            "filterable": false
+            "filterable": true
           }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "数量 (枚)"
+              "options": "売買"
             },
             "properties": [
               {
-                "id": "decimals",
-                "value": 6
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": -1e+99,
+                      "to": 0,
+                      "result": {
+                        "text": "売り",
+                        "color": "red",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0,
+                      "to": 1e+99,
+                      "result": {
+                        "text": "買い",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "数量"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.filterable",
+                "value": false
+              },
+              {
+                "id": "custom.width",
+                "value": 160
               }
             ]
           }
@@ -1128,17 +1204,18 @@
       },
       "options": {
         "showHeader": true,
-        "cellHeight": "md",
+        "cellHeight": "sm",
         "footer": {
-          "show": false,
-          "reducer": [
-            "sum"
-          ],
-          "countRows": false,
-          "fields": ""
-        }
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "銘柄",
+            "desc": false
+          }
+        ]
       },
-      "description": "持ち高が無いときは空になる",
+      "description": "数量が残っている銘柄の売買方向と数量です。価格差 bot は取引所ごとに表示します。収集は 1 分ごとで、保有がないときやデータが未取得のときは空欄です。",
       "gridPos": {
         "x": 12,
         "y": 12,
