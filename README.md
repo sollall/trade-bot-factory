@@ -319,6 +319,18 @@ uv run python -m tbf.pdxgap report    # 集計
 設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「価格差 bot (paper)」と「Paradex 詳細」に出る)。
 手元でも上の `uv run` で同じものが動きます。詳細と live に残っていることは [docs/pdxgap.md](docs/pdxgap.md)。
 
+## dYdX の BTC オラクル更新と清算 (ペーパー)
+
+外部市場で BTC が急変して戻ったときに、dYdX の仮指値と Binance の仮想ヘッジを検証します。
+公開データだけを使い、注文は送信しません。手動で起動します。
+
+```bash
+uv run python -m tbf.dydxpaper run --seconds 300
+uv run python -m tbf.dydxpaper report
+```
+
+約定の条件や記録の再生方法は [docs/dydxpaper.md](docs/dydxpaper.md) を参照してください。
+
 ## ラップトークンの割安の見張り (ペーパー)
 
 ETH・BTC 系ラップトークンが DEX で一時的に安くなったのを買い、戻りで売ったとしたらどうなったかを、記録だけします (発注なし・鍵なし)。
