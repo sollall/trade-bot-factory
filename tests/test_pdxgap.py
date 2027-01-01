@@ -874,3 +874,19 @@ def test_each_position_has_its_open_pnl_and_closed_ones_survive_a_restart(tmp_pa
     again.eng.history.extend(read_episodes(store))
     again.eng.restore(store.load())
     assert series(_paper_metrics(again, 13000), "tbf_trade_closed_timestamp_seconds") == [(lab, at)]
+
+
+def test_remaining_gap_uses_the_price_we_could_really_close_at():
+    h = H()
+    _filled(h)                                     # 95.00 で買い。Binance は 96
+    ep = h.eng.episodes[M]
+    h.bn(3000, 100.0)
+    h.md.marks[M] = 99.8
+    h.book(3100, [(97.0, 5.0)], [(99.0, 1.0)])
+    bid = h.md.books[M].best_bid()
+    assert h.eng.remaining_gap(ep, T0 + 3200) == pytest.approx({"mark": 0.002, "book": 1 - bid / 100})
+    assert bid < 99.8 and f'market="{M}",basis="book"}} {round(1 - bid / 100, 6)}' in _paper_metrics(h, 3200)
+    ep.pdx_pos = -3.0                              # 売り持ちは最良売りで買い戻す。Binance より上なら残っている
+    ask = h.md.books[M].best_ask()
+    assert h.eng.remaining_gap(ep, T0 + 3200) == pytest.approx({"mark": -0.002, "book": ask / 100 - 1})
+    assert h.eng.remaining_gap(ep, T0 + 200_000) == {}   # 基準が古い

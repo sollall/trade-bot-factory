@@ -431,7 +431,7 @@ def test_gap_page_starts_with_a_comparison_of_the_three_bots():
 def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_flat():
     table = _panel(GAP, "保有中のポジション")
     assert table is _own(GAP)[1] and table["type"] == "table"
-    a, b, count, *money = table["targets"]
+    a, b, count, *money, by_mark, by_book = table["targets"]
     for t in (a, b, count):
         assert t["instant"] and not t["range"] and t["format"] == "table"
         assert 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"' in t["expr"]
@@ -441,7 +441,7 @@ def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_fl
     assert 'venue="binance"' in b["expr"]
     active = 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"} != 0'
     for leg in (a, b):
-        assert leg["expr"].startswith("max by (bot, market)")
+        assert leg["expr"].startswith("round(max by (bot, market)")
         assert leg["expr"].endswith(f"and on (bot, market) ({active})")
     assert count["expr"] == f"count by (bot, market) ({active})"
     merge, organize = table["transformations"]
@@ -449,8 +449,12 @@ def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_fl
     assert organize["options"]["renameByName"] == {
         "market": "銘柄", "Value #A": "指値側 (枚)", "Value #B": "Binance (枚)", "Value #C": "保有状況",
         "Value #D": "in 時刻", "entry": "in 価格", "Value #E": "いまの価格", "Value #F": "含み損益",
+        "Value #G": "残りの乖離 (マーク)", "Value #H": "残りの乖離 (板)",
     }
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
+    for t, basis in ((by_mark, "mark"), (by_book, "book")):
+        assert t["instant"] and "gap_paper_remaining_gap_ratio{" in t["expr"] and f'basis="{basis}"' in t["expr"]
+    assert '"gap_paper_remaining_gap_ratio"' in src
     for t in money:  # 銘柄の列の名前をそろえて、同じ行に並べる
         (name,) = re.findall(r"tbf_[a-z_]+", t["expr"])
         assert t["instant"] and f'"{name}"' in src and '"market", "$1", "instrument", "(.+)"' in t["expr"]
