@@ -249,3 +249,73 @@ def test_service_has_no_credentials_and_uses_dedicated_paper_db():
     assert "--db /var/lib/trade-bot-multigap-paper/hybrid.sqlite" in unit
     assert "--metrics-port " + unit.split("# tbf-metrics-port: ")[1].splitlines()[0] in unit
     assert "KillSignal=SIGINT" in unit
+
+
+def test_shared_dashboard_dex_hedge_equity_and_restart():
+    bot = account()
+    rt = hybrid.Runtime(bot, {})
+    metrics = hybrid.Metrics(rt)
+    book(bot, DEX, 1000, 98, 99, qty=4)
+    book(bot, ALT, 1000, 101, 102)
+    bot.step(1000)
+    bot.step(1100)
+    rt.last_step = 1100
+    out = metrics.render(1100)
+    lab = 'mode="paper",bot="multigap"'
+    assert f'tbf_bot_capital_usd{{{lab}}} 1000.0' in out
+    assert 'route="成行 · paradex → 未ヘッジ"' in out
+    assert 'leg="hedge"' not in out
+    bot.step(1200)
+    book(bot, DEX, 1300, 100.5, 101)
+    book(bot, ALT, 1300, 100.6, 100.7)
+    rt.last_step = 1300
+    out = metrics.render(1300)
+    assert 'route="成行 · paradex → edgex"' in out
+    assert 'venue="paradex",leg="entry"} 4' in out
+    assert 'venue="edgex",leg="hedge"} -4' in out
+    assert 'basis="mark"' not in out
+    assert 'basis="book"' in out
+    p = bot.positions[SYM]
+    expected = 4 * (100.5 - p.price + p.hedge_px - 100.7 - (p.price+p.hedge_px)*.00045)
+    assert metrics.peak == pytest.approx(1000 + expected)
+    assert f'tbf_bot_equity_usd{{{lab}}} {metrics.peak}' in out
+    book(bot, DEX, 1500, 98, 99)
+    metrics.sample(1500)
+    assert metrics.max_dd > 0
+    restarted = hybrid.Metrics(rt)
+    assert (restarted.peak, restarted.max_dd) == (metrics.peak, metrics.max_dd)
+    bot.reset(ALT)
+    out = restarted.render(1600)
+    assert f'gap_paper_equity_available{{{lab}}} 0' in out
+    assert f'tbf_bot_equity_usd{{{lab}}}' not in out
+    assert f'tbf_bot_position_unrealized_usd{{{lab}}}' not in out
+    assert f'gap_paper_remaining_gap_ratio{{{lab}}}' not in out
+
+
+def test_dashboard_history_bounded_totals_and_distances():
+    from tbf.multigap.portfolio import Position
+
+    bot = account(taker_enabled=False)
+    rt = hybrid.Runtime(bot, {})
+    for i in range(32):
+        p = Position("maker" if i % 2 else "taker", DEX, 1, 2, 100, 1000 + i)
+        bot.positions[SYM] = p
+        bot.settle(p, 5000 + i, 101, 0, "flatten")
+    metrics = hybrid.Metrics(rt)
+    rt.last_step = 51000
+    book(bot, DEX, 51000, 100, 101)
+    book(bot, BN, 51000, 100, 101)
+    bot.step(51000)
+    bot.step(51500)
+    out = metrics.render(51500)
+    assert out.count('tbf_trade_closed_timestamp_seconds{') == 30
+    assert 'opened_ms="1001"' not in out and 'opened_ms="1002"' in out
+    assert 'route="指値 · paradex → 片側撤退"' in out
+    assert 'route="成行 · paradex → 片側撤退"' in out
+    for key in ("closed", "flatten"):
+        for method in ("指値", "成行"):
+            assert f'multigap_method_{key}{{mode="paper",bot="multigap",method="{method}"}} 16' in out
+    assert sum(r["net"] for r in metrics.methods.values()) == pytest.approx(metrics.net)
+    assert 'gap_paper_orders{mode="paper",bot="multigap"} 2' in out
+    assert 'symbol="STRK @paradex",side="buy"} 526.32' in out
+    assert 'symbol="STRK @paradex"' not in metrics.render(56500)

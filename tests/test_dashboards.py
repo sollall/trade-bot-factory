@@ -353,14 +353,14 @@ def test_monpump_page_uses_metrics_that_exist(tmp_path):
 def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
     (bot,) = GAP["templating"]["list"]
     assert bot["name"] == "bot" and not bot["multi"] and not bot["includeAll"]
-    assert {opt["value"] for opt in bot["options"]} == {"pdxgap", "hlgap", "astergap"}
+    assert {opt["value"] for opt in bot["options"]} == {"pdxgap", "hlgap", "astergap", "multigap"}
     assert bot["current"]["value"] == "pdxgap"
     table = _panel(OVERVIEW, "bot の比較")
-    assert f'"page", "{GAP["uid"]}", "bot", "(pdxgap|hlgap|astergap)"' in table["targets"][0]["expr"]
+    assert f'"page", "{GAP["uid"]}", "bot", "(pdxgap|hlgap|astergap|multigap)"' in table["targets"][0]["expr"]
     assert "var-bot=${__data.fields.bot}" in json.dumps(table["fieldConfig"])
     tools = _panel(OVERVIEW, "常駐の道具")
     for target in tools["targets"]:
-        assert all(f'service!="{s}"' in target["expr"] for s in ("pdxgap", "astergap-paper", "hlgap-paper", "monpump-paper"))
+        assert all(f'service!="{s}"' in target["expr"] for s in ("pdxgap", "astergap-paper", "hlgap-paper", "multigap-paper", "monpump-paper"))
     # 旧 URL は配信・約定など Paradex 専用の詳細を残す。
     detail = PAGES["pdxgap"]
     assert detail["uid"] == "trade-bot-factory-pdxgap"
@@ -370,7 +370,7 @@ def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
 
 def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    comparisons = (_panel(GAP, "3 つの比較"), _panel(GAP, "保有中のポジション"))
+    comparisons = (_panel(GAP, "4 つの比較"), _panel(GAP, "保有中のポジション"))
     for panel in _panels(GAP):
         if panel in comparisons:
             continue
@@ -378,7 +378,11 @@ def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
             expr = target["expr"]
             assert 'mode="paper",bot="$bot"' in expr and "or vector(0)" not in expr
             assert all(f'"{name}"' in src for name in re.findall(r"\bgap_paper_[a-z0-9_]+", expr))
-            if "乖離率別" in panel["title"]:
+            if "乖離率別" in panel["title"] and target["refId"] == "B":
+                assert re.fullmatch(r'multigap_method_(net|closed|flatten)\{mode="paper",bot="\$bot"\}', expr)
+                assert target["legendFormat"] == "{{method}}"
+            elif "乖離率別" in panel["title"]:
+                assert 'bot!="multigap"' in expr
                 assert '__name__="${bot}_' in expr and '",mode="paper"}' in expr and 'gap_bp="500"' not in expr
                 assert "or on ()" in expr  # 同じ主口座を 2 回表示しない
             else:
@@ -412,10 +416,10 @@ def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
             assert "clamp_min(" in expr and "/ 100" in expr
 
 
-def test_gap_page_starts_with_a_comparison_of_the_three_bots():
-    # いちばん上は 3 つの bot の比較。どれも主口座 (±5%) を 1 行ずつ。名前を押すと、下の表示がその bot に切り替わる
+def test_gap_page_starts_with_a_comparison_of_the_four_bots():
+    # 共通の上部の下は 4 つの bot の比較。どれも主口座を 1 行ずつ。名前を押すと、下の表示がその bot に切り替わる
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    compare = _panel(GAP, "3 つの比較")
+    compare = _panel(GAP, "4 つの比較")
     assert compare["type"] == "table" and compare is _own(GAP)[0]  # 共通の上部のすぐ下
     bots = {o["value"] for o in GAP["templating"]["list"][0]["options"]}
     for t in compare["targets"]:
@@ -434,12 +438,15 @@ def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_fl
     a, b, count, *money, by_mark, by_book = table["targets"]
     for t in (a, b, count):
         assert t["instant"] and not t["range"] and t["format"] == "table"
-        assert 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"' in t["expr"]
+        assert 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap|multigap"' in t["expr"]
         assert "$bot" not in t["expr"] and "$market" not in t["expr"]
     # 保有中の組だけを選び、0 の脚もそのまま表示。両側とも 0 の銘柄は載せない。
     assert 'venue=~"paradex|hyperliquid|aster"' in a["expr"]
     assert 'venue="binance"' in b["expr"]
-    active = 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"} != 0'
+    assert 'leg="entry"' in a["expr"] and 'leg="hedge"' in b["expr"]
+    assert all('leg=""' in t["expr"] for t in (a, b))
+    assert 'entry, route' in money[0]["expr"]
+    active = 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap|multigap"} != 0'
     for leg in (a, b):
         assert leg["expr"].startswith("round(max by (bot, market)")
         assert leg["expr"].endswith(f"and on (bot, market) ({active})")
@@ -447,9 +454,9 @@ def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_fl
     merge, organize = table["transformations"]
     assert merge["id"] == "merge"
     assert organize["options"]["renameByName"] == {
-        "market": "銘柄", "Value #A": "指値側 (枚)", "Value #B": "Binance (枚)", "Value #C": "保有状況",
+        "market": "銘柄", "Value #A": "入口 (枚)", "Value #B": "ヘッジ (枚)", "route": "注文 · 経路", "Value #C": "保有状況",
         "Value #D": "in 時刻", "entry": "in 価格", "Value #E": "いまの価格", "Value #F": "含み損益",
-        "Value #G": "残りの乖離 (マーク)", "Value #H": "残りの乖離 (板)",
+        "Value #G": "残り (マーク)", "Value #H": "残り (板)",
     }
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
     for t, basis in ((by_mark, "mark"), (by_book, "book")):
@@ -467,7 +474,7 @@ def test_gap_page_lists_closed_positions_of_the_selected_bot():
     assert t["instant"] and t["expr"] == 'tbf_trade_closed_timestamp_seconds{mode="paper",bot="$bot"} * 1000'
     assert '"tbf_trade_closed_timestamp_seconds"' in src
     (cols,) = [x["options"]["renameByName"] for x in table["transformations"] if x["id"] == "organize"]
-    assert list(cols.values()) == ["銘柄", "in 時刻", "in 価格", "exit 時刻", "exit 価格", "損益", "損益 %", "集計"]
+    assert list(cols.values()) == ["銘柄", "in 時刻", "in 価格", "exit 時刻", "exit 価格", "損益", "損益 %", "集計", "注文 · 経路"]
 
 
 def test_bot_page_lists_recent_fills_newest_first():

@@ -57,7 +57,7 @@ async def stream(bot, venue, url, mapping, symbols=(), on_reset=None):
                         sender.cancel()
                         await asyncio.gather(sender, return_exceptions=True)
         except (websockets.WebSocketException, OSError, TimeoutError, ValueError, KeyError, TypeError) as exc:
-            logging.warning("%s 配信中断 %s", venue, exc)
+            logging.getLogger(__name__).warning("%s 配信中断 %s", venue, exc)
         finally:
             if on_reset:
                 on_reset()
