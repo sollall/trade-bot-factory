@@ -10,7 +10,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from tbf.pdxgap.feeds import STALE_SEC
-from tbf.promtext import Lines
+from tbf.promtext import Lines, price_text
 
 if TYPE_CHECKING:
     from tbf.pdxgap.feeds import FeedStatus
@@ -72,7 +72,8 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
     m("pdxgap_gaps_total", "Paradex の約定のチャンネルが切れていた区間の数 (再起動しても続く)", "counter", [({}, t.gaps)])
     m("pdxgap_excluded_episodes_total", "ヘッジの値段が分からず損益の通算から外した取得 (再起動しても続く)", "counter", [({}, t.excluded_unknown)])
     if eng.account:
-        _paper_bot(out, eng, feeds, nowms, len(upnl) == len(eng.episodes), distances)
+        priced = all(eng.left_out(ep) or eng.account_mark(ep, nowms) is not None for ep in eng.episodes.values())
+        _paper_bot(out, eng, feeds, nowms, priced, distances)
     return out.text()
 
 
@@ -146,6 +147,7 @@ def paper_bot_metrics(
     gauge("gap_paper_ready_markets", len(ready))
     gauge("gap_paper_orders", len(eng.broker.open_orders()))
     gauge("gap_paper_positions", len(eng.episodes))
+    gauge("gap_paper_left_out", sum(eng.left_out(ep) for ep in eng.episodes.values()))
     gauge("gap_paper_closed", eng.totals.episodes)
     gauge("gap_paper_excluded", eng.totals.excluded_unknown)
     gauge("gap_paper_realized_usd", eng.totals.pnl)
@@ -165,10 +167,38 @@ def paper_bot_metrics(
         for mk, side, bps in distances if mk in ready
     ]
     out.metric("gap_paper_order_distance_bps", "Distance from same-side quote to entry order (bps)", "gauge", entries)
-    # 銘柄を選んでチャートにする用 (Grafana)。値段と、いま置いている指値の位置。銘柄の略称は上の距離と同じ
-    prices = [
-        ({**labels, "symbol": mk.removesuffix(suffix), "kind": kind}, price)
-        for mk, kind, price in eng.price_levels(now) if mk in ready
-    ]
-    out.metric("gap_paper_price", "Reference, best bid/ask and resting order prices (maker venue units)", "gauge", prices)
+    _position_rows(out, eng, labels)
     return valid
+
+
+def _position_rows(out: Lines, eng: Engine, labels: dict) -> None:
+    """ポジションごとの含み損益と、終わったポジション。名前と項目は worker の bot (tbf/worker/ops.py) と同じ。
+    値段は指値を置いた側のもの。損益は両脚の合計で、手数料と資金調達を含む"""
+    opened, marks, unrealized = [], [], []
+    for market, ep in eng.episodes.items():
+        lab = {**labels, "instrument": market}
+        entry = ep.entry_usd / ep.entry_qty if ep.entry_qty else ep.entry_px
+        opened.append(({**lab, "side": "long" if ep.side > 0 else "short", "entry": price_text(entry)}, ep.t1 / 1000))
+        try:
+            value = None if market in eng.gone else eng.unrealized(ep)  # 上場廃止の銘柄は、残っている値段も古い
+        except (KeyError, TypeError, ValueError, AttributeError):  # 壊れた気配 (account.open_pnl と同じ)
+            value = None
+        if value is not None:
+            marks.append((lab, eng.md.marks[market]))
+            unrealized.append((lab, round(value, 6)))
+    out.metric("tbf_bot_position_opened_timestamp_seconds", "When the open position was entered", "gauge", opened)
+    out.metric("tbf_bot_position_price", "Maker venue mark price of the open position", "gauge", marks)
+    out.metric("tbf_bot_position_unrealized_usd", "Open PnL of both legs including booked fees and funding", "gauge", unrealized)
+    closed = []
+    for r in eng.history:
+        # 出口の約定は、建てた側と逆の、指値を置いた側の約定
+        exits = [f for f in r["fills"] if f["venue"] == eng.maker_venue and f["side"] != r["side"]]
+        qty = sum(f["qty"] for f in exits)
+        closed.append(({
+            **labels, "id": r["id"], "instrument": r["market"], "side": "long" if r["side"] == "BUY" else "short",
+            "opened_ms": r["t1"], "entry": price_text(r["entry_usd"] / r["entry_qty"] if r["entry_qty"] else r["entry_px"]),
+            "exit": price_text(sum(f["qty"] * f["px"] for f in exits) / qty) if qty else "", "qty": f"{r['entry_qty']:.10g}",
+            "pnl": f"{r['pnl']:.10g}", "ret": f"{r['pnl'] / r['entry_usd']:.10g}" if r["entry_usd"] else "",
+            "excluded": "yes" if r["pnl_excluded"] else "no",
+        }, r["closed_at"] / 1000))
+    out.metric("tbf_trade_closed_timestamp_seconds", "Recent closed positions (one series per round trip)", "gauge", closed)

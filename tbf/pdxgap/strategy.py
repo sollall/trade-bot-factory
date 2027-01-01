@@ -47,6 +47,7 @@ from tbf.pdxgap.market import (
 ENTRY_BUY, ENTRY_SELL, EXIT = "entry_buy", "entry_sell", "exit"
 EXIT_AFTER_MS = 1000       # 最初の約定からこれだけ経ってから出口を置く (ヘッジが付くのを待つ)
 HEDGE_RETRY_MS = 1000
+HISTORY_KEEP = 30          # 終わったポジションの表に出す件数
 FILLS_KEEP = 200           # 1 回の取得で残す約定の行数 (多すぎる分は数だけ)
 GAP_WINDOW_MS = 60_000     # 「直近 1 分の最大乖離」の窓 (Grafana 用。刺さらない間も Binance との差が見えるように)
 PREMIUM_FRESH_MS = 120_000  # Binance の精算を、前に取った行の率で数えてよい間隔 (これより空いたら率が分からない)
@@ -131,8 +132,10 @@ class Engine:
         self.episodes: dict[str, Episode] = {}
         self.placed: dict[tuple[str, str], tuple[int, float, float]] = {}   # (銘柄, 役目) -> (向き, 値段, 数量) 置いているもの
         self.totals = Totals()
+        self.gone: set[str] = set()
         self.account = PaperAccount(sched.now) if self.maker_venue == "paradex" and cfg.mode == "paper" else None
         self.counters = Counters()
+        self.history: deque[dict] = deque(maxlen=HISTORY_KEEP)  # 最近閉じた取得 (表示用。起動時に episodes.jsonl から読む)
         self.outbox: list[dict] = []            # 閉じたが episodes.jsonl にまだ足していない取得
         self.written_ids: set[str] = set(written_ids or ())
         self.gap_since: dict[str, int] = {}     # 銘柄 -> 約定のチャンネルが切れた時刻
@@ -165,6 +168,8 @@ class Engine:
 
     def set_markets(self, infos: list[MarketInfo]) -> None:
         new = {i.pdx: i for i in infos if (not self.cfg.markets or i.pdx in self.cfg.markets)}
+        # 持ったまま一覧から消えた銘柄 (上場廃止など)。値段も約定も来ないので、購読と評価から外す
+        self.gone = {m for m in self.episodes if m not in new}
         # 持ち高のある銘柄は、一覧から消えても情報を残す (閉じるため)
         for m in self.episodes:
             if m not in new and m in self.markets:
@@ -467,6 +472,7 @@ class Engine:
         for rec in self.outbox:
             if rec["id"] not in self.written_ids:
                 self.on_episode(rec)
+                self.history.append(rec)
                 self.written_ids.add(rec["id"])
         self.outbox.clear()
         self.on_change()
@@ -661,26 +667,12 @@ class Engine:
                 out.append((o["market"], "sell", (o["price"] / b.best_ask() - 1) * 1e4))
         return out
 
-    def price_levels(self, now: int) -> list[tuple[str, str, float]]:
-        """銘柄ごとの値段と指値の位置 (どれも指値を置く市場の単位)。Grafana のチャート用。
-        ref = Binance の基準、best_bid・best_ask = 板の最良、entry_buy・entry_sell・exit = いま置いている指値。
-        基準が古い・板が無いものは出さない"""
-        out = []
-        for m, info in sorted(self.markets.items()):
-            ref = self.md.ref_price(info, now, self.cfg.max_ref_age_sec * 1000)
-            if ref:
-                out.append((m, "ref", ref))
-            b = self.md.books.get(m)
-            if b is not None and b.ok:
-                for kind, px in (("best_bid", b.best_bid()), ("best_ask", b.best_ask())):
-                    if px:
-                        out.append((m, kind, px))
-        for o in self.broker.open_orders():
-            if o["role"] in (ENTRY_BUY, ENTRY_SELL, EXIT):
-                out.append((o["market"], o["role"], o["price"]))
-        return out
-
     # ---- 見るため
+
+    def left_out(self, ep: Episode) -> bool:
+        """口座の評価に入れない取得: 閉じても損益の通算に入らないもの、上場廃止で値段がもう付かないもの。
+        待てば値段が戻るもの (配信の遅れなど) は含めない"""
+        return ep.hedge_unknown_qty > 0 or ep.market in self.gone
 
     def account_mark(self, ep: Episode, now: int) -> float | None:
         return open_pnl(self, ep, now)

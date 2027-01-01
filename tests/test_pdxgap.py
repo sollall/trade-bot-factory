@@ -633,10 +633,6 @@ def test_gap_metrics_show_distance_from_binance_without_fills():
     # 買い 95.00 まで最良買い 99 から 421 bps、売り 105.00 まで最良売り 101.5 から 345 bps
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="buy"} 421.05' in text
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="sell"} 344.83' in text
-    # 銘柄を選んでチャートにする用: Binance の基準・板の最良・置いている指値の値段
-    prices = {l.split('kind="')[1].split('"')[0]: float(l.rsplit(" ", 1)[1]) for l in text.splitlines() if l.startswith("gap_paper_price{")}
-    assert prices == {"ref": 100.0, "best_bid": 99.0, "best_ask": 101.5, "entry_buy": 95.0, "entry_sell": 105.0}
-    assert 'gap_paper_price{mode="paper",bot="pdxgap",symbol="XYZ",kind="ref"} 100' in text
     assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="buy"} 421.05' in text
     assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="sell"} 344.83' in text
     assert 'gap_paper_order_distance_bps{' not in _paper_metrics(h, 12000)  # 古い基準値
@@ -787,7 +783,8 @@ def test_paper_unknown_hedge_is_not_valued_even_with_current_prices():
     _filled(h, bq=2.0)
     h.at(6000)
     assert h.eng.episodes[M].hedge_unknown_qty > 0
-    assert 'tbf_bot_equity_usd' not in _paper_metrics(h, 6000)
+    text = _paper_metrics(h, 6000)
+    assert h.eng.account.equity == 1000 and 'gap_paper_left_out{mode="paper",bot="pdxgap"} 1' in text
     _close(h)
     assert h.eng.account.equity == 1000 and h.eng.totals.excluded_unknown == 1
 
@@ -825,3 +822,55 @@ def test_account_requires_all_positions_to_be_priced_and_ignores_bad_quotes():
     h.md.set_bn_quote(other.bn, T0 + 5300, 95.9, 100, 96.1, 100)
     h.at(10000)
     assert h.eng.account.equity == pytest.approx(1000 + 2 * h.eng.unrealized(h.eng.episodes[M]))
+
+
+def test_a_delisted_holding_is_left_out_instead_of_blanking_the_account():
+    from dataclasses import replace
+
+    h = H()
+    h.md.mark_times[M] = T0
+    _filled(h)
+    value = h.eng.account.equity
+    other = replace(INFO, pdx="GONE-USD-PERP", bn="GONEUSDT")
+    h.eng.set_markets([INFO, other])
+    h.eng.episodes[other.pdx] = replace(h.eng.episodes[M], market=other.pdx)
+    h.at(5000)
+    assert h.eng.account.equity is None and not h.eng.gone  # 一覧にある間は、値段を待つ
+    h.eng.set_markets([INFO])
+    assert h.eng.gone == {other.pdx} and other.pdx in h.eng.markets
+    h.bn(9900, 96)
+    h.at(10000)
+    assert h.eng.account.equity == pytest.approx(1000 + h.eng.unrealized(h.eng.episodes[M])) and value is not None
+    assert 'gap_paper_left_out{mode="paper",bot="pdxgap"} 1' in _paper_metrics(h, 10000)
+    h.eng.set_markets([INFO, other])  # 一覧に戻ったら、また評価する
+    assert not h.eng.gone
+
+
+def test_each_position_has_its_open_pnl_and_closed_ones_survive_a_restart(tmp_path):
+    import re
+
+    def series(text, name):
+        got = [ln for ln in text.splitlines() if ln.startswith(name + "{")]
+        return [(dict(re.findall(r'(\w+)="([^"]*)"', ln)), float(ln.rsplit(" ", 1)[1])) for ln in got]
+
+    store = StateStore(tmp_path / "state.json")
+    h = H(store=store)
+    h.md.mark_times[M] = T0
+    _filled(h)
+    text = _paper_metrics(h, 2100)
+    ep = h.eng.episodes[M]
+    ((lab, at),) = series(text, "tbf_bot_position_opened_timestamp_seconds")
+    assert (lab["instrument"], lab["side"], lab["entry"], at) == (M, "long", "95", ep.t1 / 1000)
+    assert series(text, "tbf_bot_position_unrealized_usd")[0][1] == pytest.approx(h.eng.unrealized(ep), abs=1e-6)
+    assert series(text, "tbf_trade_closed_timestamp_seconds") == []
+    _close(h)
+    text = _paper_metrics(h, 12000)
+    ((lab, at),) = series(text, "tbf_trade_closed_timestamp_seconds")
+    (rec,) = read_episodes(store)
+    assert at == rec["closed_at"] / 1000 and lab["opened_ms"] == str(rec["t1"]) and lab["excluded"] == "no"
+    assert (lab["entry"], lab["exit"]) == ("95", "98") and float(lab["pnl"]) == pytest.approx(rec["pnl"])
+    assert series(text, "tbf_bot_position_opened_timestamp_seconds") == []
+    again = H(store=store)  # 起動時に cmd_run がするのと同じ
+    again.eng.history.extend(read_episodes(store))
+    again.eng.restore(store.load())
+    assert series(_paper_metrics(again, 13000), "tbf_trade_closed_timestamp_seconds") == [(lab, at)]

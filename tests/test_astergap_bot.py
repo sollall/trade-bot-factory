@@ -232,10 +232,12 @@ def test_one_account_per_venue_and_excluded_or_stale_positions(
     primary.episodes[SYMBOL].flag("feed_gap")
     primary._commit()
     monkeypatch.setattr("tbf.astergap.bot.now_ms", lambda: 7300)
-    assert f"gap_paper_equity_available{labels} 0" in mon.metrics()
-    assert "tbf_bot_equity_usd" not in mon.metrics()
+    # A position the closing record will exclude must not blank the whole account.
+    text = mon.metrics()
+    assert f"gap_paper_equity_available{labels} 1" in text and f"gap_paper_left_out{labels} 1" in text
+    assert f"tbf_bot_equity_usd{labels} 1000" in text
     row = inspect_case(cfg, folder, 7300, 0, venue)
-    assert row["open_mark"] is not None and row["equity_usd"] is None
+    assert row["open_mark"] is not None and row["equity_usd"] == 1000
 
 
 def test_legacy_aster_results_survive_promotion_and_drawdown_survives_restart(tmp_path):

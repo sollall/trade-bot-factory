@@ -195,10 +195,14 @@ class AsterEngine(Engine):
         row["pnl_excluded"] |= bool(INVALID.intersection(ep.flags))
         return row
 
+    def left_out(self, ep):
+        # The closing record excludes these too, so the account never counts them.
+        return super().left_out(ep) or bool(INVALID.intersection(ep.flags))
+
     def account_mark(self, ep, now):
         # The diagnostic ledger also shows flagged legs. Only eligible, fresh marks
         # enter the paper account, using the same exclusions as the closing record.
-        if ep.hedge_unknown_qty or INVALID.intersection(ep.flags) or not self.broker.ready(ep.market, now):
+        if self.left_out(ep) or not self.broker.ready(ep.market, now):
             return None
         q = self.md.bn_quote(ep.market)
         if not q or not 0 < q.bid <= q.ask or not self.md.marks.get(ep.market, 0) > 0:

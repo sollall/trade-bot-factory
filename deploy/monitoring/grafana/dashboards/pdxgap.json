@@ -624,7 +624,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max_over_time(tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"pdxgap\"}[30d])",
+          "expr": "-max(max_over_time(tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"pdxgap\"}[30d]))",
           "legendFormat": "",
           "instant": true,
           "range": false

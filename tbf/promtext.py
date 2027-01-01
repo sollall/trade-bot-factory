@@ -6,11 +6,17 @@ Prometheus のテキスト形式を組み立てる道具と、127.0.0.1 で GET 
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
 from typing import Callable
 
 
 def esc(v: str) -> str:
     return v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def price_text(v: float) -> str:
+    """表に出す値段。有効 6 桁で、小さい値段も 1.2e-05 ではなく 0.000012 と書く"""
+    return format(Decimal(f"{v:.6g}"), "f")
 
 
 class Lines:

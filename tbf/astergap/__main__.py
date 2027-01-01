@@ -172,6 +172,7 @@ def resume(engine, store):
     engine.on_fill_log = store.append_fill
     engine.on_gap = store.append_gap
     engine.written_ids = store.episode_ids()
+    engine.history.extend(read_episodes(store))
     engine.restore(data)
     engine.start(engine.sched.now)
     return save

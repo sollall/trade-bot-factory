@@ -351,9 +351,8 @@ def test_monpump_page_uses_metrics_that_exist(tmp_path):
 
 
 def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
-    bot, market = GAP["templating"]["list"]
-    assert (bot["name"], market["name"]) == ("bot", "market")
-    assert all(not v["multi"] and not v["includeAll"] for v in (bot, market))
+    (bot,) = GAP["templating"]["list"]
+    assert bot["name"] == "bot" and not bot["multi"] and not bot["includeAll"]
     assert {opt["value"] for opt in bot["options"]} == {"pdxgap", "hlgap", "astergap"}
     assert bot["current"]["value"] == "pdxgap"
     table = _panel(OVERVIEW, "bot の比較")
@@ -388,7 +387,7 @@ def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
     # 期間別のリターンは、どのページにも共通の上部 (test_individual_pages_share_the_same_top) にある
 
 
-def test_gap_ranks_current_entries_and_links_to_one_market_in_the_selected_bot():
+def test_gap_ranks_current_entries_of_the_selected_bot():
     table = _panel(GAP, "指値に近い順")
     current, recent = table["targets"]
     # 同じ銘柄の両側や、過去にしか指値がない銘柄で行を増やさない。
@@ -396,15 +395,6 @@ def test_gap_ranks_current_entries_and_links_to_one_market_in_the_selected_bot()
     assert current["instant"] and ranking in current["expr"]
     assert recent["instant"] and "and on (symbol) " + ranking in recent["expr"]
     assert f"min_over_time({DISTANCE}[30m])" in recent["expr"]
-    _, market = GAP["templating"]["list"]
-    assert DISTANCE in market["query"]["query"] and 'symbol="' in market["regex"]
-    symbol = next(o for o in table["fieldConfig"]["overrides"] if o["matcher"]["options"] == "銘柄")
-    link, = next(p["value"] for p in symbol["properties"] if p["id"] == "links")
-    assert link["url"] == "${__url.path}?var-bot=${bot}&var-market=${__value.raw}&${__url_time_range}"
-    chart = _panel(GAP, "$market 指値まで")
-    trend, = chart["targets"]
-    assert chart["timeFrom"] == "30m" and trend["range"]
-    assert 'min(gap_paper_order_distance_bps{mode="paper",bot="$bot",symbol="$market"})' in trend["expr"]
 
 
 def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
@@ -414,7 +404,7 @@ def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
     assert f"min_over_time({DISTANCE}[5m])" in target["expr"]
     # 評価時刻ごとに 6 銘柄を選び直すと、期間全体の行数が 6 を超える。
     assert "and on (symbol) bottomk(6," in target["expr"] and f"{DISTANCE}[1h] @ end()" in target["expr"]
-    for panel in (history, _panel(GAP, "指値に近い順"), _panel(GAP, "$market 指値まで")):
+    for panel in (history, _panel(GAP, "指値に近い順")):
         assert panel["fieldConfig"]["defaults"]["unit"] == "percent"
         for t in panel["targets"]:
             expr = t["expr"]
@@ -441,8 +431,8 @@ def test_gap_page_starts_with_a_comparison_of_the_three_bots():
 def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_flat():
     table = _panel(GAP, "保有中のポジション")
     assert table is _own(GAP)[1] and table["type"] == "table"
-    a, b, count = table["targets"]
-    for t in table["targets"]:
+    a, b, count, *money = table["targets"]
+    for t in (a, b, count):
         assert t["instant"] and not t["range"] and t["format"] == "table"
         assert 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|hlgap|astergap"' in t["expr"]
         assert "$bot" not in t["expr"] and "$market" not in t["expr"]
@@ -458,23 +448,22 @@ def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_fl
     assert merge["id"] == "merge"
     assert organize["options"]["renameByName"] == {
         "market": "銘柄", "Value #A": "指値側 (枚)", "Value #B": "Binance (枚)", "Value #C": "保有状況",
+        "Value #D": "in 時刻", "entry": "in 価格", "Value #E": "いまの価格", "Value #F": "含み損益",
     }
-
-
-def test_gap_page_charts_one_market_with_its_resting_orders():
-    # 銘柄を選ぶと、値段 (Binance の基準・板の最良) と、いま置いている指値の位置が出る。3 つの bot で同じ数字を使う
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    roles = (ROOT / "tbf/pdxgap/strategy.py").read_text()
-    chart = _panel(GAP, "$market の値段と指値の位置")
-    assert chart["type"] == "timeseries" and chart["gridPos"]["w"] == 24
-    kinds = [re.search(r'kind="([a-z_]+)"', t["expr"])[1] for t in chart["targets"]]
-    assert kinds == ["ref", "best_bid", "best_ask", "entry_buy", "entry_sell", "exit"]
-    assert all(f'"{k}"' in roles for k in kinds)
-    assert all(t["range"] and 'gap_paper_price{mode="paper",bot="$bot",symbol="$market",' in t["expr"] for t in chart["targets"])
-    assert '"gap_paper_price"' in src
-    assert "lastNotNull" in chart["options"]["legend"]["calcs"]  # 今の指値の位置を数字でも読める
-    # 距離の表のすぐ上に置く (銘柄を押すとチャートが切り替わる)
-    assert chart["gridPos"]["y"] + chart["gridPos"]["h"] == _panel(GAP, "指値に近い順")["gridPos"]["y"]
+    for t in money:  # 銘柄の列の名前をそろえて、同じ行に並べる
+        (name,) = re.findall(r"tbf_[a-z_]+", t["expr"])
+        assert t["instant"] and f'"{name}"' in src and '"market", "$1", "instrument", "(.+)"' in t["expr"]
+
+
+def test_gap_page_lists_closed_positions_of_the_selected_bot():
+    src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
+    table = _panel(GAP, "$bot の終わったポジション")
+    (t,) = table["targets"]
+    assert t["instant"] and t["expr"] == 'tbf_trade_closed_timestamp_seconds{mode="paper",bot="$bot"} * 1000'
+    assert '"tbf_trade_closed_timestamp_seconds"' in src
+    (cols,) = [x["options"]["renameByName"] for x in table["transformations"] if x["id"] == "organize"]
+    assert list(cols.values()) == ["銘柄", "in 時刻", "in 価格", "exit 時刻", "exit 価格", "損益", "損益 %", "集計"]
 
 
 def test_bot_page_lists_recent_fills_newest_first():

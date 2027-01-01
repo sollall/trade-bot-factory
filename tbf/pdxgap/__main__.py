@@ -27,7 +27,7 @@ from tbf.pdxgap.feeds import (
     BN_WS_BOOK, BN_WS_TRADE, BnConn, FeedStatus, PdxConn, Rest, bn_stream_symbol, now_ms, split_channels,
 )
 from tbf.pdxgap.market import MarketData, MarketInfo, Scheduler, map_universe
-from tbf.pdxgap.report import build_report
+from tbf.pdxgap.report import build_report, read_episodes
 from tbf.pdxgap.state import StateStore
 from tbf.pdxgap.strategy import Engine
 from tbf.promtext import serve
@@ -167,6 +167,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
         on_gap=store.append_gap, written_ids=store.episode_ids(),
     )
     holder["eng"] = eng
+    eng.history.extend(read_episodes(store))
     rest = Rest()
 
     stop = asyncio.Event()
@@ -195,8 +196,11 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
         _log(f"{m}: Binance と値段が合わない (別物) ので外す")
     if eng.episodes:
         _log(f"続きから: 閉じていない取得 {', '.join(f'{m} {ep.pdx_pos:g}' for m, ep in eng.episodes.items())}")
-    markets = sorted(eng.markets)
-    symbols = sorted({eng.markets[m].bn for m in markets})
+    # 上場廃止の銘柄を購読すると必ず失敗し、いつまでも「全部はつながっていない」(停止中) になる
+    markets = sorted(set(eng.markets) - eng.gone)
+    symbols = sorted({info.bn for info in eng.markets.values()})
+    if eng.gone:
+        _log(f"一覧から消えた銘柄を持っている (閉じられない。評価から外す): {' '.join(sorted(eng.gone))}")
     pdx, bn = _wire(eng, md, markets, symbols)
     feeds: list[FeedStatus] = [c.status for c in pdx + bn]
     tasks = [asyncio.create_task(c.run(stop)) for c in pdx + bn]

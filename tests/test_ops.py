@@ -160,6 +160,6 @@ def test_round_trips():
 
 
 def test_small_prices_are_written_without_an_exponent():
-    from tbf.worker.ops import _price
+    from tbf.promtext import price_text
 
-    assert [_price(v) for v in (0.0000123456789, 0.25, 65432.1, 120.0)] == ["0.0000123457", "0.25", "65432.1", "120"]
+    assert [price_text(v) for v in (0.0000123456789, 0.25, 65432.1, 120.0)] == ["0.0000123457", "0.25", "65432.1", "120"]
