@@ -1845,7 +1845,7 @@
       "id": 75,
       "type": "table",
       "title": "保有中のポジション · 3 つの bot (±5%、マイナスは売り)",
-      "description": "選択中の bot にかかわらず、各主口座の保有を 1 銘柄 1 行で表示します。価格は指値を置いた側のもの。含み損益は両側の合計で、計上済みの手数料と資金調達を含みます。上場廃止などで値段が付かない銘柄は「—」です。評価額の集計から外れた保有も含むので、含み損益の合計が資産の増減と合わないことがあります。枚数は正が買い、負が売り。片側のみは、どちらかの数量が 0 の状態です。取引所によって 1 枚の単位が異なることがあります。収集は 1 分ごとです。",
+      "description": "選択中の bot にかかわらず、各主口座の保有を 1 銘柄 1 行で表示します。価格は指値を置いた側のもの。含み損益は両側の合計で、計上済みの手数料と資金調達を含みます。上場廃止などで値段が付かない銘柄は「—」です。評価額の集計から外れた保有も含むので、含み損益の合計が資産の増減と合わないことがあります。残りの乖離は、閉じられるまでにあとどれだけ Binance の値段に近づく必要があるか。建てたときは約 5% で、0% 以下なら縮みきっています。「板」は閉じる側の最良気配 (買い持ちなら最良買い) で測ったもので、「マーク」が小さいのに「板」が大きいときは、板が薄く、含み損益の額では今すぐ閉じられません。枚数は正が買い、負が売り。片側のみは、どちらかの数量が 0 の状態です。取引所によって 1 枚の単位が異なることがあります。収集は 1 分ごとです。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1858,7 +1858,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",venue=~\"paradex|hyperliquid|aster\"}) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
+          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",venue=~\"paradex|hyperliquid|aster\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1870,7 +1870,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",venue=\"binance\"}) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
+          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",venue=\"binance\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1922,6 +1922,30 @@
           "format": "table",
           "instant": true,
           "range": false
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",basis=\"mark\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "H",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap\",basis=\"book\"})",
+          "format": "table",
+          "instant": true,
+          "range": false
         }
       ],
       "transformations": [
@@ -1942,9 +1966,11 @@
               "entry": 3,
               "Value #E": 4,
               "Value #F": 5,
-              "Value #C": 6,
-              "Value #A": 7,
-              "Value #B": 8
+              "Value #G": 6,
+              "Value #H": 7,
+              "Value #C": 8,
+              "Value #A": 9,
+              "Value #B": 10
             },
             "renameByName": {
               "market": "銘柄",
@@ -1954,7 +1980,9 @@
               "Value #D": "in 時刻",
               "entry": "in 価格",
               "Value #E": "いまの価格",
-              "Value #F": "含み損益"
+              "Value #F": "含み損益",
+              "Value #G": "残りの乖離 (マーク)",
+              "Value #H": "残りの乖離 (板)"
             }
           }
         }
@@ -2236,6 +2264,34 @@
                     }
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^残りの乖離/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.filterable",
+                "value": false
               }
             ]
           }

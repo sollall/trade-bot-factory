@@ -47,6 +47,7 @@ from tbf.pdxgap.market import (
 ENTRY_BUY, ENTRY_SELL, EXIT = "entry_buy", "entry_sell", "exit"
 EXIT_AFTER_MS = 1000       # 最初の約定からこれだけ経ってから出口を置く (ヘッジが付くのを待つ)
 HEDGE_RETRY_MS = 1000
+GAP_REF_MAX_AGE_MS = 120_000  # 残りの乖離を出すときに使う Binance の最後の約定の古さの上限
 HISTORY_KEEP = 30          # 終わったポジションの表に出す件数
 FILLS_KEEP = 200           # 1 回の取得で残す約定の行数 (多すぎる分は数だけ)
 GAP_WINDOW_MS = 60_000     # 「直近 1 分の最大乖離」の窓 (Grafana 用。刺さらない間も Binance との差が見えるように)
@@ -668,6 +669,19 @@ class Engine:
         return out
 
     # ---- 見るため
+
+    def remaining_gap(self, ep: Episode, now: int) -> dict[str, float]:
+        """建てた取得が閉じられるまでに、あとどれだけ乖離が縮む必要があるか (Binance の基準に対する比率。0 以下なら縮みきっている)。
+        mark = 指値を置いた市場のマーク、book = 閉じる側の最良気配 (買い持ちなら最良買い)。板が薄いと book だけ大きく残る。
+        基準は出口の指値と同じ。表示用なので、売買 (max_ref_age_sec) より古いものまで使う"""
+        info = self.markets.get(ep.market)
+        ref = self.md.ref_price(info, now, GAP_REF_MAX_AGE_MS) if info and ep.market not in self.gone else None
+        if not ref or not ep.pdx_pos:
+            return {}
+        side = 1 if ep.pdx_pos > 0 else -1
+        b = self.md.books.get(ep.market)
+        quote = (b.best_bid() if side > 0 else b.best_ask()) if b is not None and b.ok else None
+        return {k: side * (1 - px / ref) for k, px in (("mark", self.md.marks.get(ep.market)), ("book", quote)) if px}
 
     def left_out(self, ep: Episode) -> bool:
         """口座の評価に入れない取得: 閉じても損益の通算に入らないもの、上場廃止で値段がもう付かないもの。

@@ -167,18 +167,19 @@ def paper_bot_metrics(
         for mk, side, bps in distances if mk in ready
     ]
     out.metric("gap_paper_order_distance_bps", "Distance from same-side quote to entry order (bps)", "gauge", entries)
-    _position_rows(out, eng, labels)
+    _position_rows(out, eng, labels, now)
     return valid
 
 
-def _position_rows(out: Lines, eng: Engine, labels: dict) -> None:
+def _position_rows(out: Lines, eng: Engine, labels: dict, now: int) -> None:
     """ポジションごとの含み損益と、終わったポジション。名前と項目は worker の bot (tbf/worker/ops.py) と同じ。
     値段は指値を置いた側のもの。損益は両脚の合計で、手数料と資金調達を含む"""
-    opened, marks, unrealized = [], [], []
+    opened, marks, unrealized, gaps = [], [], [], []
     for market, ep in eng.episodes.items():
         lab = {**labels, "instrument": market}
         entry = ep.entry_usd / ep.entry_qty if ep.entry_qty else ep.entry_px
         opened.append(({**lab, "side": "long" if ep.side > 0 else "short", "entry": price_text(entry)}, ep.t1 / 1000))
+        gaps += [({**labels, "market": market, "basis": k}, round(v, 6)) for k, v in eng.remaining_gap(ep, now).items()]
         try:
             value = None if market in eng.gone else eng.unrealized(ep)  # 上場廃止の銘柄は、残っている値段も古い
         except (KeyError, TypeError, ValueError, AttributeError):  # 壊れた気配 (account.open_pnl と同じ)
@@ -189,6 +190,7 @@ def _position_rows(out: Lines, eng: Engine, labels: dict) -> None:
     out.metric("tbf_bot_position_opened_timestamp_seconds", "When the open position was entered", "gauge", opened)
     out.metric("tbf_bot_position_price", "Maker venue mark price of the open position", "gauge", marks)
     out.metric("tbf_bot_position_unrealized_usd", "Open PnL of both legs including booked fees and funding", "gauge", unrealized)
+    out.metric("gap_paper_remaining_gap_ratio", "Gap to Binance left before the open position can be closed (0 = closed up)", "gauge", gaps)
     closed = []
     for r in eng.history:
         # 出口の約定は、建てた側と逆の、指値を置いた側の約定
