@@ -133,7 +133,7 @@ async def run(mapping, makers, book, reset, trade):
                     sender.cancel()
                     await asyncio.gather(sender, return_exceptions=True)
         except (websockets.WebSocketException, OSError, struct.error, ValueError, IndexError) as exc:
-            logging.warning("paradex 再接続 %s", exc)
+            logging.getLogger(__name__).warning("paradex 再接続 %s", exc)
         finally:
             for market in mapping.values():
                 reset(market)

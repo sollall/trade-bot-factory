@@ -285,7 +285,7 @@ async def _connection(cls, markets, on_book, on_reset, connect):
                     sender.cancel()
                     await asyncio.gather(sender, return_exceptions=True)
         except ConnectionClosed as exc:
-            logging.warning("%s 板を再接続 %s", cls.name, exc)
+            logging.getLogger(__name__).warning("%s 板を再接続 %s", cls.name, exc)
             rcvd = exc.rcvd
             if rcvd is not None and rcvd.code == 4029 and "retry_after_ms=" in (rcvd.reason or ""):
                 try:
@@ -293,9 +293,9 @@ async def _connection(cls, markets, on_book, on_reset, connect):
                 except ValueError:
                     pass
         except (OSError, ValueError, KeyError, IndexError, TypeError, Resync) as exc:
-            logging.warning("%s 板を再接続 %s", cls.name, exc)
+            logging.getLogger(__name__).warning("%s 板を再接続 %s", cls.name, exc)
         except WebSocketException as exc:
-            logging.warning("%s 板を再接続 %s", cls.name, exc)
+            logging.getLogger(__name__).warning("%s 板を再接続 %s", cls.name, exc)
         for key, top in last.items():
             if top is not None:
                 on_reset(markets[key])

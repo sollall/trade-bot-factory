@@ -76,6 +76,7 @@ class Runtime:
         self.groups = groups
         self.seen = set()
         self.last_step = 0
+        self.metrics = None
 
     def quote(self, symbol, q):
         m = self.groups["binance"][symbol]
@@ -129,6 +130,8 @@ class Runtime:
             self.last_step = now
             if now >= flush:
                 self.bot.ledger.flush(self.bot.counts)
+                if self.metrics:
+                    self.metrics.sample(now)
                 flush = now+5000
             if now >= status:
                 self.status()
@@ -150,6 +153,8 @@ async def run(cfg, ledger, seconds, metrics_port=None):
     if metrics_port:
         metrics = Metrics(rt)
         server = await promtext.serve(metrics_port, lambda: metrics.render(ms()))
+        rt.metrics = metrics
+        logging.getLogger(__package__).addHandler(metrics.errors)
     tasks = [asyncio.create_task(rt.manage())]
     tasks.extend(asyncio.create_task(coro) for coro in rt.streams())
     try:
@@ -159,6 +164,7 @@ async def run(cfg, ledger, seconds, metrics_port=None):
             raise RuntimeError("配信が終了しました")
     finally:
         if server:
+            logging.getLogger(__package__).removeHandler(metrics.errors)
             server.close()
             await server.wait_closed()
         rt.status()
