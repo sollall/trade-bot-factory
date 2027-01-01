@@ -111,7 +111,7 @@ class Monitor:
             connected=bool(ready),
             ready=ready,
             distances=e.order_distances(now),
-            priced=all(e.account_mark(ep, now) is not None for ep in e.episodes.values()),
+            priced=all(e.left_out(ep) or e.account_mark(ep, now) is not None for ep in e.episodes.values()),
             errors=e.counters.get("hedge_failed") + e.counters.get("feed_disconnects"),
         )
 

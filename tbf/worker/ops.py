@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from decimal import Decimal
 from typing import Any, Mapping, Optional, Sequence
 
 from tbf.core.bot import Bot
 from tbf.core.types import TIMEFRAME_MS
+from tbf.promtext import price_text
 from tbf.worker.store import BotRow
 
 # cron は毎分。これより長く完了記録が更新されなければ止まっているとみなす
@@ -184,11 +184,6 @@ TRADE_LIST = 30
 TRADE_FILLS = 500
 
 
-def _price(v: float) -> str:
-    """有効 6 桁。小さい値段も 1.2e-05 ではなく 0.000012 と書く"""
-    return format(Decimal(f"{v:.6g}"), "f")
-
-
 def round_trips(rows: Sequence[Mapping[str, Any]], held: Optional[Mapping[str, float]] = None) -> tuple[list[dict], dict[str, dict]]:
     """約定 (古い順) を、建ててから 0 に戻るまでの 1 往復にまとめる。(終わったもの, 別名 -> まだ持っているもの)。
 
@@ -247,7 +242,7 @@ def _trade_metrics(m: _Metrics, bot: Bot, row: Optional[BotRow], fills: Sequence
         m.add(
             "tbf_trade_closed_timestamp_seconds", "Recent closed positions (one series per round trip)", t["closed"] / 1000,
             bot=bot.id, id=str(t["id"]), instrument=str(bot.instrument(t["instrument"]) or t["instrument"]), side=t["side"],
-            opened_ms=str(t["opened"]), entry=_price(t["entry"]), exit=_price(t["exit"]), qty=_num(t["in_qty"]),
+            opened_ms=str(t["opened"]), entry=price_text(t["entry"]), exit=price_text(t["exit"]), qty=_num(t["in_qty"]),
             pnl=_num(t["pnl"]), ret=_num(t["pnl"] / t["in_usd"]) if t["in_usd"] else "",
         )
     prices = row.prices() if row else {}
@@ -258,7 +253,7 @@ def _trade_metrics(m: _Metrics, bot: Bot, row: Optional[BotRow], fills: Sequence
         if t and t["side"] == side:
             m.add(
                 "tbf_bot_position_opened_timestamp_seconds", "When the open position was entered", t["opened"] / 1000,
-                **lab, side=side, entry=_price(pos.avg_price),
+                **lab, side=side, entry=price_text(pos.avg_price),
             )
         px = prices.get(alias)
         if px and pos.avg_price:

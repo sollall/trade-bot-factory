@@ -52,6 +52,8 @@ class PaperAccount:
         self.updated_ms = eng.sched.now
         pnl = 0.0
         for ep in eng.episodes.values():
+            if eng.left_out(ep):
+                continue  # 何件外したかは gap_paper_left_out に出す
             value = eng.account_mark(ep, self.updated_ms)
             if value is None:
                 self.equity = self.unrealized = None
