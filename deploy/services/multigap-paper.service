@@ -1,0 +1,35 @@
+# Public data only. No credentials or exchange order endpoints.
+# tbf-metrics-port: 8804
+# tbf-precheck: -m tbf.multigap.hybrid check --config /opt/trade-bot-factory/multigap-hybrid.toml
+[Unit]
+Description=Multigap paper (resting orders and cross-venue hedges)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.multigap.hybrid run --config /opt/trade-bot-factory/multigap-hybrid.toml --db /var/lib/trade-bot-multigap-paper/hybrid.sqlite --metrics-port 8804
+Restart=on-failure
+RestartSec=60
+KillSignal=SIGINT
+TimeoutStopSec=30
+StateDirectory=trade-bot-multigap-paper
+StateDirectoryMode=0700
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
