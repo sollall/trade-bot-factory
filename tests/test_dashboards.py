@@ -140,8 +140,8 @@ def test_bots_with_their_own_strategy_get_their_own_page():
         fixed = json.loads(json.dumps(_own(generic), ensure_ascii=False).replace('bot=\\"$bot\\"', f'bot=\\"{b}\\"'))
         own = json.loads(json.dumps(_own(page)))
         if b == "alt_pump_follow":
-            extra, own = own[:7], own[7:]
-            assert [p["type"] for p in extra] == ["stat"] * 4 + ["table"] * 3
+            extra, own = own[:9], own[9:]  # いまのポジションと履歴・通知
+            assert [p["type"] for p in extra] == ["table"] * 2 + ["stat"] * 4 + ["table"] * 3
             shift = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in extra) - 20
             for p in own:
                 p["gridPos"]["y"] -= shift
@@ -498,3 +498,13 @@ def test_page_ids_fit_grafanas_limit():
     # Grafana は 40 文字を超える uid のページを読み込まない (一覧からのリンクも切れる)。
     for name, page in PAGES.items():
         assert len(page["uid"]) <= 40, name
+
+
+def test_alt_pump_follow_shows_open_positions_and_round_trips():
+    page = PAGES["alt_pump_follow"]
+    now, past = _panel(page, "いま持っているポジション"), _panel(page, "終わったポジション")
+    src = (ROOT / "tbf/worker/ops.py").read_text()
+    names = {n for p in (now, past) for t in p["targets"] for n in re.findall(r"tbf_[a-z0-9_]+", t["expr"])}
+    assert len(names) == 5 and all(f'"{n}"' in src for n in names)
+    (cols,) = [t["options"]["renameByName"] for t in past["transformations"] if t["id"] == "organize"]
+    assert list(cols.values()) == ["銘柄", "in 時刻", "in 価格", "exit 時刻", "exit 価格", "損益", "損益 %"]

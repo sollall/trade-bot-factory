@@ -1,6 +1,8 @@
 import json
 import re
 
+import pytest
+
 from tbf import Bot
 from tbf.worker.app import App, Settings
 from tbf.worker.ops import STALE_MS, open_positions, unknown_instruments, unmanaged_positions
@@ -126,3 +128,38 @@ def test_unknown_instruments():
     rows = [{"bot_id": "carry", "portfolio": json.dumps({"positions": {"spot": [1, 1], "old_perp": [-1, 1]}})}]
     assert unknown_instruments(rows, [carry_bot()]) == {"carry": {"old_perp": -1.0}}
     assert unknown_instruments(rows, [single_bot()]) == {}  # 管理外は unmanaged_positions 側で扱う
+
+
+def _fill(i, side, qty, price, pnl=0.0, fee=0.1, alias="A"):
+    return {"id": i, "time": i * 1000, "side": side, "qty": qty, "price": price, "fee": fee, "realized_pnl": pnl, "instrument": alias}
+
+
+def test_round_trips():
+    from tbf.worker.ops import round_trips
+
+    # 2 回に分けて建て、2 回に分けて手仕舞う。間に別の銘柄が入っても混ざらない
+    rows = [
+        _fill(1, "buy", 1, 100), _fill(2, "buy", 1, 110), _fill(3, "sell", 5, 10, alias="B"),
+        _fill(4, "sell", 1, 120, 14.9), _fill(5, "sell", 1, 130, 24.9), _fill(6, "buy", 0.1 + 0.2, 90),
+    ]
+    (t,), still = round_trips(rows)
+    assert (t["instrument"], t["side"], t["opened"], t["closed"], t["entry"], t["exit"]) == ("A", "long", 1000, 5000, 105, 125)
+    assert t["pnl"] == pytest.approx(40 - 0.4)  # 値幅 40 から、4 回分の手数料
+    assert {a: (x["side"], x["opened"]) for a, x in still.items()} == {"A": ("long", 6000), "B": ("short", 3000)}
+    # 小数の丸めが残っても 0 とみなす
+    done, still = round_trips([_fill(1, "buy", 0.1, 1), _fill(2, "buy", 0.2, 1), _fill(3, "sell", 0.3, 2, 0.2)])
+    assert len(done) == 1 and not still
+    # ドテン: 1 つの約定で手仕舞いと建てを兼ねる
+    (t,), still = round_trips([_fill(1, "buy", 1, 100), _fill(2, "sell", 3, 110, 9.9)])
+    assert t["pnl"] == pytest.approx(9.8) and still["A"]["side"] == "short" and still["A"]["in_qty"] == 2
+    # 途中から見たとき: 建てたところが見えない往復は出さない
+    done, still = round_trips([_fill(8, "sell", 1, 50, 1), _fill(9, "buy", 2, 60)], {"A": 2})
+    assert done == [] and still["A"]["opened"] == 9000
+    done, still = round_trips([_fill(8, "buy", 1, 50), _fill(9, "sell", 1, 60, 1)], {"A": 2})
+    assert done == [] and not still
+
+
+def test_small_prices_are_written_without_an_exponent():
+    from tbf.worker.ops import _price
+
+    assert [_price(v) for v in (0.0000123456789, 0.25, 65432.1, 120.0)] == ["0.0000123457", "0.25", "65432.1", "120"]

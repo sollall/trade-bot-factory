@@ -576,6 +576,45 @@ async def test_metrics_show_signals_watches_and_skip_reasons():
     assert 'symbol="DOGE",bars="1"' in text
 
 
+async def test_metrics_show_the_open_position_then_the_round_trip():
+    import re
+
+    m = FakeMarket()
+    app, db = make_app(m)
+
+    async def series(name, now):
+        text = (await app.handle("GET", "https://w/metrics", {}, now=now)).body
+        got = [ln for ln in text.splitlines() if ln.startswith(name + "{")]
+        return [(dict(re.findall(r'(\w+)="([^"]*)"', ln)), float(ln.rsplit(" ", 1)[1])) for ln in got]
+
+    await run(app, NOW)
+    await app.handle("POST", URL, {}, now=NOW + 1000, body="DOGE")
+    await run(app, NOW + MIN)
+    day_close(m, "DOGE", D0 + DAY, 1.10)
+    t = D0 + 2 * DAY + MIN
+    await run(app, t)
+    px = m.px[sym("DOGE")]
+    m.px[sym("DOGE")] = px * 1.05
+    await run(app, t + MIN)
+    (opened,) = await series("tbf_bot_position_opened_timestamp_seconds", t + MIN)
+    assert opened[1] == t / 1000 and opened[0]["instrument"] == str(app.bots[0].instrument("DOGE"))
+    (ret,) = await series("tbf_bot_position_return_ratio", t + MIN)
+    assert ret[1] == pytest.approx(px * 1.05 / float(opened[0]["entry"]) - 1, abs=1e-4)
+    assert await series("tbf_trade_closed_timestamp_seconds", t + MIN) == []
+
+    m.px[sym("DOGE")] = px * 0.5
+    await run(app, t + 2 * MIN)
+    assert await series("tbf_bot_position_opened_timestamp_seconds", t + 2 * MIN) == []
+    ((lab, closed),) = await series("tbf_trade_closed_timestamp_seconds", t + 2 * MIN)
+    buy, sell = await fills(db)
+    assert closed == (t + 2 * MIN) / 1000 and lab["opened_ms"] == str(t) and lab["entry"] == opened[0]["entry"]
+    assert float(lab["exit"]) == pytest.approx(sell["price"], rel=1e-5)
+    # 損益は口座の現金の増減と同じ (ファンディングなし)
+    cash = sum(json.loads((await db.query("SELECT portfolio FROM bot_state"))[0]["portfolio"])["cash"].values())
+    assert float(lab["pnl"]) == pytest.approx(cash - app.bots[0].capital)
+    assert float(lab["ret"]) == pytest.approx(float(lab["pnl"]) / (float(lab["qty"]) * buy["price"]))
+
+
 async def test_metrics_watch_end_matches_when_the_bot_really_stops_watching():
     """/metrics の「見張りの終わり」(Grafana の残り時間) が、bot が実際にやめる時刻と、どの日に見ても同じ"""
 

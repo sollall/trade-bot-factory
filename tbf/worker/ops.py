@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from decimal import Decimal
 from typing import Any, Mapping, Optional, Sequence
 
 from tbf.core.bot import Bot
@@ -178,6 +179,97 @@ def _fill_metrics(m: _Metrics, bots: Sequence[Bot], fills: Mapping[str, Sequence
             )
 
 
+# ポジションの履歴。TRADE_FILLS 件の約定をさかのぼって組み立て、直近 TRADE_LIST 件を出す
+TRADE_LIST = 30
+TRADE_FILLS = 500
+
+
+def _price(v: float) -> str:
+    """有効 6 桁。小さい値段も 1.2e-05 ではなく 0.000012 と書く"""
+    return format(Decimal(f"{v:.6g}"), "f")
+
+
+def round_trips(rows: Sequence[Mapping[str, Any]], held: Optional[Mapping[str, float]] = None) -> tuple[list[dict], dict[str, dict]]:
+    """約定 (古い順) を、建ててから 0 に戻るまでの 1 往復にまとめる。(終わったもの, 別名 -> まだ持っているもの)。
+
+    値段は数量で加重した平均。pnl は往復の手数料を引いた後 (決済の realized_pnl には、建てたときの手数料が入っていない)。
+    ファンディングは約定に残らないので入らない。清算も約定に残らないので、終わったものには出ない。
+    held: いまの持ち高 {別名: 数量}。rows が途中からのとき (古い約定を切り捨てたとき) に渡すと、
+    最初から持っていた分を逆算し、建てたところが見えない往復を捨てる"""
+    signed = [(r.get("instrument") or "", float(r["qty"]) * (1 if r["side"] == "buy" else -1), r) for r in rows]
+    qty: dict[str, float] = {}
+    if held is not None:
+        qty = {a: float(q) for a, q in held.items()}
+        for alias, q, _ in signed:
+            qty[alias] = qty.get(alias, 0.0) - q
+    trades: dict[str, dict] = {}
+    done = []
+    for alias, q, r in signed:
+        before = qty.get(alias, 0.0)
+        eps = 1e-9 * max(abs(before), abs(q))
+        if abs(before) <= eps:
+            before = 0.0
+        after = before + q
+        if abs(after) <= eps:
+            after = 0.0
+        qty[alias] = after
+        px, fee, t = float(r["price"]), float(r["fee"]), int(r["time"])
+        closing = min(abs(q), abs(before)) if before * q < 0 else 0.0
+        opening = abs(q) - closing if before * q < 0 else abs(q)
+        opening = 0.0 if opening <= eps else opening
+        trade = trades.get(alias)
+        if closing and trade:
+            trade["out_qty"] += closing
+            trade["out_usd"] += closing * px
+            trade["pnl"] += float(r["realized_pnl"])  # この約定の手数料は引いてある
+            if after * before <= 0:
+                done.append({**trade, "id": r["id"], "closed": t, "exit": trade["out_usd"] / trade["out_qty"]})
+                del trades[alias]
+        if opening and (before * after <= 0 or trade):
+            if alias not in trades:
+                trades[alias] = {"instrument": alias, "side": "long" if q > 0 else "short", "opened": t,
+                                 "in_qty": 0.0, "in_usd": 0.0, "out_qty": 0.0, "out_usd": 0.0, "pnl": 0.0}
+            trade = trades[alias]
+            trade["in_qty"] += opening
+            trade["in_usd"] += opening * px
+            trade["pnl"] -= 0.0 if closing else fee  # ドテンの手数料は決済側の realized_pnl で引いてある
+    for trade in (*done, *trades.values()):
+        trade["entry"] = trade["in_usd"] / trade["in_qty"]
+    return done, trades
+
+
+def _trade_metrics(m: _Metrics, bot: Bot, row: Optional[BotRow], fills: Sequence[Mapping[str, Any]]) -> None:
+    """いま持っているポジションと、終わったポジション (in と exit を 1 行に)。Grafana の表用"""
+    holdings = {a: p for a, p in row.load_portfolio(bot).holdings.items() if p.qty} if row else {}
+    # 約定が全部そろっていれば最初は何も持っていない。切り捨てがあるときだけ逆算する
+    done, still = round_trips(fills, {a: p.qty for a, p in holdings.items()} if len(fills) >= TRADE_FILLS else None)
+    for t in done[-TRADE_LIST:]:
+        m.add(
+            "tbf_trade_closed_timestamp_seconds", "Recent closed positions (one series per round trip)", t["closed"] / 1000,
+            bot=bot.id, id=str(t["id"]), instrument=str(bot.instrument(t["instrument"]) or t["instrument"]), side=t["side"],
+            opened_ms=str(t["opened"]), entry=_price(t["entry"]), exit=_price(t["exit"]), qty=_num(t["in_qty"]),
+            pnl=_num(t["pnl"]), ret=_num(t["pnl"] / t["in_usd"]) if t["in_usd"] else "",
+        )
+    prices = row.prices() if row else {}
+    for alias, pos in holdings.items():
+        lab = {"bot": bot.id, "instrument": str(bot.instrument(alias) or alias)}
+        side = "long" if pos.qty > 0 else "short"
+        t = still.get(alias)
+        if t and t["side"] == side:
+            m.add(
+                "tbf_bot_position_opened_timestamp_seconds", "When the open position was entered", t["opened"] / 1000,
+                **lab, side=side, entry=_price(pos.avg_price),
+            )
+        px = prices.get(alias)
+        if px and pos.avg_price:
+            m.add("tbf_bot_position_price", "Last known price of the open position", px, **lab)
+            m.add("tbf_bot_position_unrealized_usd", "Unrealized PnL before fees", pos.qty * (px - pos.avg_price), **lab)
+            m.add(
+                "tbf_bot_position_return_ratio", "Unrealized return on notional before fees",
+                (px / pos.avg_price - 1) * (1 if pos.qty > 0 else -1), **lab,
+            )
+
+
 def watch_end(w: Mapping[str, Any], bar: Any, watch_days: Any) -> Optional[int]:
     """見張りが (買わずに) 終わる時刻 ms。数え方は bots/alt_pump_follow の strategy と同じ:
     点灯より後に始まった日足 (1 時間は大目に見る) を watch_days 本見終えた時。足が取れなくても watch_days + 2 日で終わる。
@@ -293,6 +385,8 @@ def render_metrics(
 
     _signal_metrics(m, bots, signal_stats or {}, signals)
     _fill_metrics(m, bots, fills or {})
+    for bot in bots:
+        _trade_metrics(m, bot, by_id.get(bot.id), (fills or {}).get(bot.id) or ())
 
     for bot_id, pos in unmanaged_positions([asdict(r) for r in rows], [b.id for b in bots]).items():
         for alias, qty in pos.items():
