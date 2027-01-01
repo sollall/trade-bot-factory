@@ -1203,7 +1203,7 @@
     {
       "id": 919,
       "type": "row",
-      "title": "ここから下は alt_pump_follow だけの数字 (通知・見張り・約定・ログ)",
+      "title": "ここから下は alt_pump_follow だけの数字 (ポジション・通知・見張り・約定・ログ)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1212,6 +1212,558 @@
         "h": 1
       },
       "panels": []
+    },
+    {
+      "id": 33,
+      "type": "table",
+      "title": "いま持っているポジション",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "いま建てている銘柄。含み損益は手数料とファンディングを引く前。いまの価格は bot が最後に見た値段 (1 分ごと)",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 11,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(max by (instrument, entry) (tbf_bot_position_opened_timestamp_seconds{mode=\"$mode\", bot=\"alt_pump_follow\"}), \"instrument\", \"$1\", \"instrument\", \"(.+)-USDT-SWAP.*\") * 1000",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(max by (instrument) (tbf_bot_position_price{mode=\"$mode\", bot=\"alt_pump_follow\"}), \"instrument\", \"$1\", \"instrument\", \"(.+)-USDT-SWAP.*\")",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(max by (instrument) (tbf_bot_position_unrealized_usd{mode=\"$mode\", bot=\"alt_pump_follow\"}), \"instrument\", \"$1\", \"instrument\", \"(.+)-USDT-SWAP.*\")",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(max by (instrument) (tbf_bot_position_return_ratio{mode=\"$mode\", bot=\"alt_pump_follow\"}), \"instrument\", \"$1\", \"instrument\", \"(.+)-USDT-SWAP.*\")",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "instrument": 0,
+              "Value #A": 1,
+              "entry": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5
+            },
+            "renameByName": {
+              "instrument": "銘柄",
+              "Value #A": "in 時刻",
+              "entry": "in 価格",
+              "Value #B": "いまの価格",
+              "Value #C": "含み損益",
+              "Value #D": "含み損益 %"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "in 時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in 時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in 価格"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "いまの価格"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "含み損益"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "含み損益 %"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "table",
+      "title": "終わったポジション (in → exit、直近 30 件・新しい順)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "建ててから全部手仕舞うまでを 1 行にまとめたもの。損益は往復の手数料を引いた後 (ファンディングは入らない)。% は建てた金額に対する割合。分けて約定したときの価格は平均",
+      "gridPos": {
+        "x": 11,
+        "y": 20,
+        "w": 13,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "label_replace(tbf_trade_closed_timestamp_seconds{mode=\"$mode\", bot=\"alt_pump_follow\"}, \"instrument\", \"$1\", \"instrument\", \"(.+)-USDT-SWAP.*\") * 1000",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "mode": true,
+              "bot": true,
+              "id": true,
+              "side": true,
+              "qty": true
+            },
+            "indexByName": {
+              "instrument": 0,
+              "opened_ms": 1,
+              "entry": 2,
+              "Value": 3,
+              "exit": 4,
+              "pnl": 5,
+              "ret": 6
+            },
+            "renameByName": {
+              "instrument": "銘柄",
+              "opened_ms": "in 時刻",
+              "entry": "in 価格",
+              "Value": "exit 時刻",
+              "exit": "exit 価格",
+              "pnl": "損益",
+              "ret": "損益 %"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "in 時刻",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "損益",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "損益 %",
+                "destinationType": "number"
+              }
+            ],
+            "fields": {}
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "exit 時刻",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "align": "auto",
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in 時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in 価格"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "exit 時刻"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "exit 価格"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "損益"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "損益 %"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "text",
+                      "value": 0
+                    },
+                    {
+                      "color": "green",
+                      "value": 5e-05
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      }
     },
     {
       "id": 26,
@@ -1223,7 +1775,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 29,
         "w": 6,
         "h": 4
       },
@@ -1266,7 +1818,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 20,
+        "y": 29,
         "w": 6,
         "h": 4
       },
@@ -1308,7 +1860,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 20,
+        "y": 29,
         "w": 6,
         "h": 4
       },
@@ -1351,7 +1903,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 20,
+        "y": 29,
         "w": 6,
         "h": 4
       },
@@ -1394,7 +1946,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 33,
         "w": 8,
         "h": 9
       },
@@ -1510,7 +2062,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 24,
+        "y": 33,
         "w": 8,
         "h": 9
       },
@@ -1613,7 +2165,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 24,
+        "y": 33,
         "w": 8,
         "h": 9
       },
@@ -1741,7 +2293,7 @@
       "description": "この bot の約定を新しい順に 30 件まで。実現損益は、持ち高を減らす約定 (決済) で確定した額 (手数料込み)。建てる約定は 0。理由は戦略が付けた注文の理由",
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 42,
         "w": 24,
         "h": 10
       },
@@ -2042,7 +2594,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 52,
         "w": 24,
         "h": 1
       },
@@ -2140,7 +2692,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       }
@@ -2213,7 +2765,7 @@
       "description": "単位は bps (0.01%)",
       "gridPos": {
         "x": 6,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       }
@@ -2285,7 +2837,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       }
@@ -2350,7 +2902,7 @@
       "description": "戦略が最後に判断した足の時刻からの経過。足 3 本分より古いとアラートが出る",
       "gridPos": {
         "x": 18,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       }
@@ -2362,7 +2914,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 62,
         "w": 24,
         "h": 1
       },
@@ -2379,7 +2931,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 63,
         "w": 24,
         "h": 10
       },
