@@ -1,5 +1,5 @@
 """
-Paradex に Binance から離した指値を置き、刺さったら Binance でヘッジして Paradex の指値で閉じる (いまは paper だけ)
+Paradex に Hyperliquid から離した指値を置き、刺さったら Hyperliquid でヘッジして Paradex の指値で閉じる (いまは paper だけ)
   python -m tbf.pdxgap check [--seconds 30]   公開 API と WebSocket が読めるか、銘柄の対応、置く値段の例 (数分で終わる。状態は書かない)
   python -m tbf.pdxgap run                    動かす (Ctrl-C / SIGTERM で止める)。状態は --state のファイルに残し、再起動しても続く
   python -m tbf.pdxgap report [--hours 24]    run の記録を集計
@@ -7,6 +7,7 @@ Paradex に Binance から離した指値を置き、刺さったら Binance で
 共通オプション: --config pdxgap.toml --state data/pdxgap/state.json
 run のオプション: --metrics-port <番号> で 127.0.0.1:<番号>/metrics に Grafana 用の数字を出す
 環境変数: PDXGAP_CONFIG / PDXGAP_STATE / PDXGAP_METRICS_PORT
+Binance の値段は比較の記録にだけ使う
 mode = "live" はまだ作っていない (起動を断る)。中身は docs/pdxgap.md
 """
 
@@ -20,11 +21,11 @@ import signal
 import sys
 import time
 
-from tbf.pdxgap import metrics
+from tbf.pdxgap import hyperliquid, metrics
 from tbf.pdxgap.broker import check_mode, make_broker
 from tbf.pdxgap.config import Config, load_config
 from tbf.pdxgap.feeds import (
-    BN_WS_BOOK, BN_WS_TRADE, BnConn, FeedStatus, PdxConn, Rest, bn_stream_symbol, now_ms, split_channels,
+    BN_WS_BOOK, BN_WS_TRADE, BnConn, FeedFatal, FeedStatus, PdxConn, Rest, bn_stream_symbol, now_ms, split_channels,
 )
 from tbf.pdxgap.market import MarketData, MarketInfo, Scheduler, map_universe
 from tbf.pdxgap.report import build_report, read_episodes
@@ -35,44 +36,60 @@ from tbf.promtext import serve
 PREMIUM_EVERY_SEC = 60
 UNIVERSE_EVERY_SEC = 3600
 SUMMARY_EVERY_SEC = 600
+SHADOW_RETRY_SEC = 600
 
 
 def _log(msg: str) -> None:
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
 
 
-async def load_universe(rest: Rest, cfg: Config) -> tuple[list[MarketInfo], list[str], list[dict], list[dict]]:
-    """戻り値: (対応した銘柄, 対応が無い Paradex の銘柄, Paradex の summary, Binance の premiumIndex)"""
-    pdx = await rest.pdx_markets()
-    bn = await rest.bn_exchange_info()
-    infos, miss = map_universe(pdx, bn, cfg.markets)
-    summary = await rest.pdx_summary()
-    premium = await rest.bn_premium()
-    return infos, miss, summary, premium
+async def load_universe(rest: Rest, cfg: Config, maker) -> tuple[list[MarketInfo], list[str], list, list[dict]]:
+    """戻り値: (対応した銘柄, 対応が無い銘柄, 指値側のマーク (形は maker ごと), Hyperliquid のマークと資金調達)"""
+    infos, miss = await maker.universe(rest, cfg)
+    return infos, miss, await maker.marks(rest), await _premium(rest, cfg)
 
 
-def _apply_marks(md: MarketData, summary: list[dict]) -> None:
-    for s in summary:
-        if s.get("mark_price") and s.get("symbol"):
-            md.marks[s["symbol"]] = float(s["mark_price"])
-            md.mark_times[s["symbol"]] = now_ms()
+async def _premium(rest: Rest, cfg: Config) -> list[dict]:
+    rows: list[dict] = []
+    for dex in ("", *cfg.hl_dexes):
+        universe, ctxs = await hyperliquid.meta_and_ctxs(rest.http, rest.hl, dex)
+        rows += hyperliquid.premium_rows(universe, ctxs, now_ms())
+    return rows
 
 
-def _wire(eng: Engine, md: MarketData, markets: list[str], symbols: list[str]) -> tuple[list[PdxConn], list[BnConn]]:
-    def on_open(ms: list[str]) -> None:
-        for m in ms:
-            md.book(m).invalidate()
+async def _load_shadow(rest: Rest, eng: Engine) -> None:
+    """比較に使う Binance の銘柄の対応。取れなくても本体は動かす (比較の記録が無いだけ)"""
+    if eng.shadow is None:
+        return
+    try:
+        infos, _ = map_universe(await rest.pdx_markets(), await rest.bn_exchange_info())
+        eng.shadow_infos = {i.pdx: i for i in infos if i.pdx in eng.markets}
+    except Exception as e:  # noqa: BLE001
+        _log(f"比較用の Binance の一覧が取れない (比較なしで続ける): {type(e).__name__}: {e}")
 
-    pdx = [
-        PdxConn(f"paradex{i}", ch, eng.on_pdx_frame, on_open, eng.on_trades_down, eng.on_trades_up)
-        for i, ch in enumerate(split_channels(markets))
-    ]
 
-    # Binance の値は、入れる前に予定の用事を受け取った時刻まで進める (予定時刻より後の値を使わないため)
+async def _run_shadow(conn: BnConn, stop: asyncio.Event) -> None:
+    """比較用の受信。つながらなくても本体は止めない"""
+    while not stop.is_set():
+        try:
+            await conn.run(stop)
+        except FeedFatal as e:
+            _log(f"比較用の {conn.status.name}: {e}。{SHADOW_RETRY_SEC} 秒後にやり直す (本体は続ける)")
+            try:
+                await asyncio.wait_for(stop.wait(), SHADOW_RETRY_SEC)
+            except asyncio.TimeoutError:
+                pass
+
+
+def _shadow_conns(eng: Engine, markets: list[str]) -> list[BnConn]:
+    symbols = sorted({eng.shadow_infos[m].bn for m in markets if m in eng.shadow_infos})
+    if not symbols:
+        return []
+
     def on_book(t: int, raw: str) -> None:
         sym = bn_stream_symbol(raw)
         if sym:
-            eng.on_bn_quote_raw(sym, t, raw)
+            eng.on_shadow_quote_raw(sym, t, raw)
 
     def on_trade(t: int, raw: str) -> None:
         try:
@@ -80,27 +97,76 @@ def _wire(eng: Engine, md: MarketData, markets: list[str], symbols: list[str]) -
             sym, px, T = d["s"], float(d["p"]), int(d["T"])
         except (ValueError, KeyError, TypeError):
             return
-        eng.on_bn_trade(sym, t, T, px)
+        eng.on_shadow_trade(sym, t, T, px)
 
-    bn = [BnConn("binance_book", BN_WS_BOOK, "bookTicker", symbols, on_book), BnConn("binance_trade", BN_WS_TRADE, "aggTrade", symbols, on_trade)]
-    return pdx, bn
+    return [
+        BnConn("shadow_binance_book", BN_WS_BOOK, "bookTicker", symbols, on_book),
+        BnConn("shadow_binance_trade", BN_WS_TRADE, "aggTrade", symbols, on_trade),
+    ]
 
 
-async def cmd_check(cfg: Config, seconds: float) -> int:
+class ParadexMaker:
+    """指値を置く取引所の違いをまとめたもの。ほかの取引所は tbf/dexgap にあり、起動と売買のコードは共通"""
+
+    label = "Paradex"
+    sample = ("BTC-USD-PERP", "ETH-USD-PERP")
+    shadow = True        # 同じヘッジを Binance でしていたら、の比較を記録する
+    poll_marks = False   # マークと資金調達は WebSocket で来る
+    engine = Engine
+
+    async def universe(self, rest: Rest, cfg: Config) -> tuple[list[MarketInfo], list[str]]:
+        pdx = await rest.pdx_markets()
+        universe, _ = await hyperliquid.meta_and_ctxs(rest.http, rest.hl)
+        return hyperliquid.map_universe(pdx, universe, cfg.markets)
+
+    async def marks(self, rest: Rest) -> list[dict]:
+        return await rest.pdx_summary()
+
+    def apply_marks(self, eng: Engine, rows: list[dict], now: int) -> None:
+        for s in rows:
+            if s.get("mark_price") and s.get("symbol"):
+                eng.md.marks[s["symbol"]] = float(s["mark_price"])
+                eng.md.mark_times[s["symbol"]] = now
+
+    def attach(self, eng: Engine, cfg: Config, state_path: str) -> None:
+        """比較用の仮想口座など、状態を読む前に足すもの"""
+
+    def side_tasks(self, eng: Engine, rest: Rest, stop: asyncio.Event) -> list:
+        """なくても売買は続けられる受信。終わったらプロセスを止める (止めたくない失敗は中でやり直す)"""
+        return []
+
+    def conns(self, eng: Engine, markets: list[str]) -> list:
+        def on_open(ms: list[str]) -> None:
+            for m in ms:
+                eng.md.book(m).invalidate()
+
+        return [
+            PdxConn(f"paradex{i}", ch, eng.on_pdx_frame, on_open, eng.on_trades_down, eng.on_trades_up)
+            for i, ch in enumerate(split_channels(markets))
+        ]
+
+
+def _hedge_conn(eng: Engine, markets: list[str]) -> hyperliquid.HlConn:
+    # ヘッジ先の値は、入れる前に予定の用事を受け取った時刻まで進める (予定時刻より後の値を使わないため)
+    return hyperliquid.HlConn("hyperliquid_book", sorted({eng.markets[m].bn for m in markets}), eng.on_hedge_book, eng.on_hedge_bbo)
+
+
+async def cmd_check(cfg: Config, seconds: float, maker) -> int:
     ok = True
     rest = Rest()
     try:
-        infos, miss, summary, premium = await load_universe(rest, cfg)
+        infos, miss, summary, premium = await load_universe(rest, cfg, maker)
     except Exception as e:  # noqa: BLE001
         _log(f"NG: 銘柄一覧が取れない: {type(e).__name__}: {e}")
         return 1
     md, sched = MarketData(), Scheduler(now_ms())
-    eng = Engine(cfg, md, make_broker(cfg, md, sched), sched, log=_log)
+    eng = maker.engine(cfg, md, make_broker(cfg, md, sched), sched, log=_log, shadow=MarketData() if maker.shadow else None)
     eng.set_markets(infos)
-    _apply_marks(md, summary)
+    maker.apply_marks(eng, summary, now_ms())
     eng.on_bn_premium(premium, now_ms())
+    await _load_shadow(rest, eng)
     bad = eng.check_ratios()
-    _log(f"対応した銘柄 {len(infos)} (Paradex にあって Binance に無い {len(miss)}: {' '.join(miss) or 'なし'})")
+    _log(f"対応した銘柄 {len(infos)} ({maker.label} にあって {cfg.hedge_label} に無い {len(miss)}: {' '.join(miss) or 'なし'})")
     _log(f"外す銘柄: {', '.join(f'{m} ({why})' for m, why in sorted(eng.excluded.items()) if m in eng.markets) or 'なし'}"
          f"{' (値段の比で外した: ' + ' '.join(bad) + ')' if bad else ''}")
     states: dict[str, int] = {}
@@ -111,11 +177,12 @@ async def cmd_check(cfg: Config, seconds: float) -> int:
     if not infos:
         return 1
 
-    sample = [m for m in ("BTC-USD-PERP", "ETH-USD-PERP") if m in eng.markets] or list(eng.markets)[:2]
+    sample = [m for m in maker.sample if m in eng.markets] or list(eng.markets)[:2]
     _log(f"WebSocket を {seconds:g} 秒読む: {', '.join(sample)}")
-    pdx, bn = _wire(eng, md, sample, [eng.markets[m].bn for m in sample])
+    conns = [*maker.conns(eng, sample), _hedge_conn(eng, sample)]
     stop = asyncio.Event()
-    tasks = [asyncio.create_task(c.run(stop)) for c in pdx + bn]
+    shadow = _shadow_conns(eng, sample)
+    tasks = [asyncio.create_task(c.run(stop)) for c in conns] + [asyncio.create_task(_run_shadow(c, stop)) for c in shadow]
     eng.start(now_ms())
     t_end = time.time() + seconds
     while time.time() < t_end:
@@ -124,21 +191,23 @@ async def cmd_check(cfg: Config, seconds: float) -> int:
     stop.set()
     await asyncio.gather(*tasks, return_exceptions=True)
 
-    for c in pdx + bn:
+    for c in conns:
         st = c.status
         _log(f"{st.name}: 受信 {st.messages} 件、解読できない {st.decode_errors}、つなぎ直し {st.reconnects}")
         if st.messages == 0 or st.decode_errors:
             ok = False
-    _log(f"Paradex の約定 {eng.counters.get('pdx_trades')} 件、板の連番の欠け {eng.counters.get('book_seq_gaps')} 件")
+    for c in shadow:
+        _log(f"{c.status.name} (比較用。無くても動く): 受信 {c.status.messages} 件、つなぎ直し {c.status.reconnects}")
+    _log(f"{maker.label} の約定 {eng.counters.get('pdx_trades')} 件、板の連番の欠け {eng.counters.get('book_seq_gaps')} 件")
     for m in sample:
         info, b = eng.markets[m], md.book(m)
         ref = md.ref_price(info, now_ms(), cfg.max_ref_age_sec * 1000)
         line = (
             f"{m} ↔ {info.bn}: 板 {'OK' if b.ok else 'なし'} (買い {len(b.bids)} 段 / 売り {len(b.asks)} 段、最良 {b.best_bid()} / {b.best_ask()})、"
-            f"マーク {md.marks.get(m)}、funding index {md.pdx_funding_index.get(m)}、Binance の最後の約定 {md.bn_last.get(info.bn, (0, None))[1]}"
+            f"マーク {md.marks.get(m)}、funding index {md.pdx_funding_index.get(m)}、{cfg.hedge_label} の基準 {md.bn_last.get(info.bn, (0, None))[1]}"
         )
         q = md.bn_quote(info.bn)
-        line += f"、Binance の最良気配 {q.bid if q else None} / {q.ask if q else None}"
+        line += f"、{cfg.hedge_label} の最良気配 {q.bid if q else None} / {q.ask if q else None}"
         _log(line)
         if not b.ok or ref is None or q is None:
             ok = False
@@ -152,7 +221,7 @@ async def cmd_check(cfg: Config, seconds: float) -> int:
     return 0 if ok else 1
 
 
-async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
+async def cmd_run(cfg: Config, state_path: str, metrics_port: int, maker) -> int:
     store = StateStore(state_path)
     store.lock()
     md, sched = MarketData(), Scheduler(now_ms())
@@ -162,12 +231,13 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
     def save() -> None:
         store.save(holder["eng"].snapshot())
 
-    eng = Engine(
+    eng = maker.engine(
         cfg, md, broker, sched, on_change=save, on_episode=store.append_episode, on_fill_log=store.append_fill, log=_log,
-        on_gap=store.append_gap, written_ids=store.episode_ids(),
+        on_gap=store.append_gap, written_ids=store.episode_ids(), shadow=MarketData() if maker.shadow else None,
     )
     holder["eng"] = eng
     eng.history.extend(read_episodes(store))
+    maker.attach(eng, cfg, state_path)
     rest = Rest()
 
     stop = asyncio.Event()
@@ -177,7 +247,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
 
     while True:
         try:
-            infos, miss, summary, premium = await load_universe(rest, cfg)
+            infos, miss, summary, premium = await load_universe(rest, cfg, maker)
             break
         except Exception as e:  # noqa: BLE001
             _log(f"銘柄一覧が取れない。60 秒後にやり直す: {type(e).__name__}: {e}")
@@ -187,43 +257,48 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
             except asyncio.TimeoutError:
                 pass
     eng.set_markets(infos)
-    _apply_marks(md, summary)
+    maker.apply_marks(eng, summary, now_ms())
     sched.now = now_ms()
     eng.restore(store.load())
     eng.set_markets(infos)
     eng.on_bn_premium(premium, now_ms())
+    await _load_shadow(rest, eng)
     for m in eng.check_ratios():
-        _log(f"{m}: Binance と値段が合わない (別物) ので外す")
+        _log(f"{m}: {cfg.hedge_label} と値段が合わない (別物) ので外す")
     if eng.episodes:
         _log(f"続きから: 閉じていない取得 {', '.join(f'{m} {ep.pdx_pos:g}' for m, ep in eng.episodes.items())}")
     # 上場廃止の銘柄を購読すると必ず失敗し、いつまでも「全部はつながっていない」(停止中) になる
     markets = sorted(set(eng.markets) - eng.gone)
-    symbols = sorted({info.bn for info in eng.markets.values()})
     if eng.gone:
         _log(f"一覧から消えた銘柄を持っている (閉じられない。評価から外す): {' '.join(sorted(eng.gone))}")
-    pdx, bn = _wire(eng, md, markets, symbols)
-    feeds: list[FeedStatus] = [c.status for c in pdx + bn]
-    tasks = [asyncio.create_task(c.run(stop)) for c in pdx + bn]
+    conns = [*maker.conns(eng, markets), _hedge_conn(eng, sorted(eng.markets))]
+    feeds: list[FeedStatus] = [c.status for c in conns]
+    tasks = [asyncio.create_task(c.run(stop)) for c in conns]
+    tasks += [asyncio.create_task(c) for c in maker.side_tasks(eng, rest, stop)]
+    shadow_conns = _shadow_conns(eng, markets)
+    shadow_tasks = [asyncio.create_task(_run_shadow(c, stop)) for c in shadow_conns]
     server = None
     if metrics_port:
         server = await serve(metrics_port, lambda: metrics.render(eng, feeds))
         _log(f"数字を http://127.0.0.1:{metrics_port}/metrics に出す")
     eng.start(now_ms())
     save()
-    _log(f"{cfg.mode} で始めた: {len(markets)} 銘柄、片側 {cfg.order_usd:g} USD、±{cfg.gap_pct:.1%}、{cfg.grid_sec:g} 秒ごと → {store.path}")
+    _log(f"{cfg.mode} で始めた: {maker.label} に指値、ヘッジ先 {cfg.hedge_label}、{len(markets)} 銘柄、片側 {cfg.order_usd:g} USD、±{cfg.gap_pct * 100:g}%、{cfg.grid_sec:g} 秒ごと → {store.path}")
 
     async def slow() -> None:
         last_prem = last_uni = last_sum = time.time()
         while not stop.is_set():
             t = time.time()
-            rows = uni = None
+            rows = uni = marks = None
             try:  # 通信だけ。REST が駄目でも WebSocket の分は続ける (戦略の側の例外は隠さない)
                 if t - last_prem >= PREMIUM_EVERY_SEC:
                     last_prem = t
-                    rows = await rest.bn_premium()
+                    rows = await _premium(rest, cfg)
+                    if maker.poll_marks:
+                        marks = await maker.marks(rest)
                 if t - last_uni >= UNIVERSE_EVERY_SEC:
                     last_uni = t
-                    uni = (await rest.pdx_markets(), await rest.bn_exchange_info())
+                    uni = await maker.universe(rest, cfg)
             except Exception as e:  # noqa: BLE001
                 eng.counters.add("rest_errors")
                 _log(f"REST: {type(e).__name__}: {e}")
@@ -232,9 +307,13 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
                 eng.advance(t_now)
                 eng.on_bn_premium(rows, t_now)
                 for m in eng.check_ratios():
-                    _log(f"{m}: Binance と値段が合わない (別物) ので外す")
+                    _log(f"{m}: {cfg.hedge_label} と値段が合わない (別物) ので外す")
+            if marks is not None:
+                t_now = now_ms()
+                eng.advance(t_now)
+                maker.apply_marks(eng, marks, t_now)
             if uni is not None:
-                new, _ = map_universe(uni[0], uni[1], cfg.markets)
+                new, _ = uni
                 known = set(markets)
                 eng.set_markets([i for i in new if i.pdx in known])
                 added = sorted({i.pdx for i in new} - known)
@@ -247,6 +326,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
                     f"状況: 指値 {len(broker.open_orders())}、閉じていない {len(eng.episodes)} (額 {eng.open_usd():,.0f})、通算 {eng.totals.episodes} 件 "
                     f"{eng.totals.pnl:+,.2f} USD、つながっている {sum(f.connected for f in feeds)}/{len(feeds)}、"
                     f"約定 {c.get('pdx_trades', 0)}、板の欠け {c.get('book_seq_gaps', 0)}"
+                    + (f"、比較用の Binance {sum(x.status.connected for x in shadow_conns)}/{len(shadow_conns)}" if maker.shadow else "")
                 )
             try:
                 await asyncio.wait_for(stop.wait(), 1)
@@ -272,7 +352,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int) -> int:
                 pass
     finally:
         stop.set()
-        await asyncio.gather(slow_task, *tasks, return_exceptions=True)
+        await asyncio.gather(slow_task, *tasks, *shadow_tasks, return_exceptions=True)
         save()
         if server is not None:
             server.close()
@@ -300,11 +380,11 @@ async def main(argv: list[str]) -> int:
         print(f"{a.config}: {e}", file=sys.stderr)
         return 2
     if a.command == "config":
-        print(f"{a.config}: OK (mode {cfg.mode}、片側 {cfg.order_usd:g} USD、±{cfg.gap_pct:.1%})")
+        print(f"{a.config}: OK (mode {cfg.mode}、ヘッジ先 {cfg.hedge_label}、片側 {cfg.order_usd:g} USD、±{cfg.gap_pct * 100:g}%)")
         return 0
     if a.command == "check":
-        return await cmd_check(cfg, a.seconds)
-    return await cmd_run(cfg, a.state, a.metrics_port)
+        return await cmd_check(cfg, a.seconds, ParadexMaker())
+    return await cmd_run(cfg, a.state, a.metrics_port, ParadexMaker())
 
 
 if __name__ == "__main__":

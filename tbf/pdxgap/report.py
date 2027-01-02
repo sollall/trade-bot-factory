@@ -46,6 +46,9 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
             by: dict[str, list[float]] = {}
             for e in counted:
                 by.setdefault(e["market"], []).append(e["pnl"])
+            other = [e["pnl"] for e in counted if ":" in e["market"]]
+            if other:
+                lines.append(f"  コイン {sum(pnl) - sum(other):+,.2f} ({len(pnl) - len(other)} 件) / 株・商品など {sum(other):+,.2f} ({len(other)} 件)")
             top = sorted(by.items(), key=lambda kv: -sum(kv[1]))
             lines.append("  銘柄別 (損益の大きい順): " + ", ".join(f"{m} {sum(v):+,.2f} ({len(v)} 件)" for m, v in top[:10]))
             if len(top) > 3:
@@ -64,16 +67,22 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
                 flags[f] = flags.get(f, 0) + 1
         if flags:
             lines.append("  印: " + ", ".join(f"{k} {v} 件" for k, v in sorted(flags.items())))
+        alt = [e["alt_diff"] for e in counted if e.get("alt_diff") is not None]
+        if alt:
+            lines.append(
+                f"  同じヘッジを Binance でしていたら: 合計 {sum(alt):+,.2f} USD の差 (プラスなら Binance の方が良かった。資金調達は含めない)、"
+                f"比べられた {len(alt)} / {len(counted)} 件"
+            )
         unk = sum(e.get("bn_funding_unknown", 0) for e in eps)
         if unk:
-            lines.append(f"  Binance の資金調達で率が分からなかった精算: {unk} 回 (損益に入れていない)")
+            lines.append(f"  ヘッジ先の資金調達で率が分からなかった精算: {unk} 回 (損益に入れていない)")
     open_eps = state.get("episodes", {})
     lines.append(f"閉じていない取得: {len(open_eps)} 件")
     for m, e in sorted(open_eps.items()):
         age = (now * 1000 - e["t1"]) / 3_600_000
         side = e["side"] if isinstance(e["side"], str) else ("buy" if e["side"] > 0 else "sell")
         lines.append(
-            f"  {m}: {side} 残り {e['pdx_pos']:g} (Binance {e['bn_pos']:g})、{age:,.1f} 時間、確定分の現金 {e['cash'] - e['fees']:+,.2f}、"
+            f"  {m}: {side} 残り {e['pdx_pos']:g} (ヘッジ {e['bn_pos']:g})、{age:,.1f} 時間、確定分の現金 {e['cash'] - e['fees']:+,.2f}、"
             f"印 {', '.join(e.get('flags', [])) or 'なし'}"
         )
     t = state.get("totals")
@@ -99,4 +108,36 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
             f"約定のチャンネルの欠損: {len(gaps)} 区間、合計 {sum(g['sec'] for g in gaps):,.0f} 秒 (その間は約定を作っていない)。"
             f"持ち高があった間の欠損 {sum(1 for g in gaps if g.get('open_episode'))} 区間"
         )
+    return "\n".join(lines)
+
+
+def legs(e: dict) -> tuple[float, float] | None:
+    """閉じた取得 1 件の (入口で取れた差, 出口の差) USD。手数料と資金調達は入れない。約定の記録が足りなければ None"""
+    sign = 1 if e["side"] in ("buy", 1) else -1
+    sums = {"entry": [0.0, 0.0], "exit": [0.0, 0.0]}   # (数量 × 値段 の合計: 指値の側, ヘッジの側)
+    for f in e.get("fills", []):
+        buy = f["side"] == "buy"
+        hedge = f["role"] == "hedge"
+        leg = "entry" if (buy != hedge) == (sign > 0) else "exit"
+        sums[leg][hedge] += f["qty"] * f["px"]
+    if not all(v > 0 for pair in sums.values() for v in pair):
+        return None
+    return sign * (sums["entry"][1] - sums["entry"][0]), sign * (sums["exit"][0] - sums["exit"][1])
+
+
+def compare_report(stores: dict[str, StateStore], hours: float = 0.0, now: float | None = None) -> str:
+    """置き直し方ごとの成績を 1 行ずつ。差は取得の額に対する割合"""
+    since = ((time.time() if now is None else now) - hours * 3600) * 1000 if hours > 0 else 0
+    lines = ["置き直し方の比較 (A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定)"]
+    for name, store in stores.items():
+        eps = [e for e in read_episodes(store) if (e.get("closed_at") or 0) >= since and not e.get("pnl_excluded")]
+        opened = len(store.load().get("episodes", {}))
+        if not eps:
+            lines.append(f"  {name:>8}: 閉じた 0 件、閉じていない {opened} 件")
+            continue
+        got = [(e, x) for e in eps if (x := legs(e)) is not None]
+        usd = sum(e["entry_usd"] for e, _ in got)
+        gains = (f"入口の差 {sum(x[0] for _, x in got) / usd * 100:+.2f}%、出口の差 {sum(x[1] for _, x in got) / usd * 100:+.2f}%" if usd else "差は不明")
+        lines.append(f"  {name:>8}: 閉じた {len(eps)} 件、損益 {sum(e['pnl'] for e in eps):+,.2f} USD、取得の額 {sum(e['entry_usd'] for e in eps):,.0f}、"
+                     f"勝ち {sum(e['pnl'] > 0 for e in eps)}、{gains}、閉じていない {opened} 件")
     return "\n".join(lines)

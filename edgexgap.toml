@@ -1,0 +1,38 @@
+# edgeX の離した指値 + Hyperliquid のヘッジ (edgexgap) の設定。使い方は docs/dexgap.md
+# "paper" = 公開データで仮想売買 (鍵不要)。"live" はまだ作っていないので、書くと起動を断る
+mode = "paper"
+hedge = "hyperliquid"
+# Hyperliquid の板の仲値からの距離。multigap で edgeX に使っていた幅 (成績で選んだ値ではない)
+gap_pct = 0.01
+# 片側の指値の額の上限と、閉じていない持ち高の合計の上限 (USD)。pdxgap と同じ
+order_usd = 1000
+max_open_usd = 30000
+# 出口の指値が板を跨ぐときは、跨がない所まで有利な側に寄せて置く
+exit_inside = true
+# 取引所がふだんから高い・安い分を、直前のこの時間の中央値で決めて基準に足す。分かるまで (始めて 30 分) は指値を置かない (2027-01-02 オーナーの決定)
+usual_hours = 4
+# 指値を逃がす合図: "grid" = 5 秒ごとだけ / "hedge" = Hyperliquid が動いたら / "lead" = Binance の公開の値段が先に動いても (2027-01-02 オーナーの決定)
+requote = "lead"
+# 指値と値段の差が gap_pct よりこれだけ縮んだら、5 秒を待たずに置き直す
+requote_move = 0.002
+# 置き直し方と遅れの違う仮想口座を並べて記録する (docs/dexgap.md)
+compare = true
+# 標準の perp のほかに使う Hyperliquid の市場。xyz = 株・商品・指数・為替 (別の運営者。docs/dexgap.md)。[] なら標準だけ
+hl_dexes = ["xyz"]
+# 名前は同じでも別物: QNT (edgeX はコイン)、GIGADEV (値段が約 9% 違う。別の市場の株とみている)
+# XTEN は Hyperliquid の板が薄く、1,000 USD のヘッジに片道約 0.4% かかるので外す (2027-01-02 オーナーの決定)
+exclude = ["xyz:QNT", "xyz:GIGADEV", "XTEN"]
+# 空なら上の市場に対応がある全部。絞るなら ["BTC", "ETH"] のように
+markets = []
+
+# edgeX の手数料は multigap から引き継いだ仮定値。Hyperliquid は標準の perp のいちばん下の段で、xyz の手数料はこの値と
+# 銘柄ごとの倍率から計算する (ほとんど 0.009%、金と MSTR などは 0.09%)
+[fees]
+maker = 0.00040
+taker = 0.00045
+hl_taker = 0.00045
+
+# 遅れの仮定 (ミリ秒)。取引所は公開していないので、本当の値は分からない。compare で 100・300・1000 を比べる
+[paper]
+order_latency_ms = 300
+hedge_latency_ms = 1000

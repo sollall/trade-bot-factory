@@ -305,9 +305,9 @@ python -m tbf.arb report    # 集計
 
 設定は `arb.toml`、サーバー設置は `deploy/setup-server.sh`。詳細とセキュリティのチェックリストは [docs/arb.md](docs/arb.md)。
 
-## Paradex の離した指値 + Binance のヘッジ (ペーパー)
+## Paradex の離した指値 + Hyperliquid のヘッジ (ペーパー)
 
-Paradex の無期限先物に Binance の値段から 5% 離した指値を置き、刺さったら Binance でヘッジして Paradex の指値で閉じます。
+Paradex の無期限先物に Hyperliquid の値段から 5% 離した指値を置き、刺さったら Hyperliquid でヘッジして Paradex の指値で閉じます。
 いまは paper だけ (公開データで仮想売買。鍵不要)。live に切り替えられる形 (注文の出し先を差し替える) にしてありますが、live の注文はまだ作っていません。
 
 ```bash
@@ -318,6 +318,7 @@ uv run python -m tbf.pdxgap report    # 集計
 
 設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「価格差 bot (paper)」と「Paradex 詳細」に出る)。
 手元でも上の `uv run` で同じものが動きます。詳細と live に残っていることは [docs/pdxgap.md](docs/pdxgap.md)。
+同じ仕組みを Reya・Nado・edgeX・Extended で 1 つずつ動かす bot は [docs/dexgap.md](docs/dexgap.md)。
 
 ## dYdX の BTC オラクル更新と清算 (ペーパー)
 
