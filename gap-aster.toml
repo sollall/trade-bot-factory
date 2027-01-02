@@ -1,26 +1,31 @@
-# 2026-11-27〜12-26 UTC の事後選定。将来の結果は別集計。
+# Aster の離した指値 + Hyperliquid のヘッジ (gap-aster) の設定。使い方は docs/dexgap.md
+# "paper" = 公開データで仮想売買 (鍵不要)。"live" はまだ作っていないので、書くと起動を断る
 mode = "paper"
-markets = [
-  "1000FLOKIUSDT", "AKEUSDT", "ALGOUSDT", "BANUSDT", "BTWUSDT",
-  "BULLAUSDT", "CLOUSDT", "COLLECTUSDT", "CTUSDT", "EDENUSDT",
-  "ENSOUSDT", "EVAAUSDT", "FIGHTUSDT", "FLOCKUSDT", "FOLKSUSDT",
-  "HANAUSDT", "INITUSDT", "MELANIAUSDT", "NAORISUSDT", "PIEVERSEUSDT",
-  "PROMUSDT", "SAGAUSDT", "STRKUSDT", "SYNUSDT", "VVVUSDT", "ZAMAUSDT",
-]
+hedge = "hyperliquid"
+# Hyperliquid の板の仲値からの距離。Binance でヘッジしていた頃の幅のまま (成績で選んだ値ではない)
 gap_pct = 0.05
-grid_sec = 5
-max_ref_age_sec = 10
-order_usd = 10000
+# 片側の指値の額の上限と、閉じていない持ち高の合計の上限 (USD)。gap-paradex と同じ
+order_usd = 1000
 max_open_usd = 30000
-entry_fill_fraction = 0.5
-exit_fill_fraction = 0.5
-max_hold_hours = 24
-after_max_hold = "keep"
+# 出口の指値が板を跨ぐときは、跨がない所まで有利な側に寄せて置く
+exit_inside = true
+# 取引所がふだんから高い・安い分を、直前のこの時間の中央値で決めて基準に足す。分かるまで (始めて 30 分) は指値を置かない (2027-01-02 オーナーの決定)
+usual_hours = 4
+# 指値を逃がす合図: Hyperliquid が動いたら、すぐ置き直す。指値と値段の差が 0.2% 以上ずれたものだけ動かすので、注文の回数が減る
+# (5 秒ごとに全部を置き直すと 1 分に約 700 回。Aster の上限は 1,200 回)
+requote = "hedge"
+requote_move = 0.002
+# 空なら Hyperliquid の標準の perp に対応がある全部。絞るなら ["BTC", "ETH"] のように
+markets = []
 
-[fees] # 比較用の仮定。口座の実効料率は取得しない
-aster_maker = 0.00005
-bn_taker = 0.0005
+# 手数料は仮定値。maker は Binance でヘッジしていた頃と同じ。taker は今の設定 (after_max_hold = "keep") では使わない。
+# Hyperliquid は標準の perp のいちばん下の段
+[fees]
+maker = 0.00005
+taker = 0.00040
+hl_taker = 0.00045
 
+# 遅れの仮定 (ミリ秒)。Binance でヘッジしていた頃と同じ
 [paper]
 order_latency_ms = 500
 hedge_latency_ms = 1000

@@ -1696,21 +1696,6 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^gap-hyperliquid( |$)/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#F2A65A"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
               "options": "/^lstdip-ethereum( |$)/"
             },
             "properties": [
@@ -1973,21 +1958,6 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#6ED5BD"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "/^gap-hyperliquid( |$)/"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#F2A65A"
                 }
               }
             ]

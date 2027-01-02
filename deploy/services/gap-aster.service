@@ -1,27 +1,27 @@
-# Aster paper only. No credentials or exchange order endpoints.
+# Aster の離した指値 + Hyperliquid のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/dexgap.md
 # tbf-metrics-port: 8797
-# tbf-precheck: -m tbf.astergap.bot config --config /opt/trade-bot-factory/gap-aster.toml
+# tbf-precheck: -m tbf.dexgap aster config --config /opt/trade-bot-factory/gap-aster.toml
 # tbf-replaces: astergap-paper
 [Unit]
-Description=trade-bot-factory Aster gap paper bot (5.0, 5.5 and 6.0 percent)
-# 前の名前のほうが止まってから起動する (記録の場所は前の名前のまま。持ち高と損益が続く)
+Description=trade-bot-factory gap-aster (Aster gap limit orders + Hyperliquid hedge, paper)
+# 前の名前のほうが止まってから起動する。ヘッジ先を Binance から Hyperliquid に替えたので、記録は新しい場所で始める
+# (/var/lib/trade-bot-astergap-paper に残っているのは Binance でヘッジしていた頃の記録で、もう使わない)
 Conflicts=astergap-paper.service
 After=network-online.target astergap-paper.service
 Wants=network-online.target
-StartLimitIntervalSec=300
-StartLimitBurst=8
 
 [Service]
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.astergap.bot run --dir /var/lib/trade-bot-astergap-paper --metrics-port 8797
-Restart=on-failure
-RestartSec=45
-TimeoutStopSec=45
-StateDirectory=trade-bot-astergap-paper
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap aster run --config /opt/trade-bot-factory/gap-aster.toml --state /var/lib/trade-bot-gap-aster/state.json --metrics-port 8797
+Restart=always
+RestartSec=30
+TimeoutStopSec=30
+StateDirectory=trade-bot-gap-aster
 StateDirectoryMode=0700
 UMask=0077
+Nice=10
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

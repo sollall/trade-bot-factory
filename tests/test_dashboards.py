@@ -355,7 +355,7 @@ def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
     assert bot["name"] == "bot" and not bot["multi"] and not bot["includeAll"]
     names = [opt["value"] for opt in bot["options"]]
     units = {p.stem for p in (ROOT / "deploy/services").glob("gap-*.service")}
-    assert names == sorted(units) and len(names) == 7 and bot["query"].split(",") == names
+    assert names == sorted(units) and len(names) == 6 and bot["query"].split(",") == names
     assert bot["current"]["value"] == "gap-paradex"
     table = _panel(OVERVIEW, "bot の比較")
     assert f'"page", "{GAP["uid"]}", "bot", "gap-.+"' in table["targets"][0]["expr"]
@@ -372,7 +372,7 @@ def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
 
 def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    comparisons = (_panel(GAP, "7 つの比較"), _panel(GAP, "保有中のポジション"))
+    comparisons = (_panel(GAP, "6 つの比較"), _panel(GAP, "保有中のポジション"))
     for panel in _panels(GAP):
         if panel in comparisons:
             continue
@@ -387,7 +387,7 @@ def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
                 assert re.fullmatch(r'dexgap_variant_(realized_usdt|closed|excluded)\{mode="paper",bot="\$bot"\}', expr)
                 assert target["legendFormat"] == "置き直し {{variant}}" and "pdxgap_variant_" in src
             elif "乖離率別" in panel["title"]:
-                assert '__name__=~"(astergap|hlgap|dexgap)_' in expr and '",mode="paper",bot="$bot"}' in expr and 'gap_bp="500"' not in expr
+                assert re.match(r'dexgap_(realized_usdt|closed|excluded)\{mode="paper",bot="\$bot"\} or on \(\)', expr) and 'gap_bp="500"' not in expr
                 assert "or on ()" in expr  # 同じ主口座を 2 回表示しない
             else:
                 assert "${bot}_" not in expr
@@ -421,9 +421,9 @@ def test_gap_distance_history_fixes_six_markets_for_the_whole_hour():
 
 
 def test_gap_page_starts_with_a_comparison_of_the_seven_bots():
-    # 共通の上部の下は 7 つの bot の比較。どれも主口座を 1 行ずつ。名前を押すと、下の表示がその bot に切り替わる
+    # 共通の上部の下は 6 つの bot の比較。どれも主口座を 1 行ずつ。名前を押すと、下の表示がその bot に切り替わる
     src = (ROOT / "tbf/pdxgap/metrics.py").read_text()
-    compare = _panel(GAP, "7 つの比較")
+    compare = _panel(GAP, "6 つの比較")
     assert compare["type"] == "table" and compare is _own(GAP)[0]  # 共通の上部のすぐ下
     bots = {o["value"] for o in GAP["templating"]["list"][0]["options"]}
     for t in compare["targets"]:

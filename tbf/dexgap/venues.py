@@ -1,4 +1,4 @@
-"""Reya / Nado / edgeX / Extended の公開データ (鍵不要)。最良気配・通常約定・銘柄の一覧を、取引所の単位のまま読む。
+"""Reya / Nado / edgeX / Extended / Aster の公開データ (鍵不要)。最良気配・通常約定・銘柄の一覧を、取引所の単位のまま読む。
 
 接続の面倒を見るのは feed.py、ここは取引所ごとの購読文と解釈だけ。
 (multigap で 2027-01-01 に確かめたもの。購読の返事の形は 2027-01-02 に確認)
@@ -9,6 +9,7 @@
 - edgex: 銘柄ごとに depth.{contractId}.15 と trades.{contractId} を購読。SNAPSHOT のあと差分で、startVersion が直前の endVersion と
   一致しなければ抜けとみなし接続ごと張り直す。{"type":"ping"} には pong を返す。板に時刻が無い。
 - extended: 板 (最良 1 段) と約定が別の接続で、どちらも全銘柄が届く。板は seq の抜けで張り直す。動きの無い銘柄は動くまで届かない。
+- aster: 1 通でまとめて購読 (1 接続 200 本まで)。板は上位 5 段が毎回丸ごと届く。動きの無い銘柄は動くまで届かない。
 """
 import gzip
 import json
@@ -26,7 +27,9 @@ WS = {
     "nado": "wss://gateway.prod.nado.xyz/v1/subscribe",
     "edgex": "wss://edgex-quote-prod-v2.edgex.exchange/api/v1/public/ws",
     "extended": "wss://api.starknet.extended.exchange/stream.extended.exchange/v1/publicTrades",
+    "aster": "wss://fstream.asterdex.com/ws",
 }
+ASTER = "https://fapi.asterdex.com/fapi/v1/"
 EXT_BOOKS = "wss://api.starknet.extended.exchange/stream.extended.exchange/v1/orderbooks?depth=1"
 X18 = 10**18
 
@@ -283,7 +286,31 @@ class ExtendedTrades(Extended):
                     yield x["m"], x["T"], x["p"], x["q"], x["S"] == "BUY", x["i"]
 
 
-VENUES = {v.name: v for v in (Reya, Nado, EdgeX, Extended)}
+class Aster(Venue):
+    name, label = "aster", "Aster"
+    chunk = 75
+
+    def subs(self):
+        return [(1, {"method": "SUBSCRIBE", "params": [f"{k.lower()}@{c}" for k in self.markets for c in ("depth5@100ms", "aggTrade")], "id": 1})]
+
+    def ack(self, msg):
+        return msg.get("id") if "result" in msg and not msg.get("error") else None
+
+    def trades(self, msg):
+        if msg.get("e") == "aggTrade":     # m = 買い手が板に置いていた側
+            yield msg["s"], msg["T"], msg["p"], msg["q"], not msg["m"], msg["a"]
+
+    def handle(self, msg, now):
+        if msg.get("error") or "code" in msg:
+            raise Resync(str(msg)[:200])
+        if msg.get("e") != "depthUpdate" or msg.get("s") not in self.markets:
+            return []
+        book = Book()
+        book.load(msg["b"], msg["a"])
+        return [(msg["s"], int(msg["E"]), book.top())]
+
+
+VENUES = {v.name: v for v in (Reya, Nado, EdgeX, Extended, Aster)}
 
 
 # ---- 銘柄の一覧 (REST)
@@ -299,6 +326,7 @@ class Listing:
     size_step: float
     min_qty: float
     min_usd: float = 0.0
+    band: float | None = None    # 指値を置ける範囲 (マークからの割合)。None = 制限なしとみなす
 
 
 def get(url):
@@ -340,6 +368,18 @@ def _rows(venue):
                 s, r = x["marketStats"], x["tradingConfig"]
                 yield (x["name"], x["assetName"], s["markPrice"], s["fundingRate"],
                        r["minPriceChange"], r["minOrderSizeChange"], r["minOrderSize"], 0)
+    elif venue == "aster":
+        now = {x["symbol"]: x for x in get(ASTER + "premiumIndex")}
+        hours = {x["symbol"]: x["fundingIntervalHours"] for x in get(ASTER + "fundingInfo")}
+        for r in get(ASTER + "exchangeInfo")["symbols"]:
+            s = r["symbol"]
+            if (r["status"], r["contractType"], s) != ("TRADING", "PERPETUAL", r["baseAsset"] + "USDT") or s not in now or "STOCK" in (r.get("underlyingSubType") or []):
+                continue
+            f = {x["filterType"]: x for x in r["filters"]}
+            band = f["PERCENT_PRICE"]
+            yield (s, r["baseAsset"], now[s]["markPrice"], float(now[s]["lastFundingRate"]) / float(hours.get(s) or 8),
+                   f["PRICE_FILTER"]["tickSize"], f["LOT_SIZE"]["stepSize"], f["LOT_SIZE"]["minQty"], f["MIN_NOTIONAL"]["notional"],
+                   round(min(float(band["multiplierUp"]) - 1, 1 - float(band["multiplierDown"])), 6))
     else:
         raise ValueError(venue)
 

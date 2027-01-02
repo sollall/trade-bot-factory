@@ -157,15 +157,14 @@ def test_setup_keeps_the_old_one_when_no_new_one_passes_the_check(tmp_path):
     assert "restart lstdip-arbitrum\n" in out and "systemctl disable --now lstdip\n" in out
 
 
-# 前の名前, 記録の場所 (前の名前の場所を使い続けて、持ち高と損益を引き継ぐ)
+# 前の名前, 記録の場所 (gap-aster のほかは、前の名前の場所を使い続けて、持ち高と損益を引き継ぐ)
 RENAMED = {
     "gap-paradex": ("pdxgap", "trade-bot-pdxgap/hl"),
     "gap-reya": ("reyagap", "trade-bot-reyagap"),
     "gap-nado": ("nadogap", "trade-bot-nadogap"),
     "gap-edgex": ("edgexgap", "trade-bot-edgexgap"),
     "gap-extended": ("extendedgap", "trade-bot-extendedgap"),
-    "gap-aster": ("astergap-paper", "trade-bot-astergap-paper"),
-    "gap-hyperliquid": ("hlgap-paper", "trade-bot-hlgap-paper"),
+    "gap-aster": ("astergap-paper", "trade-bot-gap-aster"),   # ヘッジ先を替えたので、記録は新しい場所
 }
 
 
@@ -178,7 +177,7 @@ def test_renamed_gap_bots_take_over_from_the_old_names(tmp_path, name):
     # 同じ番号と記録を使うので、前のものが止まってから起動する
     assert f"Conflicts={old}.service\n" in text and f"After=network-online.target {old}.service\n" in text
     assert state in re.search(r"^StateDirectory=(.+)$", text, re.M)[1].split()
-    assert set(re.findall(r"/var/lib/(trade-bot-[^\s/]+(?:/hl)?)", text)) == {state}
+    assert set(re.findall(r"/var/lib/(trade-bot-[^\s/]+(?:/hl)?)", re.sub("^#.*", "", text, flags=re.M))) == {state}
     for d in ("etc", "units"):
         (tmp_path / d).mkdir()
     (tmp_path / "etc/services").write_text(f" {old}\n")
@@ -188,6 +187,17 @@ def test_renamed_gap_bots_take_over_from_the_old_names(tmp_path, name):
     assert not (tmp_path / f"units/{old}.service").exists() and (tmp_path / f"units/{name}.service").exists()
     # 止めていたサーバーでは、新しい名前でも動かさない
     assert f"restart {name}\n" not in _setup_services(tmp_path, off=old)
+
+
+def test_dropped_hyperliquid_gap_bot_is_stopped(tmp_path):
+    """Binance でしかヘッジできない gap-hyperliquid はやめた。サーバーに入っていれば止めて外す"""
+    for d in ("etc", "units"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "etc/services").write_text(" gap-aster gap-hyperliquid\n")
+    (tmp_path / "units/gap-hyperliquid.service").write_text("old")
+    out = _setup_services(tmp_path)
+    assert "systemctl disable --now gap-hyperliquid\n" in out and not (tmp_path / "units/gap-hyperliquid.service").exists()
+    assert "systemctl restart gap-aster\n" in out and "disable --now gap-aster\n" not in out
 
 
 def test_setup_goes_on_when_one_does_not_start(tmp_path):
