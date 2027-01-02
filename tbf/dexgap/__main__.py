@@ -5,7 +5,7 @@
   python -m tbf.dexgap reya run                    動かす (Ctrl-C / SIGTERM で止める)
   python -m tbf.dexgap reya report [--hours 24]    集計
   python -m tbf.dexgap reya config                 設定が読めるかだけ (通信しない)
-取引所: reya / nado / edgex / extended。設定は <取引所>gap.toml、状態は data/<取引所>gap/state.json
+取引所: reya / nado / edgex / extended / aster。設定は gap-<取引所>.toml、状態は data/gap-<取引所>/state.json
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def map_universe(rows: list[Listing], universe: list[dict], only: tuple[str, ...
             raise ValueError(f"{coin} に対応する銘柄が 2 つある")
         names[x.key] = coin
         if not only or coin in only:
-            infos.append(MarketInfo(coin, coin, ratio, x.tick, x.size_step, max(x.min_usd, x.min_qty * x.mark), step, hedge_fee=fee))
+            infos.append(MarketInfo(coin, coin, ratio, x.tick, x.size_step, max(x.min_usd, x.min_qty * x.mark), step, band=x.band, hedge_fee=fee))
     return names, infos, miss
 
 

@@ -40,7 +40,7 @@ class PaperParams:
 @dataclass(frozen=True)
 class Config:
     mode: str = PAPER
-    # ヘッジ先と基準の値段。gap-paradex は hyperliquid だけ (load_config)。binance は、この型を共用する gap-aster・gap-hyperliquid のために残す
+    # ヘッジ先と基準の値段。動かしている bot は全部 hyperliquid (load_config が断る)。binance でヘッジする bot はもう無い
     hedge: str = BINANCE
     # Binance の最後の約定値からの距離 (買いは下、売りは上)
     gap_pct: float = 0.05

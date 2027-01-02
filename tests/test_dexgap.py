@@ -107,6 +107,34 @@ def test_edgex_version_gap_and_initial_trades():
     assert v.reply({"type": "ping", "time": "1"}) == {"type": "pong", "time": "1"}
 
 
+def test_aster_takes_the_best_of_each_book_and_the_taker_side():
+    v = VENUES["aster"](["AUSDT", "BUSDT"])
+    ((tag, text),) = v.subs()
+    assert text["method"] == "SUBSCRIBE" and text["params"] == ["ausdt@depth5@100ms", "ausdt@aggTrade", "busdt@depth5@100ms", "busdt@aggTrade"]
+    assert VENUES["aster"].chunk * 2 <= 200      # 1 接続 200 本まで
+    assert v.ack({"result": None, "id": tag}) == tag and v.ack({"e": "aggTrade"}) is None
+    book = {"e": "depthUpdate", "E": 11, "s": "AUSDT", "b": [["100", "1"], ["99", "5"]], "a": [["101", "2"], ["102", "5"]]}
+    assert v.handle(book, 12) == [("AUSDT", 11, (100.0, 1.0, 101.0, 2.0))]
+    assert v.handle({**book, "a": []}, 12) == [("AUSDT", 11, None)] and v.handle({**book, "s": "ZUSDT"}, 12) == []
+    row = {"e": "aggTrade", "s": "AUSDT", "T": 1200, "p": "2", "q": "3", "m": True, "a": 8}
+    assert list(v.trades(row)) == [("AUSDT", 1200, "2", "3", False, 8)] and list(v.trades({**row, "m": False}))[0][4] is True
+    with pytest.raises(venues.Resync):
+        v.handle({"code": 2, "msg": "bad"}, 12)
+
+
+def test_orders_outside_the_venue_price_band_are_not_placed():
+    """Aster はマークから離れすぎた指値を断る。置けないものは置かず、前の指値も残さない"""
+    eng = engine("aster")
+    eng.usual = None
+    eng.set_markets([replace(eng.markets["XYZ"], band=0.06)])
+    start(eng)
+    assert {"entry_buy", "entry_sell"} <= set(orders(eng))
+    eng.on_listing("XYZ", listing(mark=102.0), T0 + 700)      # 買い 95 はマークから -6.9%、売り 105 は +2.9%
+    eng._place_entries(eng.markets["XYZ"], 100.0, T0 + 5000)
+    eng.advance(T0 + 6000)
+    assert set(orders(eng)) == {"entry_sell"} and eng.counters.get("outside_band") > 0
+
+
 def test_extended_sequence_gap_and_first_trades():
     v = VENUES["extended"](["B"])
 
@@ -150,10 +178,19 @@ def test_funding_rates_are_per_hour(monkeypatch):
         "markets": {"data": [dict(name="A-USD", assetName="A", type="PERPETUAL", status="ACTIVE", isRfq=False, marketStats=dict(markPrice="10", fundingRate="0.0001"),
                                   tradingConfig=dict(minPriceChange="0.1", minOrderSizeChange="0.1", minOrderSize="1"))]},
     }
+    filters = [dict(filterType="PRICE_FILTER", tickSize="0.1"), dict(filterType="LOT_SIZE", stepSize="0.1", minQty="1"),
+               dict(filterType="MIN_NOTIONAL", notional="5"), dict(filterType="PERCENT_PRICE", multiplierUp="1.0500", multiplierDown="0.9500")]
+    coin = dict(symbol="AUSDT", baseAsset="A", status="TRADING", contractType="PERPETUAL", underlyingSubType=[], filters=filters)
+    data |= {
+        "premiumIndex": [dict(symbol=s, markPrice="10", lastFundingRate="0.0004") for s in ("AUSDT", "AUSD1", "SUSDT")],
+        "fundingInfo": [dict(symbol="AUSDT", fundingIntervalHours=4)],
+        "exchangeInfo": {"symbols": [coin, {**coin, "symbol": "AUSD1"}, {**coin, "symbol": "SUSDT", "baseAsset": "S", "underlyingSubType": ["STOCK"]}]},
+    }
     monkeypatch.setattr(venues, "get", lambda url: next(v for k, v in data.items() if url.endswith(k)))
     got = {v: venues.listings(v) for v in VENUES}
     assert all(len(r) == 1 and r[0].base == "A" for r in got.values())
-    assert {v: r[0].funding_per_hour for v, r in got.items()} == pytest.approx({"reya": 1e-5, "nado": 1e-4, "edgex": 1e-4, "extended": 1e-4})
+    assert {v: r[0].funding_per_hour for v, r in got.items()} == pytest.approx({"reya": 1e-5, "nado": 1e-4, "edgex": 1e-4, "extended": 1e-4, "aster": 1e-4})
+    assert got["aster"][0].band == 0.05 and got["aster"][0].min_usd == 5
     assert got["nado"][0].min_usd == 100
 
 
@@ -502,7 +539,7 @@ def test_requote_settings_are_checked():
     for bad in ({"requote": "x"}, {"requote_move": 0.05}, {"requote_move": 0}, {"usual_hours": -1}, {"usual_max": 0}):
         with pytest.raises(ValueError):
             from_dict({"hedge": "hyperliquid", "gap_pct": 0.01, **bad})
-    assert [load_config(ROOT / f"gap-{v}.toml").requote for v in VENUES] == ["grid", "grid", "lead", "lead"]
+    assert [load_config(ROOT / f"gap-{v}.toml").requote for v in VENUES] == ["grid", "grid", "lead", "lead", "hedge"]
     assert {load_config(ROOT / f"gap-{v}.toml").usual_hours for v in VENUES} == {4}
 
 
@@ -599,7 +636,7 @@ def test_each_bot_has_its_own_config_service_metrics_and_page_entry(venue, bot):
     assert "Hyperliquid でヘッジ" in text
     assert (eng.cfg.mode, eng.cfg.hedge, eng.cfg.order_usd) == ("paper", "hyperliquid", 1000)
     unit = (ROOT / f"deploy/services/{bot}.service").read_text()
-    assert f"tbf.dexgap {venue} run" in unit and f"StateDirectory=trade-bot-{venue}gap\n" in unit
+    assert f"tbf.dexgap {venue} run" in unit and f"StateDirectory=trade-bot-{bot if venue == 'aster' else venue + 'gap'}\n" in unit
     port = unit.split("# tbf-metrics-port: ")[1].split()[0]
     assert unit.count(port) == 2
     drop = re.search(r'unit!~\\"(.+?)\\"', (ROOT / "deploy/monitoring/alloy/config.alloy").read_text())[1].replace("\\\\\\\\", "\\")

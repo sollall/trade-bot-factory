@@ -112,6 +112,11 @@ class DexEngine(Engine):
         self._lazy = False
 
     def _set(self, info, role: str, side: int, price: float, qty: float, post_only: bool, at: int) -> None:
+        mark = self.md.marks.get(info.pdx)
+        if mark and info.band is not None and abs(price / mark - 1) > info.band:
+            self.counters.add("outside_band")      # 取引所の値幅制限の外。断られるので置かない
+            self._cancel(info.pdx, role, at)
+            return
         cur = self.placed.get((info.pdx, role))
         if self._lazy and cur and cur[0] == side and abs(price / cur[1] - 1) < self.cfg.requote_move and (role != EXIT or cur[2] == qty):
             return

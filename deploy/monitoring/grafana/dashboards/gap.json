@@ -1,7 +1,7 @@
 {
   "uid": "trade-bot-factory-gap",
   "title": "価格差 bot (paper)",
-  "description": "価格差を取る 7 つの paper 口座を比較。取引所ごとに 1 つの bot で、比較元本は各 1,000 USD。証拠金と清算は未反映です。",
+  "description": "価格差を取る 6 つの paper 口座を比較。取引所ごとに 1 つの bot で、比較元本は各 1,000 USD。証拠金と清算は未反映です。",
   "schemaVersion": 39,
   "version": 7,
   "editable": true,
@@ -64,7 +64,7 @@
         "name": "bot",
         "label": "bot",
         "type": "custom",
-        "query": "gap-aster,gap-edgex,gap-extended,gap-hyperliquid,gap-nado,gap-paradex,gap-reya",
+        "query": "gap-aster,gap-edgex,gap-extended,gap-nado,gap-paradex,gap-reya",
         "current": {
           "text": "gap-paradex",
           "value": "gap-paradex"
@@ -83,11 +83,6 @@
           {
             "text": "gap-extended",
             "value": "gap-extended",
-            "selected": false
-          },
-          {
-            "text": "gap-hyperliquid",
-            "value": "gap-hyperliquid",
             "selected": false
           },
           {
@@ -1230,7 +1225,7 @@
     {
       "id": 919,
       "type": "row",
-      "title": "ここから下は価格差 bot だけの数字 (7 つの比較・ポジションと履歴・注文・指値までの距離・条件別の比較)",
+      "title": "ここから下は価格差 bot だけの数字 (6 つの比較・ポジションと履歴・注文・指値までの距離・条件別の比較)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1243,12 +1238,12 @@
     {
       "id": 10,
       "type": "table",
-      "title": "7 つの比較 · 元本は各 bot 合計 1,000 USD（名前を押して切替）",
+      "title": "6 つの比較 · 元本は各 bot 合計 1,000 USD（名前を押して切替）",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取引所ごとに 1 つの bot。指値の距離は gap-paradex・gap-hyperliquid・gap-aster が ±5%、gap-reya が ±0.5%、gap-nado が ±0.75%、gap-edgex と gap-extended が ±1% です。評価を保留している間は資産・累計・DD が「—」になります。",
+      "description": "取引所ごとに 1 つの bot。指値の距離は gap-paradex・gap-aster が ±5%、gap-reya が ±0.5%、gap-nado が ±0.75%、gap-edgex と gap-extended が ±1% です。評価を保留している間は資産・累計・DD が「—」になります。",
       "gridPos": {
         "x": 0,
         "y": 20,
@@ -1458,10 +1453,6 @@
                       "gap-aster": {
                         "text": "gap-aster (Aster)",
                         "index": 1
-                      },
-                      "gap-hyperliquid": {
-                        "text": "gap-hyperliquid (Hyperliquid)",
-                        "index": 2
                       },
                       "gap-reya": {
                         "text": "gap-reya (Reya)",
@@ -1880,8 +1871,8 @@
     {
       "id": 75,
       "type": "table",
-      "title": "保有中のポジション · 7 つの bot（残りの乖離と両脚の数量。マイナスは売り）",
-      "description": "各 bot の保有を銘柄ごとに表示します。数量は買いが正、売りが負です。ヘッジ先は Hyperliquid (gap-hyperliquid と gap-aster だけ Binance) です。残りの乖離はヘッジ先を基準とします。古い価格は「—」です。",
+      "title": "保有中のポジション · 6 つの bot（残りの乖離と両脚の数量。マイナスは売り）",
+      "description": "各 bot の保有を銘柄ごとに表示します。数量は買いが正、売りが負です。ヘッジ先は全部 Hyperliquid です。残りの乖離はヘッジ先を基準とします。古い価格は「—」です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2051,10 +2042,6 @@
                       "gap-aster": {
                         "text": "gap-aster",
                         "index": 1
-                      },
-                      "gap-hyperliquid": {
-                        "text": "gap-hyperliquid",
-                        "index": 2
                       },
                       "gap-reya": {
                         "text": "gap-reya",
@@ -3384,7 +3371,7 @@
       "id": 71,
       "type": "timeseries",
       "title": "累計実現損益 (USD) · 乖離率別 / 種類別 / 置き直し方別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3401,7 +3388,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=~\"(astergap|hlgap|dexgap)_realized_usdt\",mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "dexgap_realized_usdt{mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3497,7 +3484,7 @@
       "id": 72,
       "type": "timeseries",
       "title": "累計決済件数 · 乖離率別 / 種類別 / 置き直し方別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3514,7 +3501,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=~\"(astergap|hlgap|dexgap)_closed\",mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "dexgap_closed{mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3610,7 +3597,7 @@
       "id": 73,
       "type": "timeseries",
       "title": "除外 · 乖離率別 / 種類別 / 置き直し方別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3627,7 +3614,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=~\"(astergap|hlgap|dexgap)_excluded\",mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "dexgap_excluded{mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,

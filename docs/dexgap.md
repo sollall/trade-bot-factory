@@ -1,4 +1,4 @@
-# 取引所ごとの価格差 bot (gap-reya・gap-nado・gap-edgex・gap-extended)
+# 取引所ごとの価格差 bot (gap-reya・gap-nado・gap-edgex・gap-extended・gap-aster)
 
 取引所 1 つにつき 1 つの bot です。Hyperliquid の値段から離した指値をその取引所に置き、刺さったら Hyperliquid で反対売買 (ヘッジ) し、
 値段が戻ったら取引所の指値で閉じます。**paper だけ**で、注文は出さず、鍵も要りません。
@@ -11,9 +11,10 @@
 | gap-nado | Nado | ±0.75% | 0.01% / 0.035% | 41 | 8806 |
 | gap-edgex | edgeX | ±1% | 0.04% / 0.045% | 105 (うち株・商品など 55) | 8807 |
 | gap-extended | Extended | ±1% | 0 / 0.025% | 48 (うち株・商品など 16) | 8808 |
+| gap-aster | Aster | ±5% | 0.005% / 0.04% | 153 | 8797 |
 
-どれも片側 1,000 USD、全体 30,000 USD まで。gap-reya と gap-nado の対象は、Hyperliquid の標準の perp に名前が対応する銘柄だけです。gap-edgex と gap-extended は下の xyz も使います。
-**距離は multigap で使っていた幅を引き継いだもので、成績で選んだ値ではありません。**
+どれも片側 1,000 USD、全体 30,000 USD まで。gap-reya・gap-nado・gap-aster の対象は、Hyperliquid の標準の perp に名前が対応する銘柄だけです。gap-edgex と gap-extended は下の xyz も使います。
+**距離は前の版 (multigap と、Binance でヘッジしていた頃の Aster) の幅を引き継いだもので、成績で選んだ値ではありません。**
 
 ## multigap からの変更 (2027-01-02)
 
@@ -24,6 +25,20 @@
 - 300 秒で必ず閉じる決まりはなくなり、gap-paradex と同じく指値で閉じるまで持ちます (24 時間を超えると印 `max_hold`)
 - 指値は選んだ 1〜2 銘柄でなく、対応する銘柄の全部に置きます
 - VPS の前の記録 (`/var/lib/trade-bot-multigap-paper/`) は消していません。サービスは次の更新で止まります
+
+## gap-aster (2027-01-02 にヘッジ先を変更)
+
+前は Binance でヘッジしていました。日本から Binance は使えないので、Hyperliquid に替えて、ほかの 4 つと同じコードに移しました (オーナーの決定)。
+
+- 対象は、過去の値動きで選んだ 26 銘柄から、**Hyperliquid の標準の perp に対応する全部 (153)** に変わりました。前の 26 銘柄のうち Hyperliquid でヘッジできるのは 7 つです。株 (Aster の `STOCK`) は入れていません
+- ヘッジの相手が違うので、**損益は 0 から数え直します。** 前の記録は VPS の `/var/lib/trade-bot-astergap-paper/` に残っています (残っていた仮想の持ち高は打ち切り)
+- ±5.5%・±6% の比較はなくなりました
+- **Aster は、マーク価格から離れすぎた指値を断ります** (`PERCENT_PRICE`。銘柄ごとに ±2〜15%、多くは ±10%)。公式文書に買い・売りの向きの説明が無いので、どちらの向きにも当てはめ、
+  範囲の外なら置きません (`outside_band` で数える)。±5% の外に置けない銘柄が約 50 あり、このうち ±2〜3% の 13 銘柄にはほぼ指値が並びません
+- 置き直しは `requote = "hedge"`: 5 秒ごとに全部を置き直すと 1 分に約 700 回で、荒れると Aster の上限 (1,200 回) を超えるおそれがあるためです
+
+Hyperliquid に指値を置く gap-hyperliquid (前の hlgap) はやめました。ヘッジ先が Binance しか無いためです。記録は `/var/lib/trade-bot-hlgap-paper/` に残っています。
+この 2 つの前のコードと測り方の説明 (`tbf/astergap`・`docs/astergap.md`) は git の履歴 (9aab403) にあります。
 
 ## 株・商品など (xyz)
 
@@ -42,12 +57,12 @@ gap-edgex と gap-extended は、Hyperliquid の中にある別の運営者の�
 - **出口の指値が板を跨ぐときは、跨がない所まで有利な側に寄せて**置きます (`exit_inside = true`)。取引所の値段が Hyperliquid より少し低いまま
   動かないことがあり、基準ちょうどの指値だと断られ続けて閉じられないためです
 - 取引所側の資金調達は、60 秒ごとに取る率を時間に比例して積む概算です。止まっていた間の分は入らず、印 `maker_funding_gap` が付きます
-- gap-reya と gap-nado は Binance の値段を読みません。gap-edgex と gap-extended は、指値を逃がす合図にだけ使います (次の節)
+- gap-reya・gap-nado・gap-aster は Binance の値段を読みません。gap-edgex と gap-extended は、指値を逃がす合図にだけ使います (次の節)
 
 ## ふだんのずれ
 
 取引所の値段は、Hyperliquid よりいつも少し高い・安いことがあります (多くは 0.1% ほど。土曜の edgeX の AMD は約 1%)。これをそのまま ±1% で見ると、
-いつもの値段で刺さり、戻らずに持ち続けます。そこで 4 つの bot とも、**「Hyperliquid の値段 × (1 + ふだんのずれ)」を基準**にします
+いつもの値段で刺さり、戻らずに持ち続けます。そこで 5 つの bot とも、**「Hyperliquid の値段 × (1 + ふだんのずれ)」を基準**にします
 (`usual_hours = 4`、2027-01-02 オーナーの決定)。
 
 - ふだんのずれは、銘柄ごとに直前 4 時間の中央値です (取引所の気配の真ん中 ÷ Hyperliquid の仲値、1 分に 1 回)
@@ -91,9 +106,9 @@ uv run python -m tbf.dexgap reya run                 # 動かす (Ctrl-C で止�
 uv run python -m tbf.dexgap reya report --hours 24   # 集計
 ```
 
-`reya` を `nado`・`edgex`・`extended` に替えます。設定は `<取引所>gap.toml`、状態は `data/<取引所>gap/state.json`。
+`reya` を `nado`・`edgex`・`extended`・`aster` に替えます。設定は `gap-<取引所>.toml`、状態は `data/gap-<取引所>/state.json`。
 
-main に入ると、VPS では `deploy/services/` の 4 つのサービスが自動で起動します。状態は `/var/lib/trade-bot-<取引所>gap/`。
+main に入ると、VPS では `deploy/services/` の 5 つのサービスが自動で起動します。状態は `/var/lib/trade-bot-<取引所>gap/` (gap-aster だけ `/var/lib/trade-bot-gap-aster/`)。
 
 ```bash
 journalctl -u gap-reya -f
@@ -120,6 +135,6 @@ Grafana は「価格差 bot (paper)」の bot の切り替えで見ます。
   2027-01-02 に 1 回だけ測った全銘柄の中央値は Reya -0.12%、Nado 0%、edgeX -0.11%、Extended -0.11% (Extended の XTEN は -0.77%)。
   Nado 以外は、買いから入ると閉じるまで長くかかるおそれがあります
 - Hyperliquid の WebSocket は **1 つの IP で 10 接続まで** (公式文書)。価格差 bot は 1 つにつき 1 接続使います。同じサーバーで Hyperliquid を使う bot を増やすときは数えること
-- Nado と Extended は、つないだ直後に板が届かない銘柄があります。届くまでの約定は数えません
+- Nado・Extended・Aster は、つないだ直後に板が届かない銘柄があります。届くまでの約定は数えません
 - Reya の約定 (`ORDER_MATCH`) は、あとで取り消されることがあります。その損は入っていません
 - 注文の順番、本物の遅れ、証拠金と清算、各社の値幅制限は再現していません。各社を日本から使ってよいかも確かめていません

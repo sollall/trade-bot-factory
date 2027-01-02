@@ -137,7 +137,6 @@ class Engine:
     maker_label = "Paradex"
     bot = "gap-paradex"         # Grafana での名前
     on_hedge_bbo = None     # ヘッジ先の最良気配を受ける関数 (要る bot だけ)
-    paper_account = True    # 比較用の仮想口座をここで持つ (gap-aster・gap-hyperliquid は自分で付ける)
 
     def __init__(
         self, cfg: Config, md: MarketData, broker: Broker, sched: Scheduler,
@@ -156,7 +155,7 @@ class Engine:
         self.placed: dict[tuple[str, str], tuple[int, float, float]] = {}   # (銘柄, 役目) -> (向き, 値段, 数量) 置いているもの
         self.totals = Totals()
         self.gone: set[str] = set()
-        self.account = PaperAccount(sched.now) if self.paper_account and cfg.mode == "paper" else None
+        self.account = PaperAccount(sched.now) if cfg.mode == "paper" else None
         self.counters = Counters()
         self.history: deque[dict] = deque(maxlen=HISTORY_KEEP)  # 最近閉じた取得 (表示用。起動時に episodes.jsonl から読む)
         self.outbox: list[dict] = []            # 閉じたが episodes.jsonl にまだ足していない取得
