@@ -13,6 +13,7 @@ from pathlib import Path
 PAPER, LIVE = "paper", "live"
 AT_OR_BETTER, SAME_PRICE = "at_or_better", "same_price"
 KEEP, MARKET = "keep", "market"
+GRID, ON_HEDGE, ON_LEAD = "grid", "hedge", "lead"
 BINANCE, HYPERLIQUID = "binance", "hyperliquid"
 
 
@@ -50,6 +51,16 @@ class Config:
     max_open_usd: float = 1_000_000.0
     # 置き直しの間隔
     grid_sec: float = 5.0
+    # 格子の間にも指値を逃がすか (dexgap だけ): grid = しない / hedge = ヘッジ先が動いたら / lead = Binance が動いても
+    requote: str = GRID
+    # 指値と値段の差が、決めた距離よりこの割合だけ縮んだら、すぐ置き直す
+    requote_move: float = 0.002
+    # ふだんのずれ (取引所がいつも高い・安い分) を、直前のこの時間の中央値で決めて基準に足す (dexgap だけ)。0 = 足さない
+    usual_hours: float = 0.0
+    # ふだんのずれがこれより大きい銘柄には入らない
+    usual_max: float = 0.03
+    # 置き直し方の違う仮想口座を、同じ受信データで並べて記録する (dexgap だけ)
+    compare: bool = False
     # Binance の最後の約定値がこれより古ければ、その銘柄は置かない
     max_ref_age_sec: float = 10.0
     # 自分の値段を厳密に通過した通常約定の量のうち、自分が取れたとみなす割合 (合意仕様の主評価は入口 0.5・出口 0.5)
@@ -102,6 +113,10 @@ class Config:
             raise ValueError('after_max_hold は "keep" か "market"')
         if set(self.hl_dexes) - {"xyz"} or (self.hl_dexes and self.hedge != HYPERLIQUID):
             raise ValueError('hl_dexes は ["xyz"] だけ (ヘッジ先が hyperliquid のとき)')
+        if self.requote not in (GRID, ON_HEDGE, ON_LEAD) or not 0 < self.requote_move < self.gap_pct:
+            raise ValueError('requote は "grid" "hedge" "lead"、requote_move は 0 より大きく gap_pct より小さい')
+        if not 0 <= self.usual_hours <= 72 or not 0 < self.usual_max <= 0.1:
+            raise ValueError("usual_hours は 0 から 72、usual_max は 0 より大きく 0.1 以下")
         if self.max_hold_hours <= 0 or self.max_ref_age_sec <= 0:
             raise ValueError("max_hold_hours と max_ref_age_sec は正")
         if any(not 0 <= v < 0.01 for v in (self.fees.pdx_maker, self.fees.pdx_taker, self.fees.bn_taker, self.fees.hl_taker)):
@@ -137,4 +152,6 @@ def load_config(path: str | Path) -> Config:
         raise ValueError('pdxgap の hedge は "hyperliquid" だけ')
     if cfg.hl_dexes:
         raise ValueError("pdxgap は標準の perp だけ (hl_dexes は使えない)")
+    if cfg.requote != GRID or cfg.compare or cfg.usual_hours:
+        raise ValueError("pdxgap では requote・compare・usual_hours は使えない")
     return cfg

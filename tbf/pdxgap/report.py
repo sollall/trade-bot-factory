@@ -109,3 +109,35 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
             f"持ち高があった間の欠損 {sum(1 for g in gaps if g.get('open_episode'))} 区間"
         )
     return "\n".join(lines)
+
+
+def legs(e: dict) -> tuple[float, float] | None:
+    """閉じた取得 1 件の (入口で取れた差, 出口の差) USD。手数料と資金調達は入れない。約定の記録が足りなければ None"""
+    sign = 1 if e["side"] in ("buy", 1) else -1
+    sums = {"entry": [0.0, 0.0], "exit": [0.0, 0.0]}   # (数量 × 値段 の合計: 指値の側, ヘッジの側)
+    for f in e.get("fills", []):
+        buy = f["side"] == "buy"
+        hedge = f["role"] == "hedge"
+        leg = "entry" if (buy != hedge) == (sign > 0) else "exit"
+        sums[leg][hedge] += f["qty"] * f["px"]
+    if not all(v > 0 for pair in sums.values() for v in pair):
+        return None
+    return sign * (sums["entry"][1] - sums["entry"][0]), sign * (sums["exit"][0] - sums["exit"][1])
+
+
+def compare_report(stores: dict[str, StateStore], hours: float = 0.0, now: float | None = None) -> str:
+    """置き直し方ごとの成績を 1 行ずつ。差は取得の額に対する割合"""
+    since = ((time.time() if now is None else now) - hours * 3600) * 1000 if hours > 0 else 0
+    lines = ["置き直し方の比較 (A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定)"]
+    for name, store in stores.items():
+        eps = [e for e in read_episodes(store) if (e.get("closed_at") or 0) >= since and not e.get("pnl_excluded")]
+        opened = len(store.load().get("episodes", {}))
+        if not eps:
+            lines.append(f"  {name:>8}: 閉じた 0 件、閉じていない {opened} 件")
+            continue
+        got = [(e, x) for e in eps if (x := legs(e)) is not None]
+        usd = sum(e["entry_usd"] for e, _ in got)
+        gains = (f"入口の差 {sum(x[0] for _, x in got) / usd * 100:+.2f}%、出口の差 {sum(x[1] for _, x in got) / usd * 100:+.2f}%" if usd else "差は不明")
+        lines.append(f"  {name:>8}: 閉じた {len(eps)} 件、損益 {sum(e['pnl'] for e in eps):+,.2f} USD、取得の額 {sum(e['entry_usd'] for e in eps):,.0f}、"
+                     f"勝ち {sum(e['pnl'] > 0 for e in eps)}、{gains}、閉じていない {opened} 件")
+    return "\n".join(lines)

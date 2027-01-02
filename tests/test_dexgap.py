@@ -2,18 +2,24 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from tbf.dexgap import feed, venues
-from tbf.dexgap.__main__ import DexMaker, load_config, map_universe
+from tbf.dexgap.__main__ import XYZ_NAMES, DexMaker, load_config, map_universe, variant_path
 from tbf.dexgap.engine import DexEngine
+from tbf.dexgap.fast import LEAD_ALIVE_MS, LEAD_MS, FastPrices, bn_symbols
+from tbf.dexgap.usual import MIN_SAMPLES, SAMPLE_MS, UsualGap
 from tbf.dexgap.venues import VENUES, ExtendedTrades, Listing
-from tbf.pdxgap import metrics
+from tbf.pdxgap import hyperliquid, metrics
 from tbf.pdxgap.broker import PaperBroker
 from tbf.pdxgap.feeds import FeedFatal, FeedStatus
+from tbf.pdxgap.config import from_dict
 from tbf.pdxgap.market import MarketData, MarketInfo, Scheduler
+from tbf.pdxgap.report import compare_report, legs
+from tbf.pdxgap.state import StateStore
 
 ROOT = Path(__file__).resolve().parent.parent
 T0 = 1_800_000_000_000
@@ -255,6 +261,248 @@ def test_class_totals_and_fee_of_an_xyz_market():
     assert t.fees == pytest.approx(2 * (99.99 + 100.01) * 0.00009)
     text = metrics.render(eng, [FeedStatus("x", True, (T0 + 7100) / 1000)], now=lambda: (T0 + 7100) / 1000)
     assert 'extendedgap_class_closed{mode="paper",bot="extendedgap",class="株・商品など"} 1' in text and 'extendedgap_class_closed{mode="paper",bot="extendedgap",class="コイン"} 0' in text
+
+
+# ---- 速い置き直し
+
+
+def fast_engine(how, ms=300):
+    eng = engine("extended")
+    eng.cfg = eng.broker.cfg = replace(eng.cfg, requote=how, paper=replace(eng.cfg.paper, order_latency_ms=ms))
+    start(eng)
+    eng.advance(T0 + 1000)
+    assert {r: o["price"] for r, o in orders(eng).items()} == {"entry_buy": 99.0, "entry_sell": 101.0}
+    return eng
+
+
+def bbo(eng, dt, mid):
+    eng._on_bbo("XYZ", T0 + dt, mid - 0.01, mid + 0.01)
+
+
+def sell_trade(eng, dt, px, uid, qty=4):
+    eng.on_venue_trade("XYZ", T0 + dt, T0 + dt, False, px, qty, uid)
+
+
+def fill_usual(eng, gap):
+    for i in range(MIN_SAMPLES):
+        eng.usual.add("XYZ", T0 - 1000 - (MIN_SAMPLES - i) * SAMPLE_MS, gap)
+
+
+def test_grid_keeps_a_stale_quote_but_hedge_mode_escapes_after_the_latency():
+    for how, filled in (("grid", True), ("hedge", False)):
+        eng = fast_engine(how)
+        bbo(eng, 1500, 99.5)                       # Hyperliquid が 0.5% 下がる
+        sell_trade(eng, 1900, 98.9, "late")        # 取り消しが効いた後
+        assert bool(eng.episodes) is filled, how
+        if how == "hedge":
+            assert orders(eng)["entry_buy"]["price"] == 98.5 and orders(eng)["entry_sell"]["price"] == 101.0
+    eng = fast_engine("hedge")
+    bbo(eng, 1500, 99.5)
+    sell_trade(eng, 1700, 98.9, "early")           # 取り消しが効く前に取られる
+    assert eng.episodes
+
+
+def test_small_moves_do_not_use_up_orders():
+    eng = fast_engine("hedge")
+    n = eng.broker.counters.get("orders_placed")
+    bbo(eng, 1500, 99.85)
+    hedge(eng, 4900, 99.85)
+    eng.advance(T0 + 6000)                         # 格子でも、0.2% より小さいずれは動かさない
+    assert eng.broker.counters.get("orders_placed") == n
+    bbo(eng, 6500, 100.5)                          # 遠ざかる側は格子で直す
+    assert orders(eng)["entry_buy"]["price"] == 99.0
+    hedge(eng, 9900, 100.5)
+    bbo(eng, 9950, 100.5)
+    eng.advance(T0 + 11000)
+    assert orders(eng)["entry_buy"]["price"] == 99.49
+
+
+def test_lead_escapes_before_hyperliquid_moves_and_never_moves_toward_the_market():
+    eng = fast_engine("lead")
+    bbo(eng, 1000, 100.0)
+    eng.on_lead("XYZ", T0 + 1000, 5000.0)          # 値段の水準は違ってよい
+    eng.on_lead("XYZ", T0 + 1800, 5000.0)
+    eng.on_lead("XYZ", T0 + 2000, 4975.0)          # Binance だけが 0.5% 下がる
+    eng.advance(T0 + 2400)
+    assert orders(eng)["entry_buy"]["price"] == 98.5 and orders(eng)["entry_sell"]["price"] == 101.0
+    eng.on_lead("XYZ", T0 + 3000, 4975.0)          # Hyperliquid が付いて来なければ、格子で元に戻る
+    hedge(eng, 4900, 100.0)
+    eng.advance(T0 + 6000)
+    assert orders(eng)["entry_buy"]["price"] == 99.0
+    other = fast_engine("hedge")
+    other.on_lead("XYZ", T0 + 1800, 5000.0)
+    other.on_lead("XYZ", T0 + 2600, 4900.0)
+    other.advance(T0 + 3000)
+    assert orders(other)["entry_buy"]["price"] == 99.0
+
+
+def test_exit_escapes_when_hyperliquid_runs_away():
+    eng = fast_engine("hedge")
+    sell_trade(eng, 1500, 98.9, "a")
+    hedge(eng, 2400, 100.0)
+    hedge(eng, 4900, 100.0)
+    eng.advance(T0 + 5400)
+    assert orders(eng)["exit"]["price"] == 100.0
+    bbo(eng, 6000, 101.0)
+    eng.advance(T0 + 6400)
+    assert orders(eng)["exit"]["price"] == 101.0
+    eng.on_venue_trade("XYZ", T0 + 6500, T0 + 6500, True, 100.5, 50, "b")
+    assert eng.episodes
+
+
+def test_lead_is_the_recent_move_only():
+    f = FastPrices()
+    assert f.lead("A", T0) == 1.0
+    f.add_bn("A", T0, 100.0)
+    assert f.lead("A", T0 + 100) == 1.0            # まだ比べる昔の値が無い
+    f.add_bn("A", T0 + 1000, 99.0)
+    assert f.lead("A", T0 + 1000) == pytest.approx(0.99)
+    assert f.lead("A", T0 + 1000 + LEAD_MS) == 1.0
+    f.add_bn("A", T0 + 5000, 98.0)
+    assert f.lead("A", T0 + 5000 + LEAD_ALIVE_MS + 1) == 1.0
+    f.set_bbo("A", T0, 1.0)
+    f.set_book("A", T0 + 500, 2.0)
+    assert f.hl["A"][1] == 1.0
+    f.set_book("A", T0 + 1500, 2.0)
+    assert f.hl["A"][1] == 2.0
+
+
+def test_binance_symbols_need_both_the_name_and_the_price():
+    def s(base):
+        return {"baseAsset": base, "symbol": base + "USDT", "quoteAsset": "USDT", "status": "TRADING", "contractType": "PERPETUAL"}
+
+    marks = {"BTC": 100.0, "kPEPE": 0.01, "xyz:GOLD": 3500.0, "xyz:QNT": 50.0, "HYPE": 30.0}
+    px = {"BTCUSDT": 100.1, "1000PEPEUSDT": 0.01, "XAUUSDT": 3510.0, "QNTUSDT": 120.0}
+    got = bn_symbols(marks, [s(b) for b in ("BTC", "1000PEPE", "XAU", "QNT")], px, XYZ_NAMES)
+    assert got == {"BTC": "BTCUSDT", "kPEPE": "1000PEPEUSDT", "xyz:GOLD": "XAUUSDT"}
+
+
+def test_bbo_subscription_and_messages():
+    seen = []
+    c = hyperliquid.HlConn("x", ["BTC"], lambda *a: None, lambda *a: seen.append(a))
+    assert [s["type"] for s in c.subs()] == ["l2Book", "bbo"] and len(hyperliquid.HlConn("x", ["BTC"], lambda *a: None).subs()) == 1
+    pending = {"BTC", "bbo BTC"}
+    for s in c.subs():
+        c.handle(json.dumps({"channel": "subscriptionResponse", "data": {"method": "subscribe", "subscription": s}}), T0, pending)
+    assert not pending
+    for t, bid in ((T0, {"px": "99", "sz": "1"}), (T0, None), (T0 - 60_000, {"px": "99", "sz": "1"})):
+        c.handle(json.dumps({"channel": "bbo", "data": {"coin": "BTC", "time": t, "bbo": [bid, {"px": "101", "sz": "1"}]}}), T0 + 100, pending)
+    assert seen == [("BTC", T0 + 100, 99.0, 101.0)]
+
+
+def test_comparison_accounts_share_data_but_not_positions(tmp_path):
+    def build():
+        eng = engine("extended")
+        DexMaker(VENUES["extended"]).attach(eng, eng.cfg, str(tmp_path / "state.json"))
+        fill_usual(eng, 0.0)
+        eng.restore({})
+        eng.set_markets(list(eng.markets.values()))
+        return eng
+
+    eng = build()
+    assert eng.variant == "C-300ms"
+    assert sorted(x.variant for x in eng.mirrors) == ["A-300ms", "B-1000ms", "B-100ms", "B-300ms", "C-1000ms", "C-100ms", "C-300ms-補正なし"]
+    start(eng)
+    eng.advance(T0 + 1100)
+    bbo(eng, 1500, 99.5)
+    sell_trade(eng, 1900, 98.9, "a")               # 1 秒かかる口座と、5 秒ごとの口座だけが取られる
+    assert {x.variant for x in (eng, *eng.mirrors) if x.episodes} == {"A-300ms", "B-1000ms", "C-1000ms"}
+    text = metrics.render(eng, [FeedStatus("x", True, (T0 + 1900) / 1000)], now=lambda: (T0 + 1900) / 1000)
+    assert 'extendedgap_variant_open{mode="paper",bot="extendedgap",variant="A-300ms"} 1' in text
+    assert 'extendedgap_variant_open{mode="paper",bot="extendedgap",variant="C-300ms"} 0' in text
+    again = build()                                # 再起動しても別々に続く
+    assert {x.variant for x in (again, *again.mirrors) if x.episodes} == {"A-300ms", "B-1000ms", "C-1000ms"}
+
+
+def usual_engine(tmp_path, gap=None):
+    eng = engine("extended")
+    eng.cfg = eng.broker.cfg = replace(eng.cfg, compare=False)
+    DexMaker(VENUES["extended"]).attach(eng, eng.cfg, str(tmp_path / "state.json"))
+    if gap is not None:
+        fill_usual(eng, gap)
+    return eng
+
+
+def test_quotes_and_exit_are_centred_on_the_usual_gap(tmp_path):
+    eng = usual_engine(tmp_path, -0.006)                     # いつも 0.6% 安い取引所
+    start(eng, top=(99.39, 5, 99.41, 5))
+    o = orders(eng)
+    assert (o["entry_buy"]["price"], o["entry_sell"]["price"]) == (98.4, 100.4)   # 99.4 の ±1%
+    sell_trade(eng, 1000, 98.9, "a")                         # 補正なしなら 99.0 で刺さっていた
+    assert not eng.episodes
+    sell_trade(eng, 1100, 98.3, "b")
+    ep = eng.episodes["XYZ"]
+    assert ep.usual_at_entry == pytest.approx(-0.006)
+    hedge(eng, 2000, 100.0)
+    hedge(eng, 4900, 100.0)
+    eng.advance(T0 + 5600)
+    assert orders(eng)["exit"]["price"] == 99.4              # ふだんの値段に戻ったら閉じる (100 まで待たない)
+    assert eng.remaining_gap(ep, T0 + 5600)["book"] == pytest.approx(1 - 99.39 / 99.4)
+
+
+def test_no_entry_until_the_usual_gap_is_known_or_when_it_is_too_big(tmp_path):
+    for gap, why in ((None, "usual_unknown"), (0.05, "usual_too_big")):
+        eng = usual_engine(tmp_path, gap)
+        start(eng)
+        assert eng.tradable("XYZ") == why and not orders(eng)
+
+
+def test_usual_gap_is_a_trailing_median_that_survives_a_restart(tmp_path):
+    u = UsualGap(1, tmp_path / "usual.json")
+    for i in range(MIN_SAMPLES - 1):
+        u.add("A", T0 + i * SAMPLE_MS, 0.001)
+    u.add("A", T0 + (MIN_SAMPLES - 2) * SAMPLE_MS + 5, 9.0)  # 1 分に 1 回だけ
+    now = T0 + (MIN_SAMPLES - 1) * SAMPLE_MS
+    assert u.get("A", now) is None and u.get("B", now) is None
+    for i in range(10):                                      # 短い大きなずれには引っ張られない
+        u.add("A", now + i * SAMPLE_MS, 0.02)
+    now += 9 * SAMPLE_MS
+    assert u.get("A", now) == 0.001
+    u.save(now)
+    again = UsualGap(1, tmp_path / "usual.json")
+    again.load(now)
+    assert again.get("A", now) == 0.001
+    assert u.get("A", now + 3_600_000) is None               # 窓から出れば忘れる
+    (tmp_path / "usual.json").write_text("{")
+    broken = UsualGap(1, tmp_path / "usual.json")
+    broken.load(now)
+    assert broken.get("A", now) is None
+
+
+def test_engine_samples_the_book_once_a_minute(tmp_path):
+    eng = usual_engine(tmp_path)
+    start(eng, top=(99.39, 5, 99.41, 5))
+    for i in range(MIN_SAMPLES + 1):
+        hedge(eng, 1000 + i * SAMPLE_MS, 100.0)
+        eng.advance(T0 + 5600 + i * SAMPLE_MS)
+    assert eng.usual_gap("XYZ") == pytest.approx(-0.006) and eng.tradable("XYZ") is None
+    assert (tmp_path / "usual.json").exists()
+    text = metrics.render(eng, [FeedStatus("x", True, eng.sched.now / 1000)], now=lambda: eng.sched.now / 1000)
+    assert 'extendedgap_usual_gap_bps{market="XYZ"} -60.0' in text
+
+
+def test_report_splits_entry_and_exit(tmp_path):
+    def f(role, side, px):
+        return {"role": role, "side": side, "qty": 2.0, "px": px}
+
+    e = {"id": "1", "side": "buy", "entry_usd": 198.0, "pnl": 0.5, "closed_at": 1,
+         "fills": [f("entry_buy", "buy", 99.0), f("hedge", "sell", 99.5), f("exit", "sell", 100.0), f("hedge", "buy", 100.2)]}
+    assert legs(e) == pytest.approx((1.0, -0.4))
+    flip = {"buy": "sell", "sell": "buy"}
+    short = {**e, "side": "sell", "fills": [{**x, "side": flip[x["side"]]} for x in e["fills"]]}
+    assert legs(short) == pytest.approx((-1.0, 0.4))
+    store = StateStore(variant_path(str(tmp_path / "state.json"), "B-300ms"))
+    store.append_episode(e)
+    text = compare_report({"B-300ms": store})
+    assert "閉じた 1 件、損益 +0.50 USD" in text and "入口の差 +0.51%、出口の差 -0.20%" in text
+
+
+def test_requote_settings_are_checked():
+    for bad in ({"requote": "x"}, {"requote_move": 0.05}, {"requote_move": 0}, {"usual_hours": -1}, {"usual_max": 0}):
+        with pytest.raises(ValueError):
+            from_dict({"hedge": "hyperliquid", "gap_pct": 0.01, **bad})
+    assert [load_config(ROOT / f"{v}gap.toml").requote for v in VENUES] == ["grid", "grid", "lead", "lead"]
+    assert {load_config(ROOT / f"{v}gap.toml").usual_hours for v in VENUES} == {4}
 
 
 # ---- 接続

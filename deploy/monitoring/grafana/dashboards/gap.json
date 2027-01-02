@@ -3383,8 +3383,8 @@
     {
       "id": 71,
       "type": "timeseries",
-      "title": "累計実現損益 (USD) · 乖離率別 / 種類別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。",
+      "title": "累計実現損益 (USD) · 乖離率別 / 種類別 / 置き直し方別",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3415,6 +3415,17 @@
           "expr": "{__name__=\"${bot}_class_realized_usdt\",mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "{{class}}",
           "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "{__name__=\"${bot}_variant_realized_usdt\",mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "置き直し {{variant}}",
+          "refId": "C",
           "instant": false,
           "range": true
         }
@@ -3485,8 +3496,8 @@
     {
       "id": 72,
       "type": "timeseries",
-      "title": "累計決済件数 · 乖離率別 / 種類別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。",
+      "title": "累計決済件数 · 乖離率別 / 種類別 / 置き直し方別",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3517,6 +3528,17 @@
           "expr": "{__name__=\"${bot}_class_closed\",mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "{{class}}",
           "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "{__name__=\"${bot}_variant_closed\",mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "置き直し {{variant}}",
+          "refId": "C",
           "instant": false,
           "range": true
         }
@@ -3587,8 +3609,8 @@
     {
       "id": 73,
       "type": "timeseries",
-      "title": "除外 · 乖離率別 / 種類別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。",
+      "title": "除外 · 乖離率別 / 種類別 / 置き直し方別",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3619,6 +3641,17 @@
           "expr": "{__name__=\"${bot}_class_excluded\",mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "{{class}}",
           "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "{__name__=\"${bot}_variant_excluded\",mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "置き直し {{variant}}",
+          "refId": "C",
           "instant": false,
           "range": true
         }

@@ -96,6 +96,7 @@ class Episode:
     n_fills: int = 0
     hedge_cash: float = 0.0   # cash のうちヘッジの分
     hedge_fees: float = 0.0
+    usual_at_entry: float | None = None      # 入ったときの、ふだんのずれ (dexgap)
     # 比較の記録 (売買と損益には使わない): 同じヘッジを同じ時刻に Binance でしていたら
     alt_ref: float | None = None
     alt_cash: float = 0.0
@@ -135,6 +136,7 @@ class Engine:
     maker_venue = "paradex"
     maker_label = "Paradex"
     bot = "pdxgap"          # Grafana での名前
+    on_hedge_bbo = None     # ヘッジ先の最良気配を受ける関数 (要る bot だけ)
     paper_account = True    # 比較用の仮想口座をここで持つ (astergap・hlgap は自分で付ける)
 
     def __init__(
@@ -295,12 +297,19 @@ class Engine:
                 continue
             self._place_entries(info, ref, g)
 
-    def _place_entries(self, info: MarketInfo, ref: float, g: int) -> None:
+    def _quote_refs(self, info: MarketInfo, ref: float, g: int) -> tuple[float, float]:
+        """(買いの指値の基準, 売りの指値の基準)"""
+        return ref, ref
+
+    def _place_entries(self, info: MarketInfo, ref: float, g: int, roles: tuple[str, ...] = (ENTRY_BUY, ENTRY_SELL)) -> None:
         gap = self.cfg.gap_pct
+        low, high = self._quote_refs(info, ref, g)
         for role, side, px in (
-            (ENTRY_BUY, BUY, floor_to(ref * (1 - gap), info.tick)),
-            (ENTRY_SELL, SELL, ceil_to(ref * (1 + gap), info.tick)),
+            (ENTRY_BUY, BUY, floor_to(low * (1 - gap), info.tick)),
+            (ENTRY_SELL, SELL, ceil_to(high * (1 + gap), info.tick)),
         ):
+            if role not in roles:
+                continue
             qty = floor_to(self.cfg.order_usd / px, info.size_step) if px > 0 else 0.0
             if qty <= 0 or qty * px < info.min_notional:
                 self._cancel(info.pdx, role, g)
@@ -321,7 +330,8 @@ class Engine:
             self.counters.add("exit_no_ref")
             return
         side = SELL if ep.pdx_pos > 0 else BUY
-        px = ceil_to(ref, info.tick) if side == SELL else floor_to(ref, info.tick)
+        low, high = self._quote_refs(info, ref, g)
+        px = ceil_to(high, info.tick) if side == SELL else floor_to(low, info.tick)
         book = self.md.book(info.pdx)
         if self.cfg.exit_inside and book.ok:
             bid, ask = book.best_bid(), book.best_ask()
@@ -739,6 +749,10 @@ class Engine:
 
     # ---- 見るため
 
+    def _ref_factor(self, m: str) -> float:
+        """指値の基準 ÷ ヘッジ先の値段"""
+        return 1.0
+
     def remaining_gap(self, ep: Episode, now: int) -> dict[str, float]:
         """建てた取得が閉じられるまでに、あとどれだけ乖離が縮む必要があるか (Binance の基準に対する比率。0 以下なら縮みきっている)。
         mark = 指値を置いた市場のマーク、book = 閉じる側の最良気配 (買い持ちなら最良買い)。板が薄いと book だけ大きく残る。
@@ -747,6 +761,7 @@ class Engine:
         ref = self.md.ref_price(info, now, GAP_REF_MAX_AGE_MS) if info and ep.market not in self.gone else None
         if not ref or not ep.pdx_pos:
             return {}
+        ref *= self._ref_factor(ep.market)
         side = 1 if ep.pdx_pos > 0 else -1
         b = self.md.books.get(ep.market)
         quote = (b.best_bid() if side > 0 else b.best_ask()) if b is not None and b.ok else None

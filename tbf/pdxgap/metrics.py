@@ -88,6 +88,22 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
                                         ("excluded", "Excluded episodes by class", t.excluded_unknown, t.other_excluded)):
             m(f"pdxgap_class_{name}", text, "gauge",
               [({"mode": eng.cfg.mode, "bot": eng.bot, "class": c}, v) for c, v in (("コイン", all_ - other), ("株・商品など", other))])
+    mirrors = getattr(eng, "mirrors", [])
+    if mirrors:
+        every = sorted((eng, *mirrors), key=lambda e: e.variant)
+        for name, text, value in (("realized_usdt", "Realized paper PnL by requote method", lambda x: x.totals.pnl),
+                                  ("closed", "Closed episodes by requote method", lambda x: x.totals.episodes),
+                                  ("excluded", "Excluded episodes by requote method", lambda x: x.totals.excluded_unknown),
+                                  ("open", "Open episodes by requote method", lambda x: len(x.episodes)),
+                                  ("orders_total", "Orders placed or moved by requote method since start", lambda x: x.broker.counters.get("orders_placed"))):
+            m(f"pdxgap_variant_{name}", text, "gauge", [({"mode": eng.cfg.mode, "bot": eng.bot, "variant": e.variant}, value(e)) for e in every])
+    if getattr(eng, "usual", None) is not None:
+        m("pdxgap_usual_gap_bps", "ふだんのずれ (bps。プラスは Paradex がいつも上)。指値の基準に足している", "gauge",
+          [({"market": mk}, round(g * 1e4, 2)) for mk in sorted(eng.markets) if (g := eng.usual_gap(mk)) is not None])
+    lead = getattr(eng, "lead_status", None)
+    if lead is not None:
+        m("pdxgap_lead_connected", "1 なら先読みの Binance を受けている (0 でも Hyperliquid だけで動く)", "gauge", [({}, 1 if lead.connected else 0)])
+        m("pdxgap_lead_markets", "先読みの Binance に対応がある銘柄の数", "gauge", [({}, eng.fast.bn_markets)])
     text = re.sub(r"^(# (?:HELP|TYPE) )?pdxgap_", rf"\g<1>{eng.bot}_", out.text(), flags=re.M)
     return text.replace("Paradex", eng.maker_label).replace("pdxgap", eng.bot)
 

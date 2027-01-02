@@ -381,6 +381,9 @@ def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
             if "乖離率別" in panel["title"] and target["refId"] == "B":
                 assert re.fullmatch(r'\{__name__="\$\{bot\}_class_(realized_usdt|closed|excluded)",mode="paper",bot="\$bot"\}', expr)
                 assert target["legendFormat"] == "{{class}}" and "pdxgap_class_" in src
+            elif "乖離率別" in panel["title"] and target["refId"] == "C":
+                assert re.fullmatch(r'\{__name__="\$\{bot\}_variant_(realized_usdt|closed|excluded)",mode="paper",bot="\$bot"\}', expr)
+                assert target["legendFormat"] == "置き直し {{variant}}" and "pdxgap_variant_" in src
             elif "乖離率別" in panel["title"]:
                 assert '__name__="${bot}_' in expr and '",mode="paper"}' in expr and 'gap_bp="500"' not in expr
                 assert "or on ()" in expr  # 同じ主口座を 2 回表示しない

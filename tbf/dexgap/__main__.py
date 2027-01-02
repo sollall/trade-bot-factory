@@ -14,19 +14,22 @@ import argparse
 import asyncio
 import sys
 import tomllib
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 from tbf.dexgap.engine import DexEngine
+from tbf.dexgap.fast import run_lead
 from tbf.dexgap.feed import VenueConn
+from tbf.dexgap.usual import UsualGap
 from tbf.dexgap.venues import VENUES, ExtendedTrades, Listing, listings
 from tbf.pdxgap import hyperliquid
 from tbf.pdxgap.__main__ import cmd_check, cmd_run
-from tbf.pdxgap.broker import check_mode
-from tbf.pdxgap.config import HYPERLIQUID, Config, from_dict
+from tbf.pdxgap.broker import check_mode, make_broker
+from tbf.pdxgap.config import GRID, HYPERLIQUID, ON_HEDGE, ON_LEAD, Config, from_dict
 from tbf.pdxgap.feeds import Rest
-from tbf.pdxgap.market import MarketInfo
-from tbf.pdxgap.report import build_report
+from tbf.pdxgap.market import MarketInfo, Scheduler
+from tbf.pdxgap.report import build_report, compare_report
 from tbf.pdxgap.state import StateStore
 
 
@@ -82,6 +85,22 @@ def map_universe(rows: list[Listing], universe: list[dict], only: tuple[str, ...
     return names, infos, miss
 
 
+# 比較する置き直し方と、指値の置き直し・取り消しが効くまでの遅れ (ms)
+VARIANTS = ((GRID, 300), (ON_HEDGE, 100), (ON_HEDGE, 300), (ON_HEDGE, 1000), (ON_LEAD, 100), (ON_LEAD, 300), (ON_LEAD, 1000))
+LETTER = {GRID: "A", ON_HEDGE: "B", ON_LEAD: "C"}
+
+
+def variant_name(cfg: Config) -> str:
+    return f"{LETTER[cfg.requote]}-{cfg.paper.order_latency_ms}ms"
+
+
+RAW = "-補正なし"      # ふだんのずれを足さない口座の名前に付ける
+
+
+def variant_path(state_path: str, name: str) -> Path:
+    return Path(state_path).parent / "variants" / name / "state.json"
+
+
 class DexMaker:
     sample = ("BTC", "ETH")
     shadow = False       # Binance は読まない
@@ -111,6 +130,30 @@ class DexMaker:
             if m in eng.markets:
                 eng.on_listing(m, x, now)
 
+    def attach(self, eng: DexEngine, cfg: Config, state_path: str) -> None:
+        """置き直し方の違う仮想口座を足す。受信データは eng と同じものを読む"""
+        eng.variant = variant_name(cfg)
+        if cfg.usual_hours:
+            eng.usual = UsualGap(cfg.usual_hours, Path(state_path).parent / "usual.json")
+            eng.usual.load(eng.sched.now)
+        if not cfg.compare:
+            return
+        configs = [replace(cfg, requote=how, paper=replace(cfg.paper, order_latency_ms=ms)) for how, ms in VARIANTS]
+        plans = [(variant_name(c), c) for c in configs if variant_name(c) != eng.variant]
+        if cfg.usual_hours:
+            plans.append((eng.variant + RAW, replace(cfg, usual_hours=0.0)))
+        for name, c in plans:
+            store, sched = StateStore(variant_path(state_path, name)), Scheduler(eng.sched.now)
+            x = DexEngine(self.venue, c, eng.md, make_broker(c, eng.md, sched), sched, on_episode=store.append_episode,
+                          on_fill_log=store.append_fill, written_ids=store.episode_ids())
+            x.on_change = partial(lambda s, e: s.save(e.snapshot()), store, x)
+            x.variant, x.fast, x.saved, x.variant_of = name, eng.fast, store.load(), eng
+            x.usual = eng.usual if c.usual_hours else None
+            eng.mirrors.append(x)
+
+    def side_tasks(self, eng: DexEngine, rest: Rest, stop: asyncio.Event) -> list:
+        return [run_lead(rest, eng, XYZ_NAMES, stop)] if any(e.cfg.requote == ON_LEAD for e in (eng, *eng.mirrors)) else []
+
     def conns(self, eng: DexEngine, markets: list[str]) -> list[VenueConn]:
         want = [(k, m) for k, m in self.names.items() if m in set(markets)]
         v = self.venue
@@ -134,6 +177,9 @@ async def main(argv: list[str]) -> int:
     config, state = a.config or f"{bot}.toml", a.state or f"data/{bot}/state.json"
     if a.command == "report":
         print(build_report(StateStore(state), a.hours))
+        others = {p.parent.name: StateStore(p) for p in sorted((Path(state).parent / "variants").glob("*/state.json"))}
+        if others:
+            print(compare_report({"本体": StateStore(state), **others}, a.hours))
         return 0
     try:
         cfg = load_config(config)

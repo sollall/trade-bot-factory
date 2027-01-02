@@ -80,17 +80,30 @@ def premium_rows(universe: list[dict], ctxs: list[dict], now: int) -> list[dict]
 class HlConn:
     """Hyperliquid の WebSocket 1 本。on_book(coin, 受信時刻, 買い, 売り)。全部の購読の返事が来てから connected になる"""
 
-    def __init__(self, name: str, coins: list[str], on_book: Callable[[str, int, list, list], None]) -> None:
-        self.coins, self.on_book = coins, on_book
+    def __init__(self, name: str, coins: list[str], on_book: Callable[[str, int, list, list], None],
+                 on_bbo: Callable[[str, int, float, float], None] | None = None) -> None:
+        self.coins, self.on_book, self.on_bbo = coins, on_book, on_bbo   # on_bbo(coin, 受信時刻, 買い, 売り) は最良気配が動くたび
         self.status = FeedStatus(name)
         self.late = 0
+
+    def subs(self) -> list[dict]:
+        out = [{"type": "l2Book", "coin": c, "fast": True} for c in self.coins]
+        return out + [{"type": "bbo", "coin": c} for c in self.coins] if self.on_bbo else out
 
     def handle(self, raw: str, t: int, pending: set[str]) -> None:
         try:
             msg = json.loads(raw)
             ch, d = msg.get("channel"), msg.get("data")
             if ch == "subscriptionResponse":
-                pending.discard(d["subscription"]["coin"])
+                s = d["subscription"]
+                pending.discard(s["coin"] if s.get("type") != "bbo" else "bbo " + s["coin"])
+                return
+            if ch == "bbo":
+                bid, ask = d["bbo"]
+                if bid and ask and t - int(d["time"]) <= MAX_LAG_MS and self.on_bbo:
+                    b, a = float(bid["px"]), float(ask["px"])
+                    if 0 < b < a:
+                        _call(self.on_bbo, d["coin"], t, b, a)
                 return
             if ch == "l2Book":
                 book = [[(float(x["px"]), float(x["sz"])) for x in side] for side in d["levels"]]
@@ -114,9 +127,10 @@ class HlConn:
         while not stop.is_set():
             try:
                 async with connect(WS, max_size=2**22, open_timeout=20) as ws:
-                    for c in self.coins:
-                        await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "l2Book", "coin": c, "fast": True}}))
-                    pending, opened = set(self.coins), time.monotonic()
+                    subs = self.subs()
+                    for s in subs:
+                        await ws.send(json.dumps({"method": "subscribe", "subscription": s}))
+                    pending, opened = {s["coin"] if s["type"] != "bbo" else "bbo " + s["coin"] for s in subs}, time.monotonic()
 
                     async def read() -> None:
                         async for msg in ws:

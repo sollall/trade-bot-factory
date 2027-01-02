@@ -128,6 +128,13 @@ class ParadexMaker:
                 eng.md.marks[s["symbol"]] = float(s["mark_price"])
                 eng.md.mark_times[s["symbol"]] = now
 
+    def attach(self, eng: Engine, cfg: Config, state_path: str) -> None:
+        """比較用の仮想口座など、状態を読む前に足すもの"""
+
+    def side_tasks(self, eng: Engine, rest: Rest, stop: asyncio.Event) -> list:
+        """なくても売買は続けられる受信。終わったらプロセスを止める (止めたくない失敗は中でやり直す)"""
+        return []
+
     def conns(self, eng: Engine, markets: list[str]) -> list:
         def on_open(ms: list[str]) -> None:
             for m in ms:
@@ -141,7 +148,7 @@ class ParadexMaker:
 
 def _hedge_conn(eng: Engine, markets: list[str]) -> hyperliquid.HlConn:
     # ヘッジ先の値は、入れる前に予定の用事を受け取った時刻まで進める (予定時刻より後の値を使わないため)
-    return hyperliquid.HlConn("hyperliquid_book", sorted({eng.markets[m].bn for m in markets}), eng.on_hedge_book)
+    return hyperliquid.HlConn("hyperliquid_book", sorted({eng.markets[m].bn for m in markets}), eng.on_hedge_book, eng.on_hedge_bbo)
 
 
 async def cmd_check(cfg: Config, seconds: float, maker) -> int:
@@ -230,6 +237,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int, maker) -> int
     )
     holder["eng"] = eng
     eng.history.extend(read_episodes(store))
+    maker.attach(eng, cfg, state_path)
     rest = Rest()
 
     stop = asyncio.Event()
@@ -266,6 +274,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int, maker) -> int
     conns = [*maker.conns(eng, markets), _hedge_conn(eng, sorted(eng.markets))]
     feeds: list[FeedStatus] = [c.status for c in conns]
     tasks = [asyncio.create_task(c.run(stop)) for c in conns]
+    tasks += [asyncio.create_task(c) for c in maker.side_tasks(eng, rest, stop)]
     shadow_conns = _shadow_conns(eng, markets)
     shadow_tasks = [asyncio.create_task(_run_shadow(c, stop)) for c in shadow_conns]
     server = None
