@@ -30,6 +30,7 @@ class MarketInfo:
     bn_step: float         # Binance の成行の数量の刻み
     band: float | None = None          # Paradex の price_bands_width (マーク価格からの値幅制限)
     trading_mode: str = "STANDARD"
+    hedge_fee: float | None = None     # この銘柄だけのヘッジの手数料。None なら設定の値
 
 
 def map_universe(pdx_markets: list[dict], bn_symbols: list[dict], only: tuple[str, ...] = ()) -> tuple[list[MarketInfo], list[str]]:
@@ -40,34 +41,40 @@ def map_universe(pdx_markets: list[dict], bn_symbols: list[dict], only: tuple[st
         if x.get("quoteAsset") == "USDT" and x.get("contractType") in ("PERPETUAL", "TRADIFI_PERPETUAL") and x.get("status", "TRADING") == "TRADING":
             bn[x["baseAsset"]] = x
     out, miss = [], []
-    for x in pdx_markets:
-        sym = x.get("symbol", "")
-        if not sym.endswith("-PERP") or x.get("asset_kind", "PERP") != "PERP":
-            continue
-        if only and sym not in only:
-            continue
-        base = x["base_currency"]
-        kpre = len(base) > 1 and base[0] == "k" and base[1].isupper()
-        core = base[1:] if kpre else base
-        pdx_mult = 1000 if kpre else 1
+    for x in pdx_perps(pdx_markets, only):
+        core, pdx_mult = pdx_core(x["base_currency"])
         hit, bn_mult = None, 1
         for pre, mult in (("", 1), ("1000", 1000), ("1000000", 1_000_000), ("1M", 1_000_000)):
             if pre + core in bn:
                 hit, bn_mult = bn[pre + core], mult
                 break
         if hit is None:
-            miss.append(sym)
+            miss.append(x["symbol"])
             continue
-        out.append(
-            MarketInfo(
-                pdx=sym, bn=hit["symbol"], ratio=pdx_mult / bn_mult,
-                tick=float(x["price_tick_size"]), size_step=float(x["order_size_increment"]),
-                min_notional=float(x.get("min_notional") or 0), bn_step=_bn_step(hit),
-                band=float(x["price_bands_width"]) if x.get("price_bands_width") not in (None, "") else None,
-                trading_mode=str(x.get("trading_mode") or "STANDARD"),
-            )
-        )
+        out.append(pdx_market_info(x, hit["symbol"], pdx_mult / bn_mult, _bn_step(hit)))
     return out, miss
+
+
+def pdx_perps(pdx_markets: list[dict], only: tuple[str, ...]) -> list[dict]:
+    return [
+        x for x in pdx_markets
+        if x.get("symbol", "").endswith("-PERP") and x.get("asset_kind", "PERP") == "PERP" and (not only or x["symbol"] in only)
+    ]
+
+
+def pdx_core(base: str) -> tuple[str, int]:
+    """Paradex の基軸の名前を (元の名前, 1 枚あたりの倍率) に分ける: kPEPE → (PEPE, 1000)"""
+    return (base[1:], 1000) if len(base) > 1 and base[0] == "k" and base[1].isupper() else (base, 1)
+
+
+def pdx_market_info(x: dict, hedge_symbol: str, ratio: float, hedge_step: float) -> MarketInfo:
+    return MarketInfo(
+        pdx=x["symbol"], bn=hedge_symbol, ratio=ratio,
+        tick=float(x["price_tick_size"]), size_step=float(x["order_size_increment"]),
+        min_notional=float(x.get("min_notional") or 0), bn_step=hedge_step,
+        band=float(x["price_bands_width"]) if x.get("price_bands_width") not in (None, "") else None,
+        trading_mode=str(x.get("trading_mode") or "STANDARD"),
+    )
 
 
 def _bn_step(sym: dict) -> float:
@@ -83,6 +90,7 @@ class Quote:
     ask_qty: float
     t: int       # 受け取った時刻 (ms)
     version: int  # 気配が変わるたびに増える (同じ気配の表示数量を二度使わないため)
+    levels: tuple | None = None   # (買い, 売り) の板。あればヘッジは板を順に食う (Hyperliquid)
 
 
 QUOTE_HISTORY_MS = 10_000   # Binance の気配を予定時刻の値で読むため、これだけ前まで残す
@@ -128,6 +136,13 @@ class MarketData:
 
     def set_bn_quote(self, sym: str, t: int, bid: float, bid_qty: float, ask: float, ask_qty: float) -> None:
         self._push_quote(sym, t, (bid, bid_qty, ask, ask_qty))
+
+    def set_hedge_book(self, sym: str, t: int, bids: list, asks: list) -> None:
+        """Hyperliquid の板 (片側数段)。基準の値段は仲値"""
+        (bid, bq), (ask, aq) = bids[0], asks[0]
+        v = self._bn_qver.get(sym, 0) + 1
+        self._push_quote(sym, t, Quote(bid, bq, ask, aq, t, v, (bids, asks)))
+        self.bn_last[sym] = (t, (bid + ask) / 2)
 
     @staticmethod
     def _quote(e: list) -> "Quote":

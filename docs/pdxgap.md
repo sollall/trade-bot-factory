@@ -1,7 +1,7 @@
-# Paradex の離した指値 + Binance のヘッジ (pdxgap)
+# Paradex の離した指値 + Hyperliquid のヘッジ (pdxgap)
 
-Paradex の無期限先物に、Binance の値段から 5% 離した指値を両側に置いておき、Paradex だけ値段が走って刺さったら、
-Binance で反対売買 (ヘッジ) して値段の差を持ち、Paradex が戻ったところで閉じます。
+Paradex の無期限先物に、Hyperliquid の値段から 5% 離した指値を両側に置いておき、Paradex だけ値段が走って刺さったら、
+Hyperliquid で反対売買 (ヘッジ) して値段の差を持ち、Paradex が戻ったところで閉じます。
 **いまは paper だけです** (公開データで仮想売買。注文は出さない。鍵も不要)。VPS では既存の常駐サービスで動き、Grafana の「Bot 一覧」の paper と「価格差 bot (paper)」に成績を出します。手元でも `uv run` で同じものが動きます。
 live に切り替えられる形にしてあります (下の「live にするには」)。
 
@@ -14,21 +14,24 @@ live に切り替えられる形にしてあります (下の「live にする�
   合意仕様の「判定の決まり」(60 日・事例の数など) を満たしたわけではなく、採否の判断はこれとは別です。
 - Paradex の WebSocket の解読 (SBE バイナリ) と銘柄の対応は、調査リポジトリの `pdx_gap_record.mjs`・`pdx_gap_replay.py` から写しました。
 
+- **2027-01-02 にヘッジ先を Binance から Hyperliquid に替えました** (オーナーの決定)。日本の居住者は binance.com を使えず、Binance でヘッジする版は
+  成績が良くても live にできないためです。基準の値段・銘柄・片側の額も変わったので、それより前の成績とはつなげて比べられません。
+
 ## 仕組み
 
 ```
- 対象: Paradex の perp のうち Binance の USDT perp に名前が対応する銘柄 (2026-12-21 で 72。BB は別物なので外す。
-       マークの比が 10% 以上ずれる組も自動で外す)
- 入口: 5 秒ごとの格子 g で、g より前に受け取った Binance の最後の約定値 B から
-       買い B×0.95 (刻みで切り下げ)・売り B×1.05 (切り上げ) に、片側 10,000 USD
+ 対象: Paradex の perp のうち、Hyperliquid の標準の perp に名前が対応する銘柄 (2027-01-02 で 31)。株などの別枠 (HIP-3) は入れない。
+       マークの比が 10% 以上ずれる組は自動で外す
+ 入口: 5 秒ごとの格子 g で、g より前に受け取った Hyperliquid の板の仲値 B から
+       買い B×0.95 (刻みで切り下げ)・売り B×1.05 (切り上げ) に、片側 1,000 USD (全体で 30,000 USD まで)
  刺さったら: その銘柄の入口を両側とも取り消す (約定の時刻から 500ms で効く)。閉じ終わるまでその銘柄は止める
- ヘッジ: Paradex の持ち高と反対の持ち高になるよう、Binance で成行 (約定の時刻の 1 秒後)
+ ヘッジ: Paradex の持ち高と反対の持ち高になるよう、Hyperliquid で成行 (約定の時刻の 1 秒後)
  出口: 最初の約定の 1 秒後から、5 秒ごとに B ちょうどに反対向きの post-only の指値。閉じた分だけヘッジを解く
  24 時間で閉じきれない分: 印を付けて指値を続ける (設定で「Paradex の板を食って閉じる」にもできる)
- 費用: Paradex maker 0.005% / taker 0.045%、Binance taker 0.05%、両側の資金調達
+ 費用: Paradex maker 0.005% / taker 0.045%、Hyperliquid taker 0.045%、両側の資金調達
 ```
 
-既定は合意仕様の主評価 (入口の取得割合 50%・出口 50%・片側 1 万ドル) です。戦略 (`tbf/pdxgap/strategy.py`) は注文を
+取得割合 (入口 50%・出口 50%)・距離・遅れは合意仕様の主評価のままです。基準が約定値でなく板の仲値なのは、約定がまばらな銘柄で値段が古くなり、指値を置けなくなるのを避けるためです。戦略 (`tbf/pdxgap/strategy.py`) は注文を
 Broker (`tbf/pdxgap/broker.py`) にだけ頼みます。paper は `PaperBroker`、live は `LiveBroker` (未実装) で、戦略のコードは同じものが動きます。
 
 ## paper の約定の決めごと
@@ -44,10 +47,18 @@ Broker (`tbf/pdxgap/broker.py`) にだけ頼みます。paper は `PaperBroker`�
 | 欠損中 | 約定のチャンネルが切れている間 (切断からつなぎ直しの購読が終わるまで) と、板が欠けている間 (連番の欠け・つなぎ直し直後) は、新規の約定を作らない。約定のチャンネルの欠損区間は `gaps.jsonl` に残す |
 | 全体の上限 | `max_open_usd` を約定のたびに見る。届いたら全銘柄の入口を取り消し、超える分の入口の約定は作らない (既定は実質上限なし。合意仕様には無い) |
 | post-only | 入口も出口も post-only。効く時点の板で即約定する値段なら置かずに次の 5 秒を待つ |
-| ヘッジ | 予定時刻までに受け取った Binance の反対側の最良気配。表示数量まではその値段、超えた分はその後 1 秒間の Binance の約定の最悪値 (印 `hedge_over_display`)。その間に約定が無ければ値段不明 (印 `hedge_price_unknown`。その取得は損益の通算から外して別に数える)。気配が無いか 5 秒より古ければ 1 秒後に取り直す |
+| ヘッジ | 予定時刻までに受け取った Hyperliquid の板 (片側 5 段) を良い値段から順に食う。足りない分 (`hedge_book_short`) と、板が無いか 5 秒より古いときは、1 秒後に取り直す。最小の注文額 10 USD を下回ったヘッジは `hedge_below_min` で数えるだけ |
 | 遅れて届いた約定 | 取り消し・約定で閉じた指値も 60 秒は覚えておき、約定の時刻が効いていた間なら数える (`late_fills`)。取得が閉じたあとに届いた出口の約定は数えない (`orphan_fills`)。どちらも数と額を report に出す |
 | 板を食う | `after_max_hold = "market"` のときだけ。RPI なしの板を、マーク ± `price_bands_width` の内側だけ食う (taker) |
-| Binance の資金調達 | premiumIndex を 60 秒ごとに取り、`nextFundingTime` が進んだら、**前に取った行**の `lastFundingRate` と mark、そのときのヘッジの量で精算する。前の行が 2 分より古い (止まっていた・取れなかった) と率が分からないので、精算の回数を数えて印 `bn_funding_rate_unknown` を付ける (損益には入れない) |
+| Hyperliquid の資金調達 | 1 時間ごと。マークと率を 60 秒ごとに取り、時刻をまたいだら、**前に取った行**の率と mark、そのときのヘッジの量で精算する。前の行が 2 分より古いと率が分からないので、回数を数えて印 `bn_funding_rate_unknown` を付ける (損益には入れない) |
+
+### Binance との比較
+
+Binance は売買に使いませんが、ヘッジのたびに「同じ量を同じ時刻に Binance の最良気配でヘッジしていたら」の値段も記録します。
+`report` の「同じヘッジを Binance でしていたら」がその差です。プラスが大きければ、Paradex が走った瞬間に Hyperliquid も一緒に動いていて、取りにくいという意味です。
+Binance 側は最良気配の数量を見ていないので、少し Binance に有利な比べ方です。Binance の配信が切れても、比較が欠けるだけで bot は続きます。
+
+コードの欄の名前 `bn_*` は「ヘッジ先」の意味で、中身は Hyperliquid です (astergap・hlgap と共用のため)。
 
 ## VPS で動かす (main に入れば自動)
 
@@ -55,32 +66,33 @@ Broker (`tbf/pdxgap/broker.py`) にだけ頼みます。paper は `PaperBroker`�
 paper なので鍵は要りません。動かしたくないサーバーでは `sudo SERVICES_OFF="pdxgap" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`。
 
 - python は venv (`/opt/trade-bot-venv/bin/python`。`websockets` が入っているのはこちら)
-- 設定と状態は `/var/lib/trade-bot-pdxgap/` (初回だけ repo の `pdxgap.toml` を写す。写したあとは repo のひな形を変えてもサーバーの設定は変わらない)
+- 設定と状態は `/var/lib/trade-bot-pdxgap/hl/`。1 つ上の `/var/lib/trade-bot-pdxgap/` にあるのは Binance でヘッジしていた頃の設定と記録で、もう使わない (消していない)
+- 設定は (初回だけ repo の `pdxgap.toml` を写す。写したあとは repo のひな形を変えてもサーバーの設定は変わらない)
 - 数字は `127.0.0.1:8792/metrics`。入れ替える前のチェックは `python -m tbf.pdxgap config` (通信しない)
 - お金は動いていないので、止めても手仕舞いは要りません
 
 ```bash
 journalctl -u pdxgap -f
 cd /opt/trade-bot-factory && sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.pdxgap report --hours 24 \
-  --state /var/lib/trade-bot-pdxgap/state.json
-sudo -u tradebot nano /var/lib/trade-bot-pdxgap/pdxgap.toml && sudo systemctl restart pdxgap   # 設定を変える
+  --state /var/lib/trade-bot-pdxgap/hl/state.json
+sudo -u tradebot nano /var/lib/trade-bot-pdxgap/hl/pdxgap.toml && sudo systemctl restart pdxgap   # 設定を変える
 ```
 
 ### paper の仮想元本と成績
 
 「Bot 一覧」で mode を paper にすると他の bot と比較できます。名前を押すと「価格差 bot (paper)」が pdxgap を選んだ状態で開きます。公開配信を受ける既存の `pdxgap.service` が共通の `tbf_bot_*` を出します。新たなプロセスの起動や毎分の worker への登録は不要です。
 
-- **仮想元本 1,000 USD はリターンの比較用**です。片側の指値上限は既定の 10,000 USD のままです。証拠金・清算を再現していないため、この元本で実際に同額を発注できるかは判断できません。損失率は 100% を超えることがあります。
-- 評価額は元本に累計の実現損益と全保有の未決済損益を足します。未決済分には両脚の約定代金、計上済みの手数料と資金調達、Paradex のマークと Binance の最良気配の中値を使います。今後の決済費用や滑りは含みません。持ち高は両脚で 1 銘柄と数えます。
-- Paradex のマークが 120 秒を超えた場合、Binance の気配が `max_ref_age_sec` (既定 10 秒) を超えた場合など、1 銘柄でも値段が揃わない間は口座の評価額・リターン・現在の DD を空欄にします。ただし、待っても評価できない保有は評価から外し、件数を「評価外の保有」に出します。ヘッジ価格が不明な保有 (決済後も通算に入れない) と、持ったまま Paradex の一覧から消えた銘柄 (上場廃止) です。上場廃止の銘柄は購読もしません。決済はできないので、保有には残ります。
+- **仮想元本 1,000 USD はリターンの比較用**です。片側の指値上限も 1,000 USD です。証拠金・清算を再現していないため、この元本で実際に同額を発注できるかは判断できません。損失率は 100% を超えることがあります。
+- 評価額は元本に累計の実現損益と全保有の未決済損益を足します。未決済分には両脚の約定代金、計上済みの手数料と資金調達、Paradex のマークと Hyperliquid の最良気配の中値を使います。今後の決済費用や滑りは含みません。持ち高は両脚で 1 銘柄と数えます。
+- Paradex のマークが 120 秒を超えた場合、Hyperliquid の気配が `max_ref_age_sec` (既定 10 秒) を超えた場合など、1 銘柄でも値段が揃わない間は口座の評価額・リターン・現在の DD を空欄にします。ただし、待っても評価できない保有は評価から外し、件数を「評価外の保有」に出します。ヘッジ価格が不明な保有 (決済後も通算に入れない) と、持ったまま Paradex の一覧から消えた銘柄 (上場廃止) です。上場廃止の銘柄は購読もしません。決済はできないので、保有には残ります。
 - 累計リターンは元本からの増減を元本で割った値です。24 時間・7 日・30 日のリターンは Prometheus 上の期間両端の評価額の差を同じ元本で割ります。追加前の時点を含むなど、両端の記録が揃わない期間は空欄です。
 - DD は元本と計測以降の評価額の最高値からの下落率です。既定 5 秒の指値更新時と約定等の状態保存時に観測し、最高値と最大 DD を `state.json` の `paper_account` に保存します。「価格差 bot」は下落幅を正の比率で表示し、一覧の 30 日最大 DD は Prometheus の収集値を使います。観測の間の変動は含みません。
-- 初回更新でも `state.json` の既存の累計損益・保有と約定履歴をそのまま使います。過去の最高値や最大 DD は遡って補いません。再開時は新しい価格で評価し直します。`report` の口座欄は期間指定にかかわらず保存時点の累計です。
+- Hyperliquid に替えたときに元本 1,000 USD から数え直しています。Grafana の期間別リターンと 30 日最大 DD は、切り替えから 30 日たつまで Binance の頃の値が混ざります。再開時は新しい価格で評価し直します。`report` の口座欄は期間指定にかかわらず保存時点の累計です。
 - 稼働表示は全配信の接続・最終受信 (60 秒以内) と口座更新の鮮度を使います。直近 1 時間のエラーは起動後の解読失敗、REST 取得失敗、ヘッジ失敗の増分を収集時点で数えます。
 
 ### Grafana で見る
 
-「価格差 bot (paper)」の比較表の直下に、`pdxgap`・`hlgap`・`astergap` の主口座 (±5%) の保有が並びます。上でどの bot を選んでも、3 つの bot をまとめて確認できます。表は bot・銘柄ごとに 1 行で、指値側と Binance の枚数は正が買い、負が売りです。どちらかの枚数が 0 なら「片側のみ」と表示します。ポジションごとの含み損益は両側の合計です。「残りの乖離」は、閉じられるまでにあとどれだけ Binance の基準に近づく必要があるかで、建てたときは約 5%、縮みきると 0% 以下です。マーク価格で測ったものと、閉じる側の最良気配で測ったもの (板) を並べます。含み損益はマーク価格で計算するので、「板」が大きく残る間はその額では今すぐ閉じられません。評価額の集計から外れた保有も含みます。両側の単位が違うことがあるため、単純に枚数を足してもヘッジの過不足は分かりません。
+「価格差 bot (paper)」の比較表の直下に、`pdxgap`・`hlgap`・`astergap` の主口座 (±5%) の保有が並びます。上でどの bot を選んでも、3 つの bot をまとめて確認できます。表は bot・銘柄ごとに 1 行で、指値側とヘッジ側の枚数は正が買い、負が売りです。どちらかの枚数が 0 なら「片側のみ」と表示します。ポジションごとの含み損益は両側の合計です。「残りの乖離」は、閉じられるまでにあとどれだけヘッジ先の基準に近づく必要があるかで、建てたときは約 5%、縮みきると 0% 以下です。マーク価格で測ったものと、閉じる側の最良気配で測ったもの (板) を並べます。含み損益はマーク価格で計算するので、「板」が大きく残る間はその額では今すぐ閉じられません。評価額の集計から外れた保有も含みます。両側の単位が違うことがあるため、単純に枚数を足してもヘッジの過不足は分かりません。
 
 上の選択欄や表の bot 名で個別の表示を切り替えます。±5% の口座ごとに、成績、稼働状況、注文、両脚の持ち高と次の 3 つの表示を確認できます。
 
@@ -89,24 +101,24 @@ sudo -u tradebot nano /var/lib/trade-bot-pdxgap/pdxgap.toml && sudo systemctl re
 - **5 分ごとの最短距離**。直近 1 時間で指値に最も近づいた 6 銘柄を固定し、各時刻までの 5 分間の最小値を色で示します。今の上位とは異なることがあります。オレンジは 0.25% 未満、黄は 0.25% 以上 1% 未満、青は 1% 以上 2% 未満、グレーは 2% 以上です。
 
 距離は共通の `gap_paper_order_distance_bps` (bot・銘柄・売買方向別) を 100 で割った % 表示です。
-売買対象外の銘柄、Binance の基準値が古い銘柄、決済の指値は含みません。気配が指値に届いたり通り過ぎたりした場合は 0% と表示します。
+売買対象外の銘柄、ヘッジ先の基準値が古い銘柄、決済の指値は含みません。気配が指値に届いたり通り過ぎたりした場合は 0% と表示します。
 Prometheus が 1 分ごとに収集した値なので、観測の間の動きは含みません。新しい距離の履歴は共通メトリクスの収集開始から蓄積され、観測値のない区間は空白です。
 
 従来の pdxgap の URL は「Paradex 詳細」として残しています。約定の有無はこのページの「できごと」で確認できます。
 
 - 動いているか、つながっている接続の数、いちばん古い接続の最後の受信からの経過、つなぎ直し・解読エラー・板の連番の欠け (1 時間)
 - 置いている指値の数、持ち高の額、閉じた取得の数、実現・未実現の損益
-- できごと (約定・ヘッジ・post-only の拒否・欠損中の通過・表示超えのヘッジ・板の欠け・全体の上限) の 1 時間ごとの数
-- 閉じていない取得の持ち高 (Paradex・Binance)・未実現・経過と、付いた印
+- できごと (約定・ヘッジ・post-only の拒否・欠損中の通過・板の欠け・全体の上限) の 1 時間ごとの数
+- 閉じていない取得の持ち高 (Paradex・Hyperliquid)・未実現・経過と、付いた印
 
 アラートは、どれかの接続から 5 分何も来ていないとき (`PdxgapFeedStale`) と、止まっているとき (共通の `ServiceDown`)。
 
-数字の名前 (`pdxgap_*`)。入口指値のない銘柄も含む Binance との価格差は、引き続き以下のメトリクスで確認できます。
+数字の名前 (`pdxgap_*`)。入口指値のない銘柄も含む Hyperliquid との価格差は、引き続き以下のメトリクスで確認できます。
 
 | 名前 | 中身 |
 |---|---|
-| `pdxgap_market_gap_bps{market,kind}` | Paradex の最良買い (`best_bid`)・最良売り (`best_ask`)・最後の通常約定 (`last_trade`、1 分以内) の、Binance の最後の約定値 (Paradex の単位) からの差 (bps) |
-| `pdxgap_market_gap_max_bps{market,dir}` | 直近 1 分の最大の差。`up` = 最良買いか約定が Binance より上 (売りの指値の側)、`down` = 最良売りか約定が下 (買いの指値の側、負) |
+| `pdxgap_market_gap_bps{market,kind}` | Paradex の最良買い (`best_bid`)・最良売り (`best_ask`)・最後の通常約定 (`last_trade`、1 分以内) の、Hyperliquid の板の仲値 (Paradex の単位) からの差 (bps) |
+| `pdxgap_market_gap_max_bps{market,dir}` | 直近 1 分の最大の差。`up` = 最良買いか約定が Hyperliquid より上 (売りの指値の側)、`down` = 最良売りか約定が下 (買いの指値の側、負) |
 | `pdxgap_order_distance_bps{market,side}` | 置いている入口の指値まで、あとどれだけ動けば届くか (bps) |
 | `pdxgap_feed_*` | 接続ごとのつながり・最後の受信・つなぎ直し・解読エラー |
 | `pdxgap_open_orders`・`pdxgap_open_usd`・`pdxgap_position`・`pdxgap_realized_pnl_usd`・`pdxgap_unrealized_pnl_usd`・`pdxgap_episodes_closed_total`・`pdxgap_episode_flag` | 指値・持ち高・損益・印 |
@@ -147,28 +159,32 @@ kill -TERM <pid>      # 止める (状態を書いてから終わる)
 
 | 印 | 意味 |
 |---|---|
-| `hedge_over_display` | ヘッジが Binance の最良気配の表示数量を超え、超えた分をその後 1 秒の約定の最悪値で評価した |
-| `hedge_price_unknown` | 超えた分を評価する約定が無かった。その取得は損益の通算から外す |
-| `hedge_retried` | Binance の気配が無くてヘッジを取り直した |
+| `hedge_retried` | Hyperliquid の板が無い・足りなくてヘッジを取り直した |
 | `max_hold` | `max_hold_hours` で閉じきれなかった |
 | `late_fill` | 取り消しが効いたあとに届いた約定を含む (約定の時刻は効いていた間) |
 | `trade_gap_while_open` | 持ち高がある間に約定のチャンネルが切れた (出口の約定を見落としたかもしれない) |
 | `pdx_funding_unknown_at_entry` | 刺さったときに Paradex の funding index がまだ来ていなかった (資金調達を少なめに数える) |
-| `bn_funding_rate_unknown` | Binance の精算の率が分からなかった (回数は `bn_funding_unknown`) |
-| `bn_funding_position_changed` | Binance の精算の前後でヘッジの量が変わった (精算の前に見た量で数える) |
+| `bn_funding_rate_unknown` | Hyperliquid の精算の率が分からなかった (回数は `bn_funding_unknown`) |
+| `bn_funding_position_changed` | Hyperliquid の精算の前後でヘッジの量が変わった (精算の前に見た量で数える) |
 | `restarted` / `restart_pending_hedge_dropped` | 途中で再起動した / 結果を待っていたヘッジを出し直した |
 
 ## 通信の量と決まり
 
-- Paradex WebSocket: 銘柄ごとに 4 購読 (約定・RPI なしの板・資金調達・マーク)。72 銘柄で 288 購読を 2 接続 (1 接続 200 まで)
-- Binance WebSocket: bookTicker と aggTrade を 1 接続ずつ。bookTicker は 1 秒に数千件来るので、行はそのまま 10 秒ぶん持って、使うときだけ読む
-- REST は直列: Paradex は 0.4 秒以上あける (銘柄一覧は起動と 1 時間ごと)。Binance fapi は 1 秒 1 回以下 (premiumIndex を 60 秒ごと、exchangeInfo を 1 時間ごと)
+- Paradex WebSocket: 銘柄ごとに 4 購読 (約定・RPI なしの板・資金調達・マーク)。31 銘柄で 124 購読を 1 接続 (1 接続 200 まで)
+- Hyperliquid WebSocket: l2Book (fast) を 1 接続。板が動かなくても約 0.5 秒ごとに届く (2027-01-02 に確認)
+- Binance WebSocket (比較用): bookTicker と aggTrade を 1 接続ずつ。bookTicker は 1 秒に数千件来るので、行はそのまま 10 秒ぶん持って、使うときだけ読む
+- REST は直列: Paradex は 0.4 秒以上あける (銘柄一覧は起動と 1 時間ごと)。Hyperliquid は 1 秒 1 回以下 (マークと資金調達を 60 秒ごと)。Binance fapi は起動のときに exchangeInfo を 1 回だけ
 - 切れたら 1 秒から倍々 (最大 60 秒) でつなぎ直す。60 秒何も来なければ切ってつなぎ直す。板の連番が欠けたら、その銘柄の板を購読し直す (10 秒に 1 回まで)
 - 約定のチャンネルの欠けは、切断とつなぎ直しで見ている。約定のメッセージの連番 (`seq`) が銘柄ごとに 1 ずつ増えるかは確かめていない
   (2026-12-21 の 110 秒では全銘柄で約定 0 件だった) ので、連番では見ていない
 - 新しく出た銘柄は、再起動するまで足しません (ログに出ます)
 
 ## live にするには
+
+> **ヘッジ先が変わったので、下の Binance の項目は Hyperliquid に読み替えて調べ直しが要ります** (注文の署名、最小の注文額 10 USD、証拠金、流量制限、
+> `cloid` での二重発注よけ)。担保はどちらも USDC になり、USDC と USDT の差は無くなります。
+> Hyperliquid と Paradex を日本から使ってよいかは、規約の本文では確かめていません。live の前に人の確認が要ります。
+
 
 いまの `mode = "live"` は起動を断ります (`config` も通りません)。作るのは `LiveBroker` (`tbf/pdxgap/broker.py`) で、
 `PaperBroker` と同じメソッドを持たせれば戦略はそのまま動きます。**鍵はこのリポジトリには書きません。**

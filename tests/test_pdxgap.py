@@ -143,7 +143,8 @@ def test_defaults_follow_the_main_evaluation():
     c = Config()
     assert (c.order_usd, c.entry_fill_fraction, c.exit_fill_fraction) == (10000.0, 0.5, 0.5)
     t = load_config("pdxgap.toml")
-    assert (t.order_usd, t.entry_fill_fraction, t.exit_fill_fraction) == (10000.0, 0.5, 0.5)
+    # ヘッジ先を Hyperliquid にした版の額は 1,000 USD (2027-01-02)
+    assert (t.hedge, t.order_usd, t.entry_fill_fraction, t.exit_fill_fraction) == ("hyperliquid", 1000, 0.5, 0.5)
 
 
 def test_entry_prices_are_rounded_outward_and_take_effect_after_latency():

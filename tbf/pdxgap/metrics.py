@@ -5,6 +5,7 @@ pdxgap の数字を Prometheus の形式で出す (Grafana で見る。deploy/mo
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -44,14 +45,14 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
     for mk, ep in eng.episodes.items():
         lab = {"market": mk}
         pos.append(({**lab, "venue": "paradex"}, ep.pdx_pos))
-        pos.append(({**lab, "venue": "binance"}, ep.bn_pos))
+        pos.append(({**lab, "venue": eng.cfg.hedge}, ep.bn_pos))
         u = eng.account_mark(ep, nowms)
         if u is not None:
             upnl.append((lab, round(u, 6)))
         age.append((lab, round((nowms - ep.t1) / 1000, 1)))
         for f in ep.flags:
             flagged.append(({**lab, "flag": f}, 1))
-    m("pdxgap_position", "持ち高 (枚、買いが正。Binance は Binance の枚)", "gauge", pos)
+    m("pdxgap_position", "持ち高 (枚、買いが正。ヘッジ側はヘッジ先の枚)", "gauge", pos)
     m("pdxgap_unrealized_pnl_usd", "閉じていない取得を、いまの値段で両方閉じたとしたら (手数料と滑りは入れない)", "gauge", upnl)
     m("pdxgap_episode_age_seconds", "最初の約定からの経過", "gauge", age)
     m("pdxgap_episode_flag", "閉じていない取得に付いた印 (max_hold = 持ちすぎ、hedge_over_display など)", "gauge", flagged)
@@ -63,8 +64,8 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
         for kind, v in eng.gap_extremes(mk, t_ms).items():
             ext.append(({"market": mk, "dir": kind}, round(v, 2)))
     m("pdxgap_market_gap_bps", "Paradex の最良買い (best_bid)・最良売り (best_ask)・最後の通常約定 (last_trade。1 分以内) の、"
-      "Binance の最後の約定値 (Paradex の単位) からの乖離 (bps。プラスは Paradex が上)", "gauge", gaps)
-    m("pdxgap_market_gap_max_bps", "直近 1 分の最大の乖離 (bps)。up = 最良買いか約定が Binance より上 (売りの指値の側)、"
+      "Hyperliquid の板の仲値 (Paradex の単位) からの乖離 (bps。プラスは Paradex が上)", "gauge", gaps)
+    m("pdxgap_market_gap_max_bps", "直近 1 分の最大の乖離 (bps)。up = 最良買いか約定が Hyperliquid より上 (売りの指値の側)、"
       "down = 最良売りか約定が下 (買いの指値の側、負の値)", "gauge", ext)
     distances = eng.order_distances(t_ms)
     m("pdxgap_order_distance_bps", "置いている入口の指値まで、あとどれだけ動けば届くか (bps。買いは最良買いから、売りは最良売りから)", "gauge",
@@ -74,7 +75,21 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
     if eng.account:
         priced = all(eng.left_out(ep) or eng.account_mark(ep, nowms) is not None for ep in eng.episodes.values())
         _paper_bot(out, eng, feeds, nowms, priced, distances)
-    return out.text()
+    if eng.bot == "pdxgap":
+        return out.text()
+    # Paradex 以外の取引所 (tbf/dexgap)。この道具だけの数字は、混ざらないよう bot の名前を頭に付ける
+    label = {"mode": eng.cfg.mode, "gap_bp": f"{eng.cfg.gap_pct * 1e4:g}"}
+    m("pdxgap_realized_usdt", "Realized paper PnL", "gauge", [(label, t.pnl)])
+    m("pdxgap_closed", "Closed episodes including exclusions", "gauge", [(label, t.episodes)])
+    m("pdxgap_excluded", "Closed episodes excluded from PnL", "gauge", [(label, t.excluded_unknown)])
+    if eng.cfg.hl_dexes:
+        for name, text, all_, other in (("realized_usdt", "Realized paper PnL by class", t.pnl, t.other_pnl),
+                                        ("closed", "Closed episodes by class", t.episodes, t.other_episodes),
+                                        ("excluded", "Excluded episodes by class", t.excluded_unknown, t.other_excluded)):
+            m(f"pdxgap_class_{name}", text, "gauge",
+              [({"mode": eng.cfg.mode, "bot": eng.bot, "class": c}, v) for c, v in (("コイン", all_ - other), ("株・商品など", other))])
+    text = re.sub(r"^(# (?:HELP|TYPE) )?pdxgap_", rf"\g<1>{eng.bot}_", out.text(), flags=re.M)
+    return text.replace("Paradex", eng.maker_label).replace("pdxgap", eng.bot)
 
 
 def _market_rows(eng: Engine) -> list[tuple[dict, float]]:
@@ -96,10 +111,10 @@ def _paper_bot(
         if eng.tradable(mk) is None and eng.md.ref_price(info, now, eng.cfg.max_ref_age_sec * 1000) is not None
     }
     valid = paper_bot_metrics(
-        out, eng, now, bot="pdxgap", venue="Paradex", connected=connected, priced=priced, errors=errors,
+        out, eng, now, bot=eng.bot, venue=eng.maker_label, connected=connected, priced=priced, errors=errors,
         ready=ready, distances=distances,
     )
-    labels = {"mode": "paper", "bot": "pdxgap"}
+    labels = {"mode": "paper", "bot": eng.bot}
     out.metric("pdxgap_max_drawdown_ratio", "Maximum drawdown", "gauge", [(labels, eng.account.max_dd)])
     out.metric("pdxgap_equity_available", "All positions priced", "gauge", [(labels, int(valid))])
     if valid:
@@ -124,7 +139,7 @@ def paper_bot_metrics(
     gauge("tbf_bot_updated_timestamp_seconds", account.updated_ms / 1000)
     gauge("tbf_bot_capital_usd", account.capital)
     gauge("tbf_bot_peak_equity_usd", account.peak)
-    description = f"{venue} に ±{eng.cfg.gap_pct:.1%} の指値、Binance でヘッジ（片側 {eng.cfg.order_usd:,.0f} USD）"
+    description = f"{venue} に ±{eng.cfg.gap_pct * 100:g}% の指値、{eng.cfg.hedge_label} でヘッジ（片側 {eng.cfg.order_usd:,.0f} USD）"
     out.metric("tbf_bot_info", "Strategy description", "gauge", [({**labels, "description": description}, 1)])
     positions = []
     for market, ep in eng.episodes.items():
@@ -154,9 +169,9 @@ def paper_bot_metrics(
     if valid:
         gauge("gap_paper_open_pnl_usd", account.unrealized)
     legs = [
-        ({**labels, "market": mk, "venue": leg}, qty)
+        ({**labels, "market": mk, "venue": venue, **({"leg": leg} if eng.cfg.hedge != "binance" else {})}, qty)
         for mk, ep in eng.episodes.items()
-        for leg, qty in ((eng.maker_venue, ep.pdx_pos), ("binance", ep.bn_pos))
+        for leg, venue, qty in (("entry", eng.maker_venue, ep.pdx_pos), ("hedge", eng.cfg.hedge, ep.bn_pos))
     ]
     out.metric("gap_paper_position_qty", "Positions by leg", "gauge", legs)
 
@@ -190,7 +205,7 @@ def _position_rows(out: Lines, eng: Engine, labels: dict, now: int) -> None:
     out.metric("tbf_bot_position_opened_timestamp_seconds", "When the open position was entered", "gauge", opened)
     out.metric("tbf_bot_position_price", "Maker venue mark price of the open position", "gauge", marks)
     out.metric("tbf_bot_position_unrealized_usd", "Open PnL of both legs including booked fees and funding", "gauge", unrealized)
-    out.metric("gap_paper_remaining_gap_ratio", "Gap to Binance left before the open position can be closed (0 = closed up)", "gauge", gaps)
+    out.metric("gap_paper_remaining_gap_ratio", "Gap to the hedge venue left before the open position can be closed (0 = closed up)", "gauge", gaps)
     closed = []
     for r in eng.history:
         # 出口の約定は、建てた側と逆の、指値を置いた側の約定

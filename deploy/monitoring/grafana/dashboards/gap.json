@@ -1,7 +1,7 @@
 {
   "uid": "trade-bot-factory-gap",
   "title": "価格差 bot (paper)",
-  "description": "価格差を取る 4 つの paper 口座を比較。比較元本は各 bot 1,000 USD。multigap は全取引所合計で 1,000 USD。証拠金と清算は未反映です。",
+  "description": "価格差を取る 7 つの paper 口座を比較。取引所ごとに 1 つの bot で、比較元本は各 1,000 USD。証拠金と清算は未反映です。",
   "schemaVersion": 39,
   "version": 7,
   "editable": true,
@@ -64,7 +64,7 @@
         "name": "bot",
         "label": "bot",
         "type": "custom",
-        "query": "pdxgap,hlgap,astergap,multigap",
+        "query": "pdxgap,reyagap,nadogap,edgexgap,extendedgap,hlgap,astergap",
         "current": {
           "text": "pdxgap",
           "value": "pdxgap"
@@ -76,6 +76,26 @@
             "selected": true
           },
           {
+            "text": "reyagap",
+            "value": "reyagap",
+            "selected": false
+          },
+          {
+            "text": "nadogap",
+            "value": "nadogap",
+            "selected": false
+          },
+          {
+            "text": "edgexgap",
+            "value": "edgexgap",
+            "selected": false
+          },
+          {
+            "text": "extendedgap",
+            "value": "extendedgap",
+            "selected": false
+          },
+          {
             "text": "hlgap",
             "value": "hlgap",
             "selected": false
@@ -83,11 +103,6 @@
           {
             "text": "astergap",
             "value": "astergap",
-            "selected": false
-          },
-          {
-            "text": "multigap",
-            "value": "multigap",
             "selected": false
           }
         ],
@@ -1215,7 +1230,7 @@
     {
       "id": 919,
       "type": "row",
-      "title": "ここから下は価格差 bot だけの数字 (4 つの比較・ポジションと履歴・注文・指値までの距離・条件別の比較)",
+      "title": "ここから下は価格差 bot だけの数字 (7 つの比較・ポジションと履歴・注文・指値までの距離・条件別の比較)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1228,12 +1243,12 @@
     {
       "id": 10,
       "type": "table",
-      "title": "4 つの比較 · 元本は各 bot 合計 1,000 USD（名前を押して切替）",
+      "title": "7 つの比較 · 元本は各 bot 合計 1,000 USD（名前を押して切替）",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "pdxgap、hlgap、astergap は ±5% の主口座。multigap は指値と成行の合算で、全取引所合計の比較元本は 1,000 USD。注文上限とは別です。評価を保留している間は資産・累計・DD が「—」になります。",
+      "description": "取引所ごとに 1 つの bot。指値の距離は pdxgap・hlgap・astergap が ±5%、reyagap が ±0.5%、nadogap が ±0.75%、edgexgap と extendedgap が ±1% です。評価を保留している間は資産・累計・DD が「—」になります。",
       "gridPos": {
         "x": 0,
         "y": 20,
@@ -1248,7 +1263,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_errors_1h{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (tbf_bot_errors_1h{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1260,7 +1275,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1272,7 +1287,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1284,7 +1299,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_return_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (tbf_bot_return_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1296,7 +1311,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} > 0))",
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} > 0))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1308,7 +1323,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} > 0))",
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} > 0))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1320,7 +1335,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max by (bot) (tbf_bot_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "-max by (bot) (tbf_bot_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1332,7 +1347,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max by (bot) (gap_paper_max_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "-max by (bot) (gap_paper_max_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1344,7 +1359,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (gap_paper_orders{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (gap_paper_orders{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1356,7 +1371,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (gap_paper_closed{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (gap_paper_closed{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1368,7 +1383,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (gap_paper_realized_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"})",
+          "expr": "max by (bot) (gap_paper_realized_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1448,9 +1463,21 @@
                         "text": "hlgap (Hyperliquid)",
                         "index": 2
                       },
-                      "multigap": {
-                        "text": "multigap (複数市場)",
+                      "reyagap": {
+                        "text": "reyagap (Reya)",
                         "index": 3
+                      },
+                      "nadogap": {
+                        "text": "nadogap (Nado)",
+                        "index": 4
+                      },
+                      "edgexgap": {
+                        "text": "edgexgap (edgeX)",
+                        "index": 5
+                      },
+                      "extendedgap": {
+                        "text": "extendedgap (Extended)",
+                        "index": 6
                       }
                     }
                   }
@@ -1853,8 +1880,8 @@
     {
       "id": 75,
       "type": "table",
-      "title": "保有中のポジション · 4 つの bot（残りの乖離と両脚の数量。マイナスは売り）",
-      "description": "各 bot の保有を銘柄ごとに表示します。数量は買いが正、売りが負です。multigap の経路は注文方法・入口 → ヘッジ先の順です。ほかの 3 つは指値で入り Binance でヘッジします。multigap の現在価格と含み損益は決済側の最良気配で計算し、マークは使いません。板の乖離はヘッジ先を基準とし、手仕舞いの設定幅は初期値 0.05%。古い価格は「—」です。気配数量が足りない場合は決済できません。",
+      "title": "保有中のポジション · 7 つの bot（残りの乖離と両脚の数量。マイナスは売り）",
+      "description": "各 bot の保有を銘柄ごとに表示します。数量は買いが正、売りが負です。ヘッジ先は Hyperliquid (hlgap と astergap だけ Binance) です。残りの乖離はヘッジ先を基準とします。古い価格は「—」です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1867,7 +1894,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\",venue=~\"paradex|hyperliquid|aster\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\",leg=\"entry\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} != 0)",
+          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",venue=~\"paradex|hyperliquid|aster\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",leg=\"entry\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1879,7 +1906,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\",venue=\"binance\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\",leg=\"hedge\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} != 0)",
+          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",venue=\"binance\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",leg=\"hedge\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1891,7 +1918,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"} != 0)",
+          "expr": "count by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1903,7 +1930,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market, entry, route) (label_replace(tbf_bot_position_opened_timestamp_seconds{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\")) * 1000",
+          "expr": "max by (bot, market, entry) (label_replace(tbf_bot_position_opened_timestamp_seconds{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\")) * 1000",
           "format": "table",
           "instant": true,
           "range": false
@@ -1915,7 +1942,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (label_replace(tbf_bot_position_price{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
+          "expr": "max by (bot, market) (label_replace(tbf_bot_position_price{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1927,7 +1954,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (label_replace(tbf_bot_position_unrealized_usd{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
+          "expr": "max by (bot, market) (label_replace(tbf_bot_position_unrealized_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1939,7 +1966,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\",basis=\"mark\"})",
+          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",basis=\"mark\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1951,7 +1978,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|hlgap|astergap|multigap\",basis=\"book\"})",
+          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",basis=\"book\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1971,16 +1998,15 @@
             "indexByName": {
               "bot": 0,
               "market": 1,
-              "route": 2,
-              "Value #D": 3,
-              "entry": 4,
-              "Value #E": 5,
-              "Value #F": 6,
-              "Value #G": 7,
-              "Value #H": 8,
-              "Value #C": 9,
-              "Value #A": 10,
-              "Value #B": 11
+              "Value #D": 2,
+              "entry": 3,
+              "Value #E": 4,
+              "Value #F": 5,
+              "Value #G": 6,
+              "Value #H": 7,
+              "Value #C": 8,
+              "Value #A": 9,
+              "Value #B": 10
             },
             "renameByName": {
               "market": "銘柄",
@@ -1992,8 +2018,7 @@
               "Value #E": "いまの価格",
               "Value #F": "含み損益",
               "Value #G": "残り (マーク)",
-              "Value #H": "残り (板)",
-              "route": "注文 · 経路"
+              "Value #H": "残り (板)"
             }
           }
         }
@@ -2031,9 +2056,21 @@
                         "text": "hlgap",
                         "index": 2
                       },
-                      "multigap": {
-                        "text": "multigap",
+                      "reyagap": {
+                        "text": "reyagap",
                         "index": 3
+                      },
+                      "nadogap": {
+                        "text": "nadogap",
+                        "index": 4
+                      },
+                      "edgexgap": {
+                        "text": "edgexgap",
+                        "index": 5
+                      },
+                      "extendedgap": {
+                        "text": "extendedgap",
+                        "index": 6
                       }
                     }
                   }
@@ -2321,18 +2358,6 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "注文 · 経路"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 204
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
               "options": "銘柄"
             },
             "properties": [
@@ -2372,7 +2397,7 @@
       "id": 67,
       "type": "stat",
       "title": "稼働と注文 · 主口座",
-      "description": "保有は両脚で 1 銘柄。決済件数には集計除外分を含みます。エラーは直近 1 時間の件数です。 multigap の価格有効は複数市場で新しい板がある銘柄数、エラーは配信の再接続警告です。",
+      "description": "保有は両脚で 1 銘柄。決済件数には集計除外分を含みます。エラーは直近 1 時間の件数です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2507,7 +2532,7 @@
       "id": 68,
       "type": "stat",
       "title": "損益 · 主口座 (USD)",
-      "description": "計上済みの手数料を反映します。multigap は funding を含まず、未決済分は決済側の最良気配で評価し、出口の手数料と滑りは決済時に反映します。",
+      "description": "計上済みの手数料と推定の資金調達を含みます。未決済分に、これからの決済の手数料と滑りは入れていません。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2580,7 +2605,7 @@
       "id": 66,
       "type": "stat",
       "title": "損益の集計状況",
-      "description": "評価外の保有は、資産・リターン・DD に入れていない保有の件数。再起動や配信切れをまたいだ、ヘッジに失敗したなどで決済後も純損益に入れないものと、上場廃止で値段が付かないもの。評価可能が「不明」のときは、それ以外の保有の値段が一時的に揃っていない。除外決済は、純損益に含めなかった決済の累積件数。 multigap は片側撤退も集計します。評価できない保有があれば口座全体の評価を保留します。",
+      "description": "評価外の保有は、資産・リターン・DD に入れていない保有の件数。再起動や配信切れをまたいだ、ヘッジに失敗したなどで決済後も純損益に入れないものと、上場廃止で値段が付かないもの。評価可能が「不明」のときは、それ以外の保有の値段が一時的に揃っていない。除外決済は、純損益に含めなかった決済の累積件数。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -2686,7 +2711,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "直近 30 件。価格は入口取引所のもの。損益はヘッジと手数料を含み、% は入口金額に対する割合です。multigap は funding を含まず、注文方法と経路を表示します。片側撤退も損益に含みます。",
+      "description": "直近 30 件。価格は入口取引所のもの。損益はヘッジ・手数料・資金調達を含み、% は入口金額に対する割合です。",
       "gridPos": {
         "x": 0,
         "y": 39,
@@ -2725,14 +2750,13 @@
             },
             "indexByName": {
               "instrument": 0,
-              "route": 1,
-              "opened_ms": 2,
-              "entry": 3,
-              "Value": 4,
-              "exit": 5,
-              "pnl": 6,
-              "ret": 7,
-              "excluded": 8
+              "opened_ms": 1,
+              "entry": 2,
+              "Value": 3,
+              "exit": 4,
+              "pnl": 5,
+              "ret": 6,
+              "excluded": 7
             },
             "renameByName": {
               "instrument": "銘柄",
@@ -2742,8 +2766,7 @@
               "exit": "exit 価格",
               "pnl": "損益",
               "ret": "損益 %",
-              "excluded": "集計",
-              "route": "注文 · 経路"
+              "excluded": "集計"
             }
           }
         },
@@ -2980,18 +3003,6 @@
               {
                 "id": "custom.width",
                 "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "注文 · 経路"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 210
               }
             ]
           },
@@ -3372,8 +3383,8 @@
     {
       "id": 71,
       "type": "timeseries",
-      "title": "累計実現損益 (USD) · 乖離率別 / 注文方法別",
-      "description": "multigap は指値と成行を分けて表示します。ほかは ±5% の主口座を表示し、Aster は ±5.5% と ±6% の試算を併記します。",
+      "title": "累計実現損益 (USD) · 乖離率別 / 種類別",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3390,7 +3401,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_realized_usdt\",mode=\"paper\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\",bot!=\"multigap\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "{__name__=\"${bot}_realized_usdt\",mode=\"paper\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3401,8 +3412,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "multigap_method_net{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "{{method}}",
+          "expr": "{__name__=\"${bot}_class_realized_usdt\",mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "{{class}}",
           "refId": "B",
           "instant": false,
           "range": true
@@ -3474,8 +3485,8 @@
     {
       "id": 72,
       "type": "timeseries",
-      "title": "累計決済件数 · 乖離率別 / 注文方法別",
-      "description": "multigap は指値と成行を分けて表示します。ほかは ±5% の主口座を表示し、Aster は ±5.5% と ±6% の試算を併記します。",
+      "title": "累計決済件数 · 乖離率別 / 種類別",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3492,7 +3503,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_closed\",mode=\"paper\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\",bot!=\"multigap\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "{__name__=\"${bot}_closed\",mode=\"paper\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3503,8 +3514,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "multigap_method_closed{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "{{method}}",
+          "expr": "{__name__=\"${bot}_class_closed\",mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "{{class}}",
           "refId": "B",
           "instant": false,
           "range": true
@@ -3576,8 +3587,8 @@
     {
       "id": 73,
       "type": "timeseries",
-      "title": "除外 / 片側撤退 · 乖離率別 / 注文方法別",
-      "description": "multigap は指値と成行を分けて表示します。ほかは ±5% の主口座を表示し、Aster は ±5.5% と ±6% の試算を併記します。 multigap はヘッジできず入口で撤退した件数、ほかは集計除外件数です。",
+      "title": "除外 · 乖離率別 / 種類別",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3594,7 +3605,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_excluded\",mode=\"paper\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\",bot!=\"multigap\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "{__name__=\"${bot}_excluded\",mode=\"paper\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3605,8 +3616,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "multigap_method_flatten{mode=\"paper\",bot=\"$bot\"}",
-          "legendFormat": "{{method}}",
+          "expr": "{__name__=\"${bot}_class_excluded\",mode=\"paper\",bot=\"$bot\"}",
+          "legendFormat": "{{class}}",
           "refId": "B",
           "instant": false,
           "range": true

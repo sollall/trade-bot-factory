@@ -1,0 +1,24 @@
+# Extended の離した指値 + Hyperliquid のヘッジ (extendedgap) の設定。使い方は docs/dexgap.md
+# "paper" = 公開データで仮想売買 (鍵不要)。"live" はまだ作っていないので、書くと起動を断る
+mode = "paper"
+hedge = "hyperliquid"
+# Hyperliquid の板の仲値からの距離。multigap で Extended に使っていた幅 (成績で選んだ値ではない)
+gap_pct = 0.01
+# 片側の指値の額の上限と、閉じていない持ち高の合計の上限 (USD)。pdxgap と同じ
+order_usd = 1000
+max_open_usd = 30000
+# 出口の指値が板を跨ぐときは、跨がない所まで有利な側に寄せて置く
+exit_inside = true
+# 標準の perp のほかに使う Hyperliquid の市場。xyz = 株・商品・指数・為替 (別の運営者。docs/dexgap.md)。[] なら標準だけ
+hl_dexes = ["xyz"]
+# XTEN は Hyperliquid の板が薄く、1,000 USD のヘッジに片道約 0.4% かかるので外す (2027-01-02 オーナーの決定)
+exclude = ["XTEN"]
+# 空なら上の市場に対応がある全部。絞るなら ["BTC", "ETH"] のように
+markets = []
+
+# Extended の手数料は multigap から引き継いだ仮定値。Hyperliquid は標準の perp のいちばん下の段で、xyz の手数料はこの値と
+# 銘柄ごとの倍率から計算する (ほとんど 0.009%、金と MSTR などは 0.09%)
+[fees]
+maker = 0.00000
+taker = 0.00025
+hl_taker = 0.00045

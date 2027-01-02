@@ -1,0 +1,19 @@
+# Nado の離した指値 + Hyperliquid のヘッジ (nadogap) の設定。使い方は docs/dexgap.md
+# "paper" = 公開データで仮想売買 (鍵不要)。"live" はまだ作っていないので、書くと起動を断る
+mode = "paper"
+hedge = "hyperliquid"
+# Hyperliquid の板の仲値からの距離。multigap で Nado に使っていた幅 (成績で選んだ値ではない)
+gap_pct = 0.0075
+# 片側の指値の額の上限と、閉じていない持ち高の合計の上限 (USD)。pdxgap と同じ
+order_usd = 1000
+max_open_usd = 30000
+# 出口の指値が板を跨ぐときは、跨がない所まで有利な側に寄せて置く
+exit_inside = true
+# 空なら Hyperliquid の標準の perp に対応がある全部。絞るなら ["BTC", "ETH"] のように
+markets = []
+
+# Nado の手数料は multigap から引き継いだ仮定値。Hyperliquid は標準の perp のいちばん下の段
+[fees]
+maker = 0.00010
+taker = 0.00035
+hl_taker = 0.00045

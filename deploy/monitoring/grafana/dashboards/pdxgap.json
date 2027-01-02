@@ -1690,7 +1690,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "pdxgap_position{venue=\"binance\"}",
+          "expr": "pdxgap_position{venue=\"hyperliquid\"}",
           "legendFormat": "",
           "refId": "B",
           "instant": true,
@@ -1738,7 +1738,7 @@
             "renameByName": {
               "market": "銘柄",
               "Value #A": "Paradex (枚)",
-              "Value #B": "Binance (枚)",
+              "Value #B": "Hyperliquid (枚)",
               "Value #C": "未実現 (USD)",
               "Value #D": "経過"
             }

@@ -4,7 +4,8 @@
 REST (直列。Binance fapi は 1 秒 1 回以下、Paradex は 0.4 秒以上あける。429 / 5xx は少し待って取り直す):
   Paradex  GET /v1/markets?asset_kind=PERP (刻み・最小注文額・price_bands_width・trading_mode)
            GET /v1/markets/summary?market=ALL (マーク価格。起動のときだけ。あとは WebSocket)
-  Binance  GET /fapi/v1/exchangeInfo (数量の刻み)、GET /fapi/v1/premiumIndex (mark と資金調達。60 秒ごと)
+  Binance  GET /fapi/v1/exchangeInfo (比較用の銘柄の対応。起動のときだけ)
+  Hyperliquid は tbf/pdxgap/hyperliquid.py
 
 WebSocket:
   Paradex  wss://ws.api.prod.paradex.trade/v1?sbeSchemaId=1&sbeSchemaVersion=3 (データは SBE バイナリ)。
@@ -74,6 +75,7 @@ class Rest:
         self.http = http or UrllibHttp(timeout=20)
         self.pdx = Pacer(0.4)
         self.bn = Pacer(1.0)
+        self.hl = Pacer(1.0)
 
     async def _get(self, pacer: Pacer, url: str):
         status, text = await pacer.run(lambda: request_retrying(self.http, "GET", url, {"accept": "application/json"}))
@@ -90,8 +92,6 @@ class Rest:
     async def bn_exchange_info(self) -> list[dict]:
         return (await self._get(self.bn, BN_REST + "exchangeInfo"))["symbols"]
 
-    async def bn_premium(self) -> list[dict]:
-        return await self._get(self.bn, BN_REST + "premiumIndex")
 
 
 @dataclass

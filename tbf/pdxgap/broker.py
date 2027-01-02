@@ -25,6 +25,7 @@ PaperBroker は、公開データ (Paradex の約定と RPI なしの板、Binan
 - ヘッジは at + hedge_latency_ms の時点までに受け取った Binance の反対側の最良気配。表示数量 (同じ気配で先に使った分を引く) まではその値段、
   超えた分はその後 1 秒間の Binance の約定の最悪値で評価して印 (over)。その間に約定が無ければ値段不明の印 (unknown。
   記録のため最良気配の値段で数え、戦略はその取得を損益の通算から外す)。気配が無いか 5 秒より古ければ失敗 (戦略が取り直す)。
+- hedge = "hyperliquid" のヘッジは、上の代わりに、その時点の板 (片側 5 段) を順に食う。足りない分は失敗として 1 秒後に取り直す。
 - take は at + order_latency_ms の RPI なしの板を、マーク価格 ± price_bands_width の内側だけ食う (taker)。
 """
 
@@ -35,10 +36,11 @@ from typing import Callable, Protocol
 
 from tbf.pdxgap.book import floor_to
 from tbf.pdxgap.config import LIVE, SAME_PRICE, Config
-from tbf.pdxgap.market import BUY, SELL, Counters, MarketData, MarketInfo, Scheduler
+from tbf.pdxgap.market import BUY, SELL, Counters, MarketData, MarketInfo, Quote, Scheduler
 
 QUOTE_MAX_AGE_MS = 5000
 CLOSED_KEEP_MS = 60_000     # 取り消したあとも、遅れて届く約定のために指値を覚えておく時間
+HL_MIN_USD = 10.0           # Hyperliquid の最小の注文額
 OVER_WINDOW_MS = 1000       # 表示超えの分を評価する Binance の約定の窓
 OVER_SETTLE_MS = 3000       # その窓の約定が届くのを待つ時間
 
@@ -272,11 +274,17 @@ class PaperBroker:
         T = at + self.cfg.paper.hedge_latency_ms
         self.sched.at(T, self._apply_hedge, T, info, side, qty)
 
+    def _hedge_fee(self, info: MarketInfo) -> float:
+        return self.cfg.hedge_taker if info.hedge_fee is None else info.hedge_fee
+
     def _apply_hedge(self, T: int, info: MarketInfo, side: int, qty: float) -> None:
         q = self.md.bn_quote_at(info.bn, T)
         if q is None or T - q.t > QUOTE_MAX_AGE_MS:
             self.counters.add("hedge_no_quote")
             self._on_hedge(HedgeFill(info.pdx, side, qty, 0.0, 0.0, T, ok=False, reason="no_quote"))
+            return
+        if q.levels is not None:
+            self._hedge_book(T, info, side, qty, q)
             return
         px, disp = (q.ask, q.ask_qty) if side == BUY else (q.bid, q.bid_qty)
         ver, used = self._used.get((info.bn, side), (-1, 0.0))
@@ -287,19 +295,46 @@ class PaperBroker:
         self._used[(info.bn, side)] = (q.version, used + qty)
         self.counters.add("hedges")
         if take > 0:
-            self._on_hedge(HedgeFill(info.pdx, side, take, px, self.cfg.fees.bn_taker, T))
+            self._on_hedge(HedgeFill(info.pdx, side, take, px, self._hedge_fee(info), T))
         if over > 0:
             self.counters.add("hedge_over_display")
             self.sched.at(T + OVER_WINDOW_MS + OVER_SETTLE_MS, self._hedge_over, T, info, side, over, px)
+
+    def _hedge_book(self, T: int, info: MarketInfo, side: int, qty: float, q: Quote) -> None:
+        """見えている板を良い値段から順に食う (Hyperliquid)。同じ板で先に使った分は飛ばす。足りない分は失敗として返し、戦略が取り直す"""
+        ver, used = self._used.get((info.bn, side), (-1, 0.0))
+        skip, left, usd = (used if ver == q.version else 0.0), qty, 0.0
+        start = skip
+        for px, sz in q.levels[1 if side == BUY else 0]:
+            free = max(0.0, sz - skip)
+            skip = max(0.0, skip - sz)
+            take = min(left, free)
+            left -= take
+            usd += take * px
+            if left <= info.bn_step * 1e-6:
+                left = 0.0
+                break
+        got = floor_to(qty - left, info.bn_step)
+        if got > 0:
+            px = usd / (qty - left)
+            self._used[(info.bn, side)] = (q.version, start + got)
+            self.counters.add("hedges")
+            if got * px < HL_MIN_USD:
+                self.counters.add("hedge_below_min")   # 本物では断られる小ささ。数えるだけ
+            self._on_hedge(HedgeFill(info.pdx, side, got, px, self._hedge_fee(info), T))
+        rest = round(qty - got, 12)
+        if rest >= info.bn_step / 2:
+            self.counters.add("hedge_book_short")
+            self._on_hedge(HedgeFill(info.pdx, side, rest, 0.0, 0.0, T, ok=False, reason="book_short"))
 
     def _hedge_over(self, T: int, info: MarketInfo, side: int, qty: float, quote_px: float) -> None:
         w = self.md.bn_trades_between(info.bn, T, T + OVER_WINDOW_MS)
         if w:
             px = max(w) if side == BUY else min(w)
-            self._on_hedge(HedgeFill(info.pdx, side, qty, px, self.cfg.fees.bn_taker, T, over=True))
+            self._on_hedge(HedgeFill(info.pdx, side, qty, px, self._hedge_fee(info), T, over=True))
         else:
             self.counters.add("hedge_over_unknown")
-            self._on_hedge(HedgeFill(info.pdx, side, qty, quote_px, self.cfg.fees.bn_taker, T, over=True, unknown=True))
+            self._on_hedge(HedgeFill(info.pdx, side, qty, quote_px, self._hedge_fee(info), T, over=True, unknown=True))
 
 
 class LiveBroker:
@@ -313,7 +348,7 @@ class LiveBroker:
         raise NotImplementedError(LIVE_NOT_READY)
 
 
-LIVE_NOT_READY = 'mode = "live" はまだ作っていない (Paradex の注文の署名・Binance の注文・鍵の置き場所が未実装)。docs/pdxgap.md の「live にするには」'
+LIVE_NOT_READY = 'mode = "live" はまだ作っていない (Paradex の注文の署名・Hyperliquid の注文・鍵の置き場所が未実装)。docs/pdxgap.md の「live にするには」'
 
 
 def check_mode(cfg: Config) -> None:

@@ -19,6 +19,8 @@ docs/strategy-reviews/sr-20261221-paradex-gap.md の「合意仕様」(入口・
   Binance は premiumIndex の nextFundingTime が進んだら、その前に取った行の lastFundingRate と mark、そのときのヘッジの量で精算する。
   前に取った行が古い (止まっていた・取れなかった) と率が分からないので、精算の回数を数えて印を付ける (損益には入れない)。
 - ヘッジの値段が分からない (表示数量を超えた分の評価に約定が無い) 取得は、損益の通算から外して別に数える。
+- 設定の hedge = "hyperliquid" なら、上の Binance を Hyperliquid に読み替える (基準は板の仲値。資金調達は毎時)。欄の名前 bn_* は
+  「ヘッジ先」の意味でそのまま使う。このとき Binance の値段は比較の記録にだけ使う (shadow)。
 - 閉じた取得は、状態に書いてから episodes.jsonl に足す (落ちても、次の起動で足し直す。ID で二重に足さない)。
 """
 
@@ -47,6 +49,7 @@ from tbf.pdxgap.market import (
 ENTRY_BUY, ENTRY_SELL, EXIT = "entry_buy", "entry_sell", "exit"
 EXIT_AFTER_MS = 1000       # 最初の約定からこれだけ経ってから出口を置く (ヘッジが付くのを待つ)
 HEDGE_RETRY_MS = 1000
+SHADOW_MAX_AGE_MS = 5000   # 比較用の Binance の気配がこれより古ければ比べない
 GAP_REF_MAX_AGE_MS = 120_000  # 残りの乖離を出すときに使う Binance の最後の約定の古さの上限
 HISTORY_KEEP = 30          # 終わったポジションの表に出す件数
 FILLS_KEEP = 200           # 1 回の取得で残す約定の行数 (多すぎる分は数だけ)
@@ -91,6 +94,13 @@ class Episode:
     fills: list = field(default_factory=list)
     taking_until: int = 0
     n_fills: int = 0
+    hedge_cash: float = 0.0   # cash のうちヘッジの分
+    hedge_fees: float = 0.0
+    # 比較の記録 (売買と損益には使わない): 同じヘッジを同じ時刻に Binance でしていたら
+    alt_ref: float | None = None
+    alt_cash: float = 0.0
+    alt_fees: float = 0.0
+    alt_missing: int = 0      # Binance の値段が無くて比べられなかったヘッジの数
 
     def flag(self, f: str) -> None:
         if f not in self.flags:
@@ -115,26 +125,36 @@ class Totals:
     orphan_fill_usd: float = 0.0
     gaps: int = 0                # 約定のチャンネルの欠損区間の数
     gap_sec: float = 0.0
+    # 上のうち、標準の perp でない銘柄 (株・商品など。名前が "xyz:GOLD" の形) の分
+    other_episodes: int = 0
+    other_pnl: float = 0.0
+    other_excluded: int = 0
 
 
 class Engine:
     maker_venue = "paradex"
+    maker_label = "Paradex"
+    bot = "pdxgap"          # Grafana での名前
+    paper_account = True    # 比較用の仮想口座をここで持つ (astergap・hlgap は自分で付ける)
 
     def __init__(
         self, cfg: Config, md: MarketData, broker: Broker, sched: Scheduler,
         on_change: Callable[[], None] = lambda: None, on_episode: Callable[[dict], None] = lambda r: None,
         on_fill_log: Callable[[dict], None] = lambda r: None, log: Callable[[str], None] = lambda s: None,
         on_gap: Callable[[dict], None] = lambda r: None, written_ids: set[str] | None = None,
+        shadow: MarketData | None = None,
     ) -> None:
         self.cfg, self.md, self.broker, self.sched = cfg, md, broker, sched
         self.on_change, self.on_episode, self.on_fill_log, self.log, self.on_gap = on_change, on_episode, on_fill_log, log, on_gap
+        self.shadow = shadow                            # 比較に使う Binance の値段 (hedge = "hyperliquid" のとき)
+        self.shadow_infos: dict[str, MarketInfo] = {}
         self.markets: dict[str, MarketInfo] = {}
         self.excluded: dict[str, str] = {}       # 銘柄 -> 外した理由
         self.episodes: dict[str, Episode] = {}
         self.placed: dict[tuple[str, str], tuple[int, float, float]] = {}   # (銘柄, 役目) -> (向き, 値段, 数量) 置いているもの
         self.totals = Totals()
         self.gone: set[str] = set()
-        self.account = PaperAccount(sched.now) if self.maker_venue == "paradex" and cfg.mode == "paper" else None
+        self.account = PaperAccount(sched.now) if self.paper_account and cfg.mode == "paper" else None
         self.counters = Counters()
         self.history: deque[dict] = deque(maxlen=HISTORY_KEEP)  # 最近閉じた取得 (表示用。起動時に episodes.jsonl から読む)
         self.outbox: list[dict] = []            # 閉じたが episodes.jsonl にまだ足していない取得
@@ -302,6 +322,14 @@ class Engine:
             return
         side = SELL if ep.pdx_pos > 0 else BUY
         px = ceil_to(ref, info.tick) if side == SELL else floor_to(ref, info.tick)
+        book = self.md.book(info.pdx)
+        if self.cfg.exit_inside and book.ok:
+            bid, ask = book.best_bid(), book.best_ask()
+            if side == SELL and bid is not None and bid >= px:
+                px = floor_to(bid, info.tick) + info.tick
+            elif side == BUY and ask is not None and ask <= px:
+                px = ceil_to(ask, info.tick) - info.tick
+            px = round(px, 12)
         qty = floor_to(abs(ep.pdx_pos), info.size_step)
         if qty <= 0:
             return
@@ -320,6 +348,9 @@ class Engine:
         )
         if ep.last_pidx is None:
             ep.flag("pdx_funding_unknown_at_entry")
+        alt = self.shadow_infos.get(f.market)
+        if self.shadow is not None and alt is not None:
+            ep.alt_ref = self.shadow.ref_price(alt, self.sched.now, self.cfg.max_ref_age_sec * 1000)
         self._seed_bn_funding(ep, info)
         self.episodes[f.market] = ep
         self._cancel_entries(f.market, f.t)
@@ -418,20 +449,39 @@ class Engine:
         ep.bn_pos = round(ep.bn_pos + h.side * h.qty, 12)
         ep.cash -= h.side * h.qty * h.px
         ep.fees += h.qty * h.px * h.fee_rate
+        ep.hedge_cash -= h.side * h.qty * h.px
+        ep.hedge_fees += h.qty * h.px * h.fee_rate
         if h.over:
             ep.hedge_over_qty += h.qty
             ep.flag("hedge_over_display")
         if h.unknown:
             ep.hedge_unknown_qty += h.qty
             ep.flag("hedge_price_unknown")
-        row = {"t": h.t, "venue": "binance", "role": "hedge", "side": side_name(h.side), "qty": h.qty, "px": h.px,
+        row = {"t": h.t, "venue": self.cfg.hedge, "role": "hedge", "side": side_name(h.side), "qty": h.qty, "px": h.px,
                "fee_rate": h.fee_rate, "over": h.over, "unknown": h.unknown}
+        if self.shadow is not None:
+            row["alt_px"] = self._shadow_hedge(ep, h)
         if len(ep.fills) < FILLS_KEEP:
             ep.fills.append(row)
         self.on_fill_log({"episode": ep.id, "market": h.market, **row})
         self._rehedge(h.market, self.sched.now)
         self._maybe_done(h.market)
         self._commit()
+
+    def _shadow_hedge(self, ep: Episode, h: HedgeFill) -> float | None:
+        """同じ量・同じ時刻に Binance の最良気配でヘッジしていたら、を記録する。戻り値: その値段 (ヘッジ先の単位)"""
+        info, alt = self.markets[h.market], self.shadow_infos.get(h.market)
+        try:
+            q = self.shadow.bn_quote_at(alt.bn, h.t) if alt else None
+        except (KeyError, TypeError, ValueError, AttributeError):   # 比較用の壊れた気配で売買を止めない
+            q = None
+        if q is None or h.t - q.t > SHADOW_MAX_AGE_MS:
+            ep.alt_missing += 1
+            return None
+        px = (q.ask if h.side == BUY else q.bid) * alt.ratio / info.ratio
+        ep.alt_cash -= h.side * h.qty * px
+        ep.alt_fees += h.qty * px * self.cfg.fees.bn_taker
+        return px
 
     def on_reject(self, m: str, role: str, why: str) -> None:
         # post-only で断られた: 置いていないことにして次の格子を待つ
@@ -452,10 +502,14 @@ class Engine:
         t.fees += ep.fees
         t.funding += ep.funding_pdx + ep.funding_bn
         t.entry_usd += ep.entry_usd
+        other = ":" in m
+        t.other_episodes += other
         if rec["pnl_excluded"]:
             t.excluded_unknown += 1
+            t.other_excluded += other
         else:
             t.pnl += rec["pnl"]
+            t.other_pnl += rec["pnl"] if other else 0.0
             t.wins += 1 if rec["pnl"] > 0 else 0
         self.outbox.append(rec)
         self.log(
@@ -484,6 +538,9 @@ class Engine:
         d["pnl"] = ep.pnl()
         d["pnl_excluded"] = ep.hedge_unknown_qty > 0
         d["closed_at"] = closed_at
+        d["hedge_venue"] = self.cfg.hedge
+        # プラスなら Binance でヘッジした方が良かった (USD。手数料込み、資金調達は両方とも含めない)
+        d["alt_diff"] = (ep.alt_cash - ep.alt_fees) - (ep.hedge_cash - ep.hedge_fees) if self.shadow is not None and not ep.alt_missing else None
         d["hold_sec"] = ((closed_at or self.sched.now) - ep.t1) / 1000
         return d
 
@@ -594,6 +651,18 @@ class Engine:
     def on_bn_quote_raw(self, sym: str, t: int, raw: str) -> None:
         self.advance(t)
         self.md.set_bn_quote_raw(sym, t, raw)
+
+    def on_hedge_book(self, sym: str, t: int, bids: list, asks: list) -> None:
+        self.advance(t)
+        self.md.set_hedge_book(sym, t, bids, asks)
+
+    def on_shadow_quote_raw(self, sym: str, t: int, raw: str) -> None:
+        self.advance(t)
+        self.shadow.set_bn_quote_raw(sym, t, raw)
+
+    def on_shadow_trade(self, sym: str, t: int, t_trade: int, px: float) -> None:
+        self.advance(t)
+        self.shadow.add_bn_trade(sym, t, t_trade, px)
 
     def on_bn_trade(self, sym: str, t: int, t_trade: int, px: float) -> None:
         self.advance(t)
@@ -709,10 +778,14 @@ class Engine:
             "totals": asdict(self.totals),
             "outbox": list(self.outbox),
             "seq": self._seq,
+            "hedge": self.cfg.hedge,
             **({"paper_account": self.account.snapshot()} if self.account else {}),
         }
 
     def restore(self, data: dict) -> None:
+        was = data.get("hedge", "binance")
+        if data and was != self.cfg.hedge:
+            raise SystemExit(f"この状態は {was} でヘッジしたもの。{self.cfg.hedge} では続けられない (--state で別の場所にする)")
         self.totals = Totals(**data.get("totals", {}))
         if self.account:
             self.account = PaperAccount(self.sched.now, data.get("paper_account"))

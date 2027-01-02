@@ -107,6 +107,7 @@ class DepthBroker(PaperBroker):
 
 class AsterEngine(Engine):
     maker_venue = "aster"
+    paper_account = False
 
     def __init__(self, cfg, rules, now, **hooks):
         if cfg.mode != "paper" or cfg.after_max_hold != "keep":

@@ -63,9 +63,15 @@ groups:
   - name: pdxgap
     rules:
       - alert: PdxgapFeedStale
-        # 動いているのに、Paradex か Binance の WebSocket から 5 分何も来ていない (つなぎ直しが続いている。journalctl -u pdxgap)。
+        # 動いているのに、Paradex か Hyperliquid の WebSocket から 5 分何も来ていない (つなぎ直しが続いている。journalctl -u pdxgap)。
         # 止まっていれば ServiceDown が出る。10 分つなぎ直せなければ自分で止まって起こし直される
         expr: (time() - pdxgap_feed_last_message_timestamp_seconds) > 300
         for: 2m
         annotations:
           summary: "pdxgap の {{ $labels.feed }} から 5 分以上何も受け取っていません"
+      - alert: DexgapFeedStale
+        # 取引所ごとの価格差 bot (docs/dexgap.md)。見方は上と同じ
+        expr: (time() - {__name__=~"(reya|nado|edgex|extended)gap_feed_last_message_timestamp_seconds"}) > 300
+        for: 2m
+        annotations:
+          summary: "{{ $labels.job }} の {{ $labels.feed }} から 5 分以上何も受け取っていません"

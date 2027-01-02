@@ -1,0 +1,34 @@
+# Extended の離した指値 + Hyperliquid のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/dexgap.md
+# tbf-metrics-port: 8808
+# tbf-precheck: -m tbf.dexgap extended config --config /opt/trade-bot-factory/extendedgap.toml
+[Unit]
+Description=trade-bot-factory extendedgap (Extended gap limit orders + Hyperliquid hedge, paper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tradebot
+Group=tradebot
+WorkingDirectory=/opt/trade-bot-factory
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap extended run --config /opt/trade-bot-factory/extendedgap.toml --state /var/lib/trade-bot-extendedgap/state.json --metrics-port 8808
+Restart=always
+RestartSec=30
+TimeoutStopSec=30
+StateDirectory=trade-bot-extendedgap
+StateDirectoryMode=0700
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

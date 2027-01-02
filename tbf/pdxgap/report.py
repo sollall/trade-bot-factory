@@ -46,6 +46,9 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
             by: dict[str, list[float]] = {}
             for e in counted:
                 by.setdefault(e["market"], []).append(e["pnl"])
+            other = [e["pnl"] for e in counted if ":" in e["market"]]
+            if other:
+                lines.append(f"  コイン {sum(pnl) - sum(other):+,.2f} ({len(pnl) - len(other)} 件) / 株・商品など {sum(other):+,.2f} ({len(other)} 件)")
             top = sorted(by.items(), key=lambda kv: -sum(kv[1]))
             lines.append("  銘柄別 (損益の大きい順): " + ", ".join(f"{m} {sum(v):+,.2f} ({len(v)} 件)" for m, v in top[:10]))
             if len(top) > 3:
@@ -64,16 +67,22 @@ def build_report(store: StateStore, hours: float = 0.0, now: float | None = None
                 flags[f] = flags.get(f, 0) + 1
         if flags:
             lines.append("  印: " + ", ".join(f"{k} {v} 件" for k, v in sorted(flags.items())))
+        alt = [e["alt_diff"] for e in counted if e.get("alt_diff") is not None]
+        if alt:
+            lines.append(
+                f"  同じヘッジを Binance でしていたら: 合計 {sum(alt):+,.2f} USD の差 (プラスなら Binance の方が良かった。資金調達は含めない)、"
+                f"比べられた {len(alt)} / {len(counted)} 件"
+            )
         unk = sum(e.get("bn_funding_unknown", 0) for e in eps)
         if unk:
-            lines.append(f"  Binance の資金調達で率が分からなかった精算: {unk} 回 (損益に入れていない)")
+            lines.append(f"  ヘッジ先の資金調達で率が分からなかった精算: {unk} 回 (損益に入れていない)")
     open_eps = state.get("episodes", {})
     lines.append(f"閉じていない取得: {len(open_eps)} 件")
     for m, e in sorted(open_eps.items()):
         age = (now * 1000 - e["t1"]) / 3_600_000
         side = e["side"] if isinstance(e["side"], str) else ("buy" if e["side"] > 0 else "sell")
         lines.append(
-            f"  {m}: {side} 残り {e['pdx_pos']:g} (Binance {e['bn_pos']:g})、{age:,.1f} 時間、確定分の現金 {e['cash'] - e['fees']:+,.2f}、"
+            f"  {m}: {side} 残り {e['pdx_pos']:g} (ヘッジ {e['bn_pos']:g})、{age:,.1f} 時間、確定分の現金 {e['cash'] - e['fees']:+,.2f}、"
             f"印 {', '.join(e.get('flags', [])) or 'なし'}"
         )
     t = state.get("totals")
