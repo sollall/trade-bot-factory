@@ -1,5 +1,5 @@
 """
-設定 (pdxgap.toml) の読み込み。通信はしない (`config` でも使う)。
+設定 (gap-paradex.toml) の読み込み。通信はしない (`config` でも使う)。
 
 合意仕様 (docs/strategy-reviews/sr-20261221-paradex-gap.md の「合意仕様」) の入口・出口・費用の数字が既定値。
 """
@@ -40,7 +40,7 @@ class PaperParams:
 @dataclass(frozen=True)
 class Config:
     mode: str = PAPER
-    # ヘッジ先と基準の値段。pdxgap は hyperliquid だけ (load_config)。binance は、この型を共用する astergap・hlgap のために残す
+    # ヘッジ先と基準の値段。gap-paradex は hyperliquid だけ (load_config)。binance は、この型を共用する gap-aster・gap-hyperliquid のために残す
     hedge: str = BINANCE
     # Binance の最後の約定値からの距離 (買いは下、売りは上)
     gap_pct: float = 0.05
@@ -74,7 +74,7 @@ class Config:
     # 残りを記録する時点 (最初の約定からの分)
     remain_checkpoints_min: tuple[float, ...] = (15.0, 60.0, 1440.0)
     # 出口の指値が板を跨ぐとき (指値側の値段が基準より有利なまま動かないとき)、跨がない所まで有利な側に寄せて置く。
-    # false なら断られて次の格子を待つ (合意仕様。pdxgap はこちら)
+    # false なら断られて次の格子を待つ (合意仕様。gap-paradex はこちら)
     exit_inside: bool = False
     # 名前は同じでも値段の比がこれ以上ずれる組は別物として外す (例: Paradex の BB と Binance の BBUSDT)
     ratio_bad: float = 0.10
@@ -140,18 +140,18 @@ def from_dict(raw: dict) -> Config:
     for k in ("remain_checkpoints_min", "exclude", "markets", "hl_dexes"):
         if k in raw:
             raw[k] = tuple(raw[k])
-    cfg = replace(_build(Config, raw, "pdxgap.toml"), fees=fees, paper=paper)
+    cfg = replace(_build(Config, raw, "gap-paradex.toml"), fees=fees, paper=paper)
     cfg.validate()
     return cfg
 
 
 def load_config(path: str | Path) -> Config:
-    """pdxgap の設定。ヘッジ先は Hyperliquid だけ (日本の居住者は Binance を使えないので、live にできない)"""
+    """gap-paradex の設定。ヘッジ先は Hyperliquid だけ (日本の居住者は Binance を使えないので、live にできない)"""
     cfg = from_dict({"hedge": HYPERLIQUID, **tomllib.loads(Path(path).read_text())})
     if cfg.hedge != HYPERLIQUID:
-        raise ValueError('pdxgap の hedge は "hyperliquid" だけ')
+        raise ValueError('gap-paradex の hedge は "hyperliquid" だけ')
     if cfg.hl_dexes:
-        raise ValueError("pdxgap は標準の perp だけ (hl_dexes は使えない)")
+        raise ValueError("gap-paradex は標準の perp だけ (hl_dexes は使えない)")
     if cfg.requote != GRID or cfg.compare or cfg.usual_hours:
-        raise ValueError("pdxgap では requote・compare・usual_hours は使えない")
+        raise ValueError("gap-paradex では requote・compare・usual_hours は使えない")
     return cfg

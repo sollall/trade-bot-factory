@@ -179,7 +179,7 @@ def test_metrics_mark_which_leg_is_which():
 
 
 def test_pdxgap_hedges_only_on_hyperliquid(tmp_path):
-    c = load_config(ROOT / "pdxgap.toml")
+    c = load_config(ROOT / "gap-paradex.toml")
     assert (c.mode, c.hedge, c.order_usd, c.hedge_taker) == ("paper", "hyperliquid", 1000, 0.00045)
     p = tmp_path / "x.toml"
     p.write_text("order_usd = 500\n")          # hedge を書いていない古い設定も Binance にはしない
@@ -194,6 +194,6 @@ def test_pdxgap_hedges_only_on_hyperliquid(tmp_path):
 
 
 def test_service_starts_fresh_beside_the_old_binance_records():
-    unit = (ROOT / "deploy/services/pdxgap.service").read_text()
+    unit = (ROOT / "deploy/services/gap-paradex.service").read_text()
     assert "PDXGAP_STATE=/var/lib/trade-bot-pdxgap/hl/state.json" in unit and "PDXGAP_CONFIG=/var/lib/trade-bot-pdxgap/hl/pdxgap.toml" in unit
-    assert "StateDirectory=trade-bot-pdxgap trade-bot-pdxgap/hl" in unit
+    assert "StateDirectory=trade-bot-pdxgap trade-bot-pdxgap/hl\n" in unit

@@ -52,12 +52,12 @@ def session(**params):
 
 
 def test_config_and_streams(tmp_path):
-    cfg = load_config(Path("astergap.toml"))
+    cfg = load_config(Path("gap-aster.toml"))
     assert len(cfg.markets) == 26
     assert "depth20@100ms" in streams(cfg.markets)[1][1]
     assert all("wss://" in u for _, u in streams(cfg.markets))
     p = tmp_path / "invalid.toml"
-    p.write_text(Path("astergap.toml").read_text().replace('"paper"', '"live"'))
+    p.write_text(Path("gap-aster.toml").read_text().replace('"paper"', '"live"'))
     with pytest.raises(ValueError, match="paper/keep"):
         load_config(p)
     with pytest.raises(ValueError):

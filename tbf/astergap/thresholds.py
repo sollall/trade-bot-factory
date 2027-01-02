@@ -72,7 +72,7 @@ def main():
     if args.command == "run":
         if args.seconds <= 0:
             ap.error("seconds must be positive")
-        cfg = load_config(Path(name + ".toml"), args.venue)
+        cfg = load_config(Path(f"gap-{args.venue}.toml"), args.venue)
         cases = variants(cfg, root, args.cap, args.bp)
         asyncio.run(run(cfg, root, args.seconds, args.venue, cases=cases))
     show(root)

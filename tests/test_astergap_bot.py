@@ -9,6 +9,7 @@ import pytest
 
 from tbf.astergap.__main__ import dispatch, resume
 from tbf.astergap.bot import (
+    LEGACY,
     GAPS_BP,
     NO_DATA_MS,
     Monitor,
@@ -25,7 +26,7 @@ from tbf.pdxgap.state import StateStore
 
 SYMBOL = "AKEUSDT"
 RULES = {SYMBOL: Rules(MarketInfo(SYMBOL, SYMBOL, 1.0, 0.1, 1.0, 5.0, 1.0), 1, 500, 0.85, 1.15, 1, 500, 5)}
-CONFIG = Path(__file__).resolve().parents[1] / "astergap.toml"
+CONFIG = Path(__file__).resolve().parents[1] / "gap-aster.toml"
 
 
 def quote(engines, t):
@@ -126,7 +127,7 @@ def test_outage_watchdog_and_isolated_metrics(tmp_path):
     mon(engines)
     rendered = mon.metrics()
     for bp in GAPS_BP:
-        assert f'astergap_ready_markets{{gap_bp="{bp}",mode="paper"}} 1' in rendered
+        assert f'astergap_ready_markets{{gap_bp="{bp}",mode="paper",bot="gap-aster"}} 1' in rendered
     for e in engines:
         e.disconnect(5000)
     for e in engines:
@@ -139,8 +140,8 @@ def test_outage_watchdog_and_isolated_metrics(tmp_path):
 
 
 @pytest.mark.parametrize("venue,bot,engine_type", [
-    ("aster", "astergap", AsterEngine),
-    ("hyperliquid", "hlgap", HyperliquidEngine),
+    ("aster", "gap-aster", AsterEngine),
+    ("hyperliquid", "gap-hyperliquid", HyperliquidEngine),
 ])
 def test_gap_distances_only_use_fresh_primary_entries(tmp_path, monkeypatch, venue, bot, engine_type):
     cases = plans(CONFIG.with_name(bot + ".toml"), tmp_path, venue)
@@ -170,8 +171,8 @@ def test_gap_distances_only_use_fresh_primary_entries(tmp_path, monkeypatch, ven
 
 
 def test_service_uses_same_paper_runner():
-    for location in ("user", "services"):
-        text = (CONFIG.parent / "deploy" / location / "astergap-paper.service").read_text()
+    for unit in ("user/astergap-paper", "services/gap-aster"):
+        text = (CONFIG.parent / "deploy" / f"{unit}.service").read_text()
         assert "-m tbf.astergap.bot run " in text
         assert "Restart=on-failure" in text and "--seconds" not in text
         assert "--metrics-port 8797" in text
@@ -180,8 +181,8 @@ def test_service_uses_same_paper_runner():
 @pytest.mark.parametrize(
     "venue,bot,engine_type",
     [
-        ("aster", "astergap", AsterEngine),
-        ("hyperliquid", "hlgap", HyperliquidEngine),
+        ("aster", "gap-aster", AsterEngine),
+        ("hyperliquid", "gap-hyperliquid", HyperliquidEngine),
     ],
 )
 def test_one_account_per_venue_and_excluded_or_stale_positions(
@@ -213,7 +214,7 @@ def test_one_account_per_venue_and_excluded_or_stale_positions(
     assert f"tbf_bot_capital_usd{labels} 1000.0" in text
     assert f"tbf_bot_running{labels} 1" in text
     assert text.count("\ngap_paper_position_qty{") == 2 and 'mode="live"' not in text
-    assert text.count(f"\n{bot}_orders{{") == len(engines)
+    assert text.count(f"\n{LEGACY[venue]}_orders{{") == len(engines)
     primary = engines[0]
     pnl = primary.unrealized(primary.episodes[SYMBOL])
     assert f"tbf_bot_equity_usd{labels} {1000 + pnl}" in text
@@ -280,14 +281,14 @@ def test_legacy_aster_results_survive_promotion_and_drawdown_survives_restart(tm
 
 
 def test_hlgap_separate_paper_service_and_plans(tmp_path):
-    cases = plans(CONFIG.with_name("hlgap.toml"), tmp_path, "hyperliquid")
+    cases = plans(CONFIG.with_name("gap-hyperliquid.toml"), tmp_path, "hyperliquid")
     assert len(cases) == 1
     cfg, folder = cases[0]
     assert cfg.mode == "paper" and len(cfg.markets) == 10 and cfg.order_usd == 1000
     assert cfg.gap_pct == 0.05 and cfg.fees.pdx_maker == 0.00015
     assert folder.name == "1000usd-500bp"
-    for location in ("user", "services"):
-        text = (CONFIG.parent / "deploy" / location / "hlgap-paper.service").read_text()
+    for unit in ("user/hlgap-paper", "services/gap-hyperliquid"):
+        text = (CONFIG.parent / "deploy" / f"{unit}.service").read_text()
         assert "config --venue hyperliquid" in text and "run --venue hyperliquid" in text
         assert "--metrics-port 8798" in text and "--seconds" not in text
         assert "hlgap-paper" in text and "astergap-paper" not in text
@@ -301,7 +302,7 @@ def test_hlgap_separate_paper_service_and_plans(tmp_path):
 async def test_hlgap_runner_uses_hyperliquid_stream_and_metadata(tmp_path, monkeypatch):
     run = AsyncMock()
     monkeypatch.setattr("tbf.astergap.bot.run", run)
-    cases = plans(CONFIG.with_name("hlgap.toml"), tmp_path, "hyperliquid")
+    cases = plans(CONFIG.with_name("gap-hyperliquid.toml"), tmp_path, "hyperliquid")
     await serve(cases, 0, "hyperliquid")
     assert run.await_args.args[2] is None
     assert run.await_args.kwargs["venue"] == "hyperliquid"

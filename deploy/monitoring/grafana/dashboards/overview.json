@@ -570,7 +570,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap)\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(max by (mode, bot) (tbf_bot_errors_1h{mode=~\"$mode\"}), \"page\", \"trade-bot-factory-paper\", \"\", \"\"), \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"), \"page\", \"trade-bot-factory-gap\", \"bot\", \"gap-.+\"), \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1327,7 +1327,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"(pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap)\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\")",
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(\n  max by (mode, bot, instrument) (\n    label_join(gap_paper_position_qty{mode=~\"$mode\"}, \"instrument\", \" @\", \"market\", \"venue\")\n    or on (mode, bot) tbf_bot_position_qty{mode=~\"$mode\"}\n  ) != 0,\n  \"page\", \"trade-bot-factory-paper\", \"\", \"\"),\n  \"page\", \"trade-bot-factory-monpump\", \"bot\", \"monpump\"),\n  \"page\", \"trade-bot-factory-gap\", \"bot\", \"gap-.+\"),\n  \"page\", \"trade-bot-factory-lstdip\", \"bot\", \"lstdip-.+\")\nor label_replace(label_replace(\n  max by (mode, bot, instrument) (tbf_unmanaged_position_qty{mode=~\"$mode\"} != 0),\n  \"bot\", \"$1 (管理外)\", \"bot\", \"(.+)\"),\n  \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-alt-pump-follow\", \"bot\", \"alt_pump_follow\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -1666,7 +1666,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^pdxgap( |$)/"
+              "options": "/^gap-paradex( |$)/"
             },
             "properties": [
               {
@@ -1681,7 +1681,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^astergap( |$)/"
+              "options": "/^gap-aster( |$)/"
             },
             "properties": [
               {
@@ -1696,7 +1696,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^hlgap( |$)/"
+              "options": "/^gap-hyperliquid( |$)/"
             },
             "properties": [
               {
@@ -1756,7 +1756,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^reyagap( |$)/"
+              "options": "/^gap-reya( |$)/"
             },
             "properties": [
               {
@@ -1771,7 +1771,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^nadogap( |$)/"
+              "options": "/^gap-nado( |$)/"
             },
             "properties": [
               {
@@ -1786,7 +1786,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^edgexgap( |$)/"
+              "options": "/^gap-edgex( |$)/"
             },
             "properties": [
               {
@@ -1801,7 +1801,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^extendedgap( |$)/"
+              "options": "/^gap-extended( |$)/"
             },
             "properties": [
               {
@@ -1950,7 +1950,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^pdxgap( |$)/"
+              "options": "/^gap-paradex( |$)/"
             },
             "properties": [
               {
@@ -1965,7 +1965,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^astergap( |$)/"
+              "options": "/^gap-aster( |$)/"
             },
             "properties": [
               {
@@ -1980,7 +1980,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^hlgap( |$)/"
+              "options": "/^gap-hyperliquid( |$)/"
             },
             "properties": [
               {
@@ -2040,7 +2040,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^reyagap( |$)/"
+              "options": "/^gap-reya( |$)/"
             },
             "properties": [
               {
@@ -2055,7 +2055,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^nadogap( |$)/"
+              "options": "/^gap-nado( |$)/"
             },
             "properties": [
               {
@@ -2070,7 +2070,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^edgexgap( |$)/"
+              "options": "/^gap-edgex( |$)/"
             },
             "properties": [
               {
@@ -2085,7 +2085,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "/^extendedgap( |$)/"
+              "options": "/^gap-extended( |$)/"
             },
             "properties": [
               {
@@ -2134,7 +2134,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!=\"reyagap\", service!=\"nadogap\", service!=\"edgexgap\", service!=\"extendedgap\", service!~\"lstdip-.+\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(alusd-paper|redeem-paper|rotation-paper)\")",
+          "expr": "label_replace(label_replace(max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!~\"gap-.+\", service!~\"lstdip-.+\"}), \"page\", \"trade-bot-services\", \"\", \"\"), \"page\", \"trade-bot-factory-$1\", \"service\", \"(alusd-paper|redeem-paper|rotation-paper)\")",
           "format": "table",
           "instant": true,
           "range": false
@@ -2146,7 +2146,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!=\"reyagap\", service!=\"nadogap\", service!=\"edgexgap\", service!=\"extendedgap\", service!~\"lstdip-.+\"} == 1)",
+          "expr": "0 * max by (service) (up{service!=\"\", service!=\"monpump-paper\", service!~\"gap-.+\", service!~\"lstdip-.+\"} == 1)",
           "format": "table",
           "instant": true,
           "range": false
@@ -2158,7 +2158,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "min by (service) (exitpaper_last_success_seconds{service=~\"alusd-paper|rotation-paper\"} or redeempaper_last_sample_seconds{service=\"redeem-paper\"}) * 1000 and on (service) up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!=\"reyagap\", service!=\"nadogap\", service!=\"edgexgap\", service!=\"extendedgap\", service!~\"lstdip-.+\"}",
+          "expr": "min by (service) (exitpaper_last_success_seconds{service=~\"alusd-paper|rotation-paper\"} or redeempaper_last_sample_seconds{service=\"redeem-paper\"}) * 1000 and on (service) up{service!=\"\", service!=\"monpump-paper\", service!~\"gap-.+\", service!~\"lstdip-.+\"}",
           "instant": true,
           "range": false,
           "format": "table"
@@ -2170,7 +2170,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (service) (exitpaper_last_failure_seconds{service=~\"alusd-paper|rotation-paper\"} > 0 or redeempaper_last_failure_seconds{service=\"redeem-paper\"} > 0) * 1000 and on (service) up{service!=\"\", service!=\"monpump-paper\", service!=\"pdxgap\", service!=\"astergap-paper\", service!=\"hlgap-paper\", service!=\"reyagap\", service!=\"nadogap\", service!=\"edgexgap\", service!=\"extendedgap\", service!~\"lstdip-.+\"}",
+          "expr": "max by (service) (exitpaper_last_failure_seconds{service=~\"alusd-paper|rotation-paper\"} > 0 or redeempaper_last_failure_seconds{service=\"redeem-paper\"} > 0) * 1000 and on (service) up{service!=\"\", service!=\"monpump-paper\", service!~\"gap-.+\", service!~\"lstdip-.+\"}",
           "instant": true,
           "range": false,
           "format": "table"

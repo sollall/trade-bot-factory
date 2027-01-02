@@ -1,6 +1,6 @@
 """
 取引所ごとに 1 つの価格差 bot (いまは paper だけ)。取引所に Hyperliquid から離した指値を置き、刺さったら Hyperliquid でヘッジして、
-取引所の指値で閉じる。売買の決まりと記録は pdxgap と同じコード (docs/dexgap.md)
+取引所の指値で閉じる。売買の決まりと記録は gap-paradex と同じコード (docs/dexgap.md)
   python -m tbf.dexgap reya check [--seconds 30]   公開 API と WebSocket が読めるか (状態は書かない)
   python -m tbf.dexgap reya run                    動かす (Ctrl-C / SIGTERM で止める)
   python -m tbf.dexgap reya report [--hours 24]    集計
@@ -173,7 +173,7 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--seconds", type=float, default=30, help="check で WebSocket を読む秒数")
     ap.add_argument("--metrics-port", type=int, default=0)
     a = ap.parse_args(argv)
-    bot = a.venue + "gap"
+    bot = "gap-" + a.venue
     config, state = a.config or f"{bot}.toml", a.state or f"data/{bot}/state.json"
     if a.command == "report":
         print(build_report(StateStore(state), a.hours))

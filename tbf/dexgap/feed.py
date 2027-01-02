@@ -1,4 +1,4 @@
-"""取引所の WebSocket 1 本を持ち続ける。つなぎ直し・止める決まりは pdxgap と同じ (tbf/pdxgap/feeds.py)"""
+"""取引所の WebSocket 1 本を持ち続ける。つなぎ直し・止める決まりは gap-paradex と同じ (tbf/pdxgap/feeds.py)"""
 
 from __future__ import annotations
 

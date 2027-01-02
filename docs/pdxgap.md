@@ -1,4 +1,4 @@
-# Paradex の離した指値 + Hyperliquid のヘッジ (pdxgap)
+# Paradex の離した指値 + Hyperliquid のヘッジ (gap-paradex)
 
 Paradex の無期限先物に、Hyperliquid の値段から 5% 離した指値を両側に置いておき、Paradex だけ値段が走って刺さったら、
 Hyperliquid で反対売買 (ヘッジ) して値段の差を持ち、Paradex が戻ったところで閉じます。
@@ -58,29 +58,29 @@ Binance は売買に使いませんが、ヘッジのたびに「同じ量を同
 `report` の「同じヘッジを Binance でしていたら」がその差です。プラスが大きければ、Paradex が走った瞬間に Hyperliquid も一緒に動いていて、取りにくいという意味です。
 Binance 側は最良気配の数量を見ていないので、少し Binance に有利な比べ方です。Binance の配信が切れても、比較が欠けるだけで bot は続きます。
 
-コードの欄の名前 `bn_*` は「ヘッジ先」の意味で、中身は Hyperliquid です (astergap・hlgap と共用のため)。
+コードの欄の名前 `bn_*` は「ヘッジ先」の意味で、中身は Hyperliquid です (gap-aster・gap-hyperliquid と共用のため)。
 
 ## VPS で動かす (main に入れば自動)
 
-`deploy/services/pdxgap.service` があるので、**main に入るとサーバーで自動で起動します** (`docs/vps.md` の「常駐の道具」)。
-paper なので鍵は要りません。動かしたくないサーバーでは `sudo SERVICES_OFF="pdxgap" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`。
+`deploy/services/gap-paradex.service` があるので、**main に入るとサーバーで自動で起動します** (`docs/vps.md` の「常駐の道具」)。
+paper なので鍵は要りません。動かしたくないサーバーでは `sudo SERVICES_OFF="gap-paradex" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh`。
 
 - python は venv (`/opt/trade-bot-venv/bin/python`。`websockets` が入っているのはこちら)
-- 設定と状態は `/var/lib/trade-bot-pdxgap/hl/`。1 つ上の `/var/lib/trade-bot-pdxgap/` にあるのは Binance でヘッジしていた頃の設定と記録で、もう使わない (消していない)
-- 設定は (初回だけ repo の `pdxgap.toml` を写す。写したあとは repo のひな形を変えてもサーバーの設定は変わらない)
+- 設定と状態は、前の名前 (pdxgap) の場所 `/var/lib/trade-bot-pdxgap/hl/` を使い続ける。1 つ上の `/var/lib/trade-bot-pdxgap/` にあるのは Binance でヘッジしていた頃の設定と記録で、もう使わない (消していない)
+- 設定は (初回だけ repo の `gap-paradex.toml` を写す。写したあとは repo のひな形を変えてもサーバーの設定は変わらない)
 - 数字は `127.0.0.1:8792/metrics`。入れ替える前のチェックは `python -m tbf.pdxgap config` (通信しない)
 - お金は動いていないので、止めても手仕舞いは要りません
 
 ```bash
-journalctl -u pdxgap -f
+journalctl -u gap-paradex -f
 cd /opt/trade-bot-factory && sudo -u tradebot /opt/trade-bot-venv/bin/python -m tbf.pdxgap report --hours 24 \
   --state /var/lib/trade-bot-pdxgap/hl/state.json
-sudo -u tradebot nano /var/lib/trade-bot-pdxgap/hl/pdxgap.toml && sudo systemctl restart pdxgap   # 設定を変える
+sudo -u tradebot nano /var/lib/trade-bot-pdxgap/hl/pdxgap.toml && sudo systemctl restart gap-paradex   # 設定を変える
 ```
 
 ### paper の仮想元本と成績
 
-「Bot 一覧」で mode を paper にすると他の bot と比較できます。名前を押すと「価格差 bot (paper)」が pdxgap を選んだ状態で開きます。公開配信を受ける既存の `pdxgap.service` が共通の `tbf_bot_*` を出します。新たなプロセスの起動や毎分の worker への登録は不要です。
+「Bot 一覧」で mode を paper にすると他の bot と比較できます。名前を押すと「価格差 bot (paper)」が gap-paradex を選んだ状態で開きます。公開配信を受ける既存の `gap-paradex.service` が共通の `tbf_bot_*` を出します。新たなプロセスの起動や毎分の worker への登録は不要です。
 
 - **仮想元本 1,000 USD はリターンの比較用**です。片側の指値上限も 1,000 USD です。証拠金・清算を再現していないため、この元本で実際に同額を発注できるかは判断できません。損失率は 100% を超えることがあります。
 - 評価額は元本に累計の実現損益と全保有の未決済損益を足します。未決済分には両脚の約定代金、計上済みの手数料と資金調達、Paradex のマークと Hyperliquid の最良気配の中値を使います。今後の決済費用や滑りは含みません。持ち高は両脚で 1 銘柄と数えます。
@@ -92,7 +92,7 @@ sudo -u tradebot nano /var/lib/trade-bot-pdxgap/hl/pdxgap.toml && sudo systemctl
 
 ### Grafana で見る
 
-「価格差 bot (paper)」の比較表の直下に、`pdxgap`・`hlgap`・`astergap` の主口座 (±5%) の保有が並びます。上でどの bot を選んでも、3 つの bot をまとめて確認できます。表は bot・銘柄ごとに 1 行で、指値側とヘッジ側の枚数は正が買い、負が売りです。どちらかの枚数が 0 なら「片側のみ」と表示します。ポジションごとの含み損益は両側の合計です。「残りの乖離」は、閉じられるまでにあとどれだけヘッジ先の基準に近づく必要があるかで、建てたときは約 5%、縮みきると 0% 以下です。マーク価格で測ったものと、閉じる側の最良気配で測ったもの (板) を並べます。含み損益はマーク価格で計算するので、「板」が大きく残る間はその額では今すぐ閉じられません。評価額の集計から外れた保有も含みます。両側の単位が違うことがあるため、単純に枚数を足してもヘッジの過不足は分かりません。
+「価格差 bot (paper)」の比較表の直下に、`gap-paradex`・`gap-hyperliquid`・`gap-aster` の主口座 (±5%) の保有が並びます。上でどの bot を選んでも、3 つの bot をまとめて確認できます。表は bot・銘柄ごとに 1 行で、指値側とヘッジ側の枚数は正が買い、負が売りです。どちらかの枚数が 0 なら「片側のみ」と表示します。ポジションごとの含み損益は両側の合計です。「残りの乖離」は、閉じられるまでにあとどれだけヘッジ先の基準に近づく必要があるかで、建てたときは約 5%、縮みきると 0% 以下です。マーク価格で測ったものと、閉じる側の最良気配で測ったもの (板) を並べます。含み損益はマーク価格で計算するので、「板」が大きく残る間はその額では今すぐ閉じられません。評価額の集計から外れた保有も含みます。両側の単位が違うことがあるため、単純に枚数を足してもヘッジの過不足は分かりません。
 
 上の選択欄や表の bot 名で個別の表示を切り替えます。±5% の口座ごとに、成績、稼働状況、注文、両脚の持ち高と次の 3 つの表示を確認できます。
 
@@ -141,7 +141,7 @@ mkdir -p data/pdxgap && nohup uv run python -m tbf.pdxgap run > data/pdxgap/run.
 kill -TERM <pid>      # 止める (状態を書いてから終わる)
 ```
 
-- 設定は `pdxgap.toml` (`--config` か `PDXGAP_CONFIG`)。run は起動のときに読むだけなので、書き換えたら再起動します。
+- 設定は `gap-paradex.toml` (`--config` か `PDXGAP_CONFIG`)。run は起動のときに読むだけなので、書き換えたら再起動します。
 - 状態は `data/pdxgap/state.json` (`--state` か `PDXGAP_STATE`。`data/` は Git の管理外)。同じ場所に
   `episodes.jsonl` (閉じ終わった取得 1 件 1 行)、`fills.jsonl` (約定 1 件 1 行。記録だけ)、`gaps.jsonl` (約定のチャンネルの欠損区間) を書きます。
   同じ状態のファイルで 2 つ同時には動きません (`state.json.lock`)。

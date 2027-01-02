@@ -22,7 +22,7 @@ def header(unit: Path, key: str) -> str:
 
 
 def test_there_are_services():
-    assert any(u.stem == "pdxgap" for u in UNITS)
+    assert any(u.stem == "gap-paradex" for u in UNITS)
 
 
 @pytest.mark.parametrize("unit", UNITS, ids=lambda u: u.stem)
@@ -117,7 +117,7 @@ def test_setup_moves_from_one_lstdip_to_three(tmp_path):
         assert f"systemctl restart lstdip-{c}\n" in out
     assert "systemctl disable --now lstdip\n" in out and not (tmp_path / "units/lstdip.service").exists()
     # 前の名前の無い道具は、ひな形のまま
-    assert (tmp_path / "etc/pdxgap.env").read_text() == (SERVICES / "pdxgap.env").read_text()
+    assert (tmp_path / "etc/gap-paradex.env").read_text() == (SERVICES / "gap-paradex.env").read_text()
     # 次の更新で、サーバーで書き換えた鍵のファイルを上書きしない
     (tmp_path / "etc/lstdip-base.env").write_text("WEBHOOK_URL=y\n")
     _setup_services(tmp_path)
@@ -157,9 +157,42 @@ def test_setup_keeps_the_old_one_when_no_new_one_passes_the_check(tmp_path):
     assert "restart lstdip-arbitrum\n" in out and "systemctl disable --now lstdip\n" in out
 
 
+# 前の名前, 記録の場所 (前の名前の場所を使い続けて、持ち高と損益を引き継ぐ)
+RENAMED = {
+    "gap-paradex": ("pdxgap", "trade-bot-pdxgap/hl"),
+    "gap-reya": ("reyagap", "trade-bot-reyagap"),
+    "gap-nado": ("nadogap", "trade-bot-nadogap"),
+    "gap-edgex": ("edgexgap", "trade-bot-edgexgap"),
+    "gap-extended": ("extendedgap", "trade-bot-extendedgap"),
+    "gap-aster": ("astergap-paper", "trade-bot-astergap-paper"),
+    "gap-hyperliquid": ("hlgap-paper", "trade-bot-hlgap-paper"),
+}
+
+
+@pytest.mark.parametrize("name", RENAMED)
+def test_renamed_gap_bots_take_over_from_the_old_names(tmp_path, name):
+    old, state = RENAMED[name]
+    unit = SERVICES / f"{name}.service"
+    text = unit.read_text()
+    assert header(unit, "tbf-replaces") == old and not (SERVICES / f"{old}.service").exists()
+    # 同じ番号と記録を使うので、前のものが止まってから起動する
+    assert f"Conflicts={old}.service\n" in text and f"After=network-online.target {old}.service\n" in text
+    assert state in re.search(r"^StateDirectory=(.+)$", text, re.M)[1].split()
+    assert set(re.findall(r"/var/lib/(trade-bot-[^\s/]+(?:/hl)?)", text)) == {state}
+    for d in ("etc", "units"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "etc/services").write_text(f" {old}\n")
+    (tmp_path / f"units/{old}.service").write_text("old")
+    out = _setup_services(tmp_path)
+    assert f"systemctl restart {name}\n" in out and f"systemctl disable --now {old}\n" in out
+    assert not (tmp_path / f"units/{old}.service").exists() and (tmp_path / f"units/{name}.service").exists()
+    # 止めていたサーバーでは、新しい名前でも動かさない
+    assert f"restart {name}\n" not in _setup_services(tmp_path, off=old)
+
+
 def test_setup_goes_on_when_one_does_not_start(tmp_path):
     out = _setup_services(tmp_path, more='systemctl() { echo "systemctl $*"; [ "$*" != "restart lstdip-arbitrum" ]; }')
-    assert "restart lstdip-base\n" in out and "restart pdxgap\n" in out
+    assert "restart lstdip-base\n" in out and "restart gap-paradex\n" in out
 
 
 def test_alloy_is_restarted_only_when_its_config_changes(tmp_path):

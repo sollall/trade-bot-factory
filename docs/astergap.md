@@ -6,11 +6,11 @@ Aster と Hyperliquid でそれぞれ指値を模擬し、同じ銘柄の Binanc
 
 | Bot | 指値側の設定 | 対象 | 比較表に入れる距離 | 追加の観測 | サービス | 監視ポート |
 |---|---|---:|---:|---|---|---:|
-| astergap | [Aster](../astergap.toml) | 26 銘柄 | ±5% | ±5.5%・±6% | [astergap-paper](../deploy/services/astergap-paper.service) | 8797 |
-| hlgap | [Hyperliquid](../hlgap.toml) | 10 銘柄 | ±5% | なし | [hlgap-paper](../deploy/services/hlgap-paper.service) | 8798 |
+| gap-aster | [Aster](../gap-aster.toml) | 26 銘柄 | ±5% | ±5.5%・±6% | [gap-aster](../deploy/services/gap-aster.service) | 8797 |
+| gap-hyperliquid | [Hyperliquid](../gap-hyperliquid.toml) | 10 銘柄 | ±5% | なし | [gap-hyperliquid](../deploy/services/gap-hyperliquid.service) | 8798 |
 
 - [常駐コマンド](../tbf/astergap/bot.py) は設定ファイルの指値額と距離を上書きします。各 bot の仮想元本は 1,000 USD、指値は片側 1,000 USD 相当、全銘柄の保有上限は各条件 30,000 USD 相当です。仮想元本はリターンを比較するための基準です。証拠金や清算は模擬しません。
-- 「Bot 一覧」で paper を選ぶと各市場が 1 行ずつ表示されます。名前を押すと「価格差 bot (paper)」が開き、上部の bot 選択で pdxgap・hlgap・astergap を切り替えられます。Aster の 5.5% と 6% は同じ配信を使う比較用です。乖離率別のグラフにだけ表示し、口座や全体の損益には加えません。
+- 「Bot 一覧」で paper を選ぶと各市場が 1 行ずつ表示されます。名前を押すと「価格差 bot (paper)」が開き、上部の bot 選択で gap-paradex・gap-hyperliquid・gap-aster を切り替えられます。Aster の 5.5% と 6% は同じ配信を使う比較用です。乖離率別のグラフにだけ表示し、口座や全体の損益には加えません。
 - [指値に近い順・30 分の推移・5 分ごとの最短距離](pdxgap.md#grafana-で見る) は ±5% の口座のみを対象にします。Aster と Hyperliquid は、両市場の板やマーク、Binance の基準値などが有効な銘柄の入口指値だけを表示します。表の銘柄名を押しても選択中の bot は変わりません。
 - 評価額は元本に、既存の累計実現損益と両脚の未決済損益を足します。計上済みの手数料・推定資金調達は含み、今後の決済費用と滑りは含みません。価格が古い銘柄が 1 件でもある間は、評価額・リターン・現在の DD を空欄にします。配信欠損・再起動・ヘッジ失敗などで決済時の集計から外れる保有は、評価にも入れません。件数を「評価外の保有」に出します。診断用の未決済評価には、価格が揃えば除外候補も表示します。
 - 24 時間・7 日・30 日のリターンは期間両端の評価額の差を元本で割ります。記録が揃うまでは空欄です。DD は元本と計測以降の最高評価額を基準に計算し、約定などの保存時と既定 5 秒の観測時に更新します。個別ページの最大 DD は保存した最高値と最大下落率を引き継ぎ、一覧の 30 日最大 DD は Prometheus 収集値を使います。過去に未記録の最高値は補いません。
@@ -19,6 +19,7 @@ Aster と Hyperliquid でそれぞれ指値を模擬し、同じ銘柄の Binanc
 
 VPS の自動更新が有効な場合、main へのマージ後に既存の Aster サービスを更新し、Hyperliquid のサービスを追加します。両方とも終了期限なしで稼働します。配信切断時は再接続し、10 分間どの銘柄も両市場の価格が揃わなければ異常終了し、systemd が 45 秒後に再起動します。
 
+- 記録の場所は、前の名前 (astergap・hlgap) のまま使い続けます。
 - Aster は既存の `/var/lib/trade-bot-astergap-paper/1000usd-{500,550,600}bp/` の累計・保有・約定履歴を引き継ぎます。500 bp の `state.json` に口座成績が加わります。
 - Hyperliquid は `/var/lib/trade-bot-hlgap-paper/1000usd-500bp/` で新しく記録します。ローカルの 24 時間比較や 10,000 USD の試験は混ぜません。
 - サーバー上のレポートは、サービスと同じ権限でリポジトリのルートから読みます。
@@ -74,7 +75,7 @@ uv run --frozen python -m tbf.astergap report --dir data/hlgap-compare/10000
 
 ### Hyperliquid 側の違い
 
-[hlgap.toml](../hlgap.toml) の10銘柄は2026-11-27〜12-26 UTCに5%超の乖離後、同じ時間の終値差が0.5%以内だったもの。名前は Binance の USDT シンボルに揃え、Hyperliquid では末尾の USDT を除いた標準の無期限契約だけを使う。USD・USDC・USDT は等価と仮定。個別口座の証拠金、価格制限、建玉上限、通貨間の価格差は未反映。
+[gap-hyperliquid.toml](../gap-hyperliquid.toml) の10銘柄は2026-11-27〜12-26 UTCに5%超の乖離後、同じ時間の終値差が0.5%以内だったもの。名前は Binance の USDT シンボルに揃え、Hyperliquid では末尾の USDT を除いた標準の無期限契約だけを使う。USD・USDC・USDT は等価と仮定。個別口座の証拠金、価格制限、建玉上限、通貨間の価格差は未反映。
 
 - [公開 WebSocket](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions) の trades、l2Book、activeAssetCtx を使う。取引は銘柄・取引時刻・取引IDで重複を除く。接続前の取引は捨てる。板は高速更新の購読を指定し、古い板は利用しない。
 - [価格の有効桁と数量の刻み](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/tick-and-lot-size) に合わせて指値を外側に丸める。[最低注文額](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/error-responses) は10ドル、[maker 手数料](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees) は基本料率0.015%と仮定。[資金調達](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding) は毎正時の直前に受け取ったオラクル価格と配信レートから推定する。
@@ -108,9 +109,9 @@ uv run --frozen python -m tbf.astergap report
 
 ## 読み方と限界
 
-astergap の「エラー (1 時間)」には主口座のヘッジ失敗と配信切断が含まれる。同じ残高への再試行も、失敗するたびに 1 件と数える。定期ログの `session.hedge_size` は数量や最低額による拒否、`session.hedge_reduce_only` は最低額未満で成立した Binance 側の決済の起動後累計。再起動をまたいだ取引は、決済できても損益集計には戻さない。
+gap-aster の「エラー (1 時間)」には主口座のヘッジ失敗と配信切断が含まれる。同じ残高への再試行も、失敗するたびに 1 件と数える。定期ログの `session.hedge_size` は数量や最低額による拒否、`session.hedge_reduce_only` は最低額未満で成立した Binance 側の決済の起動後累計。再起動をまたいだ取引は、決済できても損益集計には戻さない。
 
-`data/astergap/` の `state.json` は設定、保有中の両脚、累積件数、直近の運転状況。`entry_samples` は5秒ごとの確認時に片側以上の入口があった回数を銘柄別に記録する。稼働時間の近似に使える。`fills.jsonl` は仮想約定、`episodes.jsonl` は決済済みの一連の取引、`gaps.jsonl` は再接続時の欠損区間。各ログは対象が初めて発生したときに作成する。共通の pdxgap エンジンの内部項目 `pdx_pos` と `funding_pdx` はここでは Aster 側を指す。約定の `venue` には `aster` または `binance` を記録する。
+`data/astergap/` の `state.json` は設定、保有中の両脚、累積件数、直近の運転状況。`entry_samples` は5秒ごとの確認時に片側以上の入口があった回数を銘柄別に記録する。稼働時間の近似に使える。`fills.jsonl` は仮想約定、`episodes.jsonl` は決済済みの一連の取引、`gaps.jsonl` は再接続時の欠損区間。各ログは対象が初めて発生したときに作成する。共通の gap-paradex エンジンの内部項目 `pdx_pos` と `funding_pdx` はここでは Aster 側を指す。約定の `venue` には `aster` または `binance` を記録する。
 
 `report` の純損益には未決済、配信欠損、再起動、ヘッジの失敗、資金調達の不明、遅延約定などが含まれない。除外理由は複数付く場合がある。未決済の両側の数量と除外件数を併せて確認する。除外が多いと損益が良く見える可能性がある。表示板の消失、待ち行列、隠れた注文、自己の価格への影響、強制清算、証拠金は再現できない。新しい期間の観測が必要。
 

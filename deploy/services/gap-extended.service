@@ -1,16 +1,19 @@
 # Extended の離した指値 + Hyperliquid のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/dexgap.md
 # tbf-metrics-port: 8808
-# tbf-precheck: -m tbf.dexgap extended config --config /opt/trade-bot-factory/extendedgap.toml
+# tbf-precheck: -m tbf.dexgap extended config --config /opt/trade-bot-factory/gap-extended.toml
+# tbf-replaces: extendedgap
 [Unit]
-Description=trade-bot-factory extendedgap (Extended gap limit orders + Hyperliquid hedge, paper)
-After=network-online.target
+Description=trade-bot-factory gap-extended (Extended gap limit orders + Hyperliquid hedge, paper)
+# 前の名前のほうが止まってから起動する (記録の場所は前の名前のまま。持ち高と損益が続く)
+Conflicts=extendedgap.service
+After=network-online.target extendedgap.service
 Wants=network-online.target
 
 [Service]
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap extended run --config /opt/trade-bot-factory/extendedgap.toml --state /var/lib/trade-bot-extendedgap/state.json --metrics-port 8808
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap extended run --config /opt/trade-bot-factory/gap-extended.toml --state /var/lib/trade-bot-extendedgap/state.json --metrics-port 8808
 Restart=always
 RestartSec=30
 TimeoutStopSec=30

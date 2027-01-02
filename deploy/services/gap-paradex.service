@@ -1,29 +1,32 @@
-# /etc/systemd/system/pdxgap.service
+# /etc/systemd/system/gap-paradex.service
 # deploy/services/ にある unit は、deploy/setup-bot-server.sh が全部入れて起動する (main に入れば自動。docs/vps.md)。
 # Paradex の離した指値 + Hyperliquid のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/pdxgap.md
-# このサーバーで動かしたくなければ: sudo SERVICES_OFF="pdxgap" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh
+# このサーバーで動かしたくなければ: sudo SERVICES_OFF="gap-paradex" bash /opt/trade-bot-factory/deploy/setup-bot-server.sh
 # 下の 2 行は setup-bot-server.sh が読む: Prometheus の見張り先にする番号と、入れ替える前のチェック (python の引数。venv の python で動く)
 # tbf-metrics-port: 8792
-# tbf-precheck: -m tbf.pdxgap config --config /opt/trade-bot-factory/pdxgap.toml
+# tbf-precheck: -m tbf.pdxgap config --config /opt/trade-bot-factory/gap-paradex.toml
+# tbf-replaces: pdxgap
 [Unit]
-Description=trade-bot-factory pdxgap (Paradex gap limit orders + Hyperliquid hedge, paper)
-After=network-online.target
+Description=trade-bot-factory gap-paradex (Paradex gap limit orders + Hyperliquid hedge, paper)
+# 前の名前のほうが止まってから起動する (記録の場所は前の名前のまま。持ち高と損益が続く)
+Conflicts=pdxgap.service
+After=network-online.target pdxgap.service
 Wants=network-online.target
 
 [Service]
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-# paper では何も要らない。無くても動く (ひな形は deploy/services/pdxgap.env)
-EnvironmentFile=-/etc/trade-bot/pdxgap.env
+# paper では何も要らない。無くても動く (ひな形は deploy/services/gap-paradex.env)
+EnvironmentFile=-/etc/trade-bot/gap-paradex.env
 # hl/ = Hyperliquid でヘッジする版 (2027-01〜)。1 つ上に残っているのは Binance でヘッジしていた頃の設定と記録で、もう使わない
-# 設定と状態は repo の外に置く (repo の pdxgap.toml を書き換えると、git の自動更新とぶつかる)
+# 設定と状態は repo の外に置く (repo の gap-paradex.toml を書き換えると、git の自動更新とぶつかる)
 Environment=PDXGAP_CONFIG=/var/lib/trade-bot-pdxgap/hl/pdxgap.toml
 Environment=PDXGAP_STATE=/var/lib/trade-bot-pdxgap/hl/state.json
 # Grafana 用の数字を 127.0.0.1:8792/metrics に出す (上の tbf-metrics-port と同じ番号にする)
 Environment=PDXGAP_METRICS_PORT=8792
 # 初回だけ、repo のひな形を写す (あれば上書きしない)
-ExecStartPre=/bin/cp -n /opt/trade-bot-factory/pdxgap.toml /var/lib/trade-bot-pdxgap/hl/pdxgap.toml
+ExecStartPre=/bin/cp -n /opt/trade-bot-factory/gap-paradex.toml /var/lib/trade-bot-pdxgap/hl/pdxgap.toml
 # websockets を使うので venv の python で動かす (deploy/setup-bot-server.sh が requirements.txt を入れる)。/usr/bin/python3 では import できない
 ExecStart=/opt/trade-bot-venv/bin/python -m tbf.pdxgap run
 # 受信が死ぬ・10 分つなぎ直せないときは自分で止まる (状態は書いてから)。少し待って起こし直す

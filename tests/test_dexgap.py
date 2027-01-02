@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,11 +25,11 @@ from tbf.pdxgap.state import StateStore
 ROOT = Path(__file__).resolve().parent.parent
 T0 = 1_800_000_000_000
 E18 = 10**18
-BOTS = [(v, v + "gap") for v in VENUES]
+BOTS = [(v, "gap-" + v) for v in VENUES]
 
 
 def engine(venue="reya", **kw) -> DexEngine:
-    cfg = load_config(ROOT / f"{venue}gap.toml")
+    cfg = load_config(ROOT / f"gap-{venue}.toml")
     md, sched = MarketData(), Scheduler(T0 - 1)
     eng = DexEngine(VENUES[venue], cfg, md, PaperBroker(cfg, md, sched), sched, **kw)
     eng.set_markets([MarketInfo("XYZ", "XYZ", 1.0, 0.01, 0.1, 10, 0.1)])
@@ -260,7 +261,7 @@ def test_class_totals_and_fee_of_an_xyz_market():
     assert t.episodes == t.other_episodes == 1 and t.other_pnl == t.pnl
     assert t.fees == pytest.approx(2 * (99.99 + 100.01) * 0.00009)
     text = metrics.render(eng, [FeedStatus("x", True, (T0 + 7100) / 1000)], now=lambda: (T0 + 7100) / 1000)
-    assert 'extendedgap_class_closed{mode="paper",bot="extendedgap",class="株・商品など"} 1' in text and 'extendedgap_class_closed{mode="paper",bot="extendedgap",class="コイン"} 0' in text
+    assert 'dexgap_class_closed{mode="paper",bot="gap-extended",class="株・商品など"} 1' in text and 'dexgap_class_closed{mode="paper",bot="gap-extended",class="コイン"} 0' in text
 
 
 # ---- 速い置き直し
@@ -408,8 +409,8 @@ def test_comparison_accounts_share_data_but_not_positions(tmp_path):
     sell_trade(eng, 1900, 98.9, "a")               # 1 秒かかる口座と、5 秒ごとの口座だけが取られる
     assert {x.variant for x in (eng, *eng.mirrors) if x.episodes} == {"A-300ms", "B-1000ms", "C-1000ms"}
     text = metrics.render(eng, [FeedStatus("x", True, (T0 + 1900) / 1000)], now=lambda: (T0 + 1900) / 1000)
-    assert 'extendedgap_variant_open{mode="paper",bot="extendedgap",variant="A-300ms"} 1' in text
-    assert 'extendedgap_variant_open{mode="paper",bot="extendedgap",variant="C-300ms"} 0' in text
+    assert 'dexgap_variant_open{mode="paper",bot="gap-extended",variant="A-300ms"} 1' in text
+    assert 'dexgap_variant_open{mode="paper",bot="gap-extended",variant="C-300ms"} 0' in text
     again = build()                                # 再起動しても別々に続く
     assert {x.variant for x in (again, *again.mirrors) if x.episodes} == {"A-300ms", "B-1000ms", "C-1000ms"}
 
@@ -478,7 +479,7 @@ def test_engine_samples_the_book_once_a_minute(tmp_path):
     assert eng.usual_gap("XYZ") == pytest.approx(-0.006) and eng.tradable("XYZ") is None
     assert (tmp_path / "usual.json").exists()
     text = metrics.render(eng, [FeedStatus("x", True, eng.sched.now / 1000)], now=lambda: eng.sched.now / 1000)
-    assert 'extendedgap_usual_gap_bps{market="XYZ"} -60.0' in text
+    assert 'dexgap_usual_gap_bps{market="XYZ"} -60.0' in text
 
 
 def test_report_splits_entry_and_exit(tmp_path):
@@ -501,8 +502,8 @@ def test_requote_settings_are_checked():
     for bad in ({"requote": "x"}, {"requote_move": 0.05}, {"requote_move": 0}, {"usual_hours": -1}, {"usual_max": 0}):
         with pytest.raises(ValueError):
             from_dict({"hedge": "hyperliquid", "gap_pct": 0.01, **bad})
-    assert [load_config(ROOT / f"{v}gap.toml").requote for v in VENUES] == ["grid", "grid", "lead", "lead"]
-    assert {load_config(ROOT / f"{v}gap.toml").usual_hours for v in VENUES} == {4}
+    assert [load_config(ROOT / f"gap-{v}.toml").requote for v in VENUES] == ["grid", "grid", "lead", "lead"]
+    assert {load_config(ROOT / f"gap-{v}.toml").usual_hours for v in VENUES} == {4}
 
 
 # ---- 接続
@@ -592,19 +593,21 @@ def test_each_bot_has_its_own_config_service_metrics_and_page_entry(venue, bot):
     eng = engine(venue)
     start(eng)
     text = metrics.render(eng, [FeedStatus("x", True, (T0 + 600) / 1000)], now=lambda: (T0 + 600) / 1000)
-    assert f"{bot}_up{{" in text and f'bot="{bot}"' in text and "pdxgap" not in text and "Paradex" not in text
-    assert f'{bot}_closed{{mode="paper",gap_bp="{eng.cfg.gap_pct * 1e4:g}"}} 0' in text
+    assert "dexgap_feed_last_message_timestamp_seconds{" in text  # alerts.yml が見る
+    assert "dexgap_up{" in text and f'bot="{bot}"' in text and "pdxgap" not in text and "Paradex" not in text
+    assert f'dexgap_closed{{mode="paper",bot="{bot}",gap_bp="{eng.cfg.gap_pct * 1e4:g}"}} 0' in text
     assert "Hyperliquid でヘッジ" in text
     assert (eng.cfg.mode, eng.cfg.hedge, eng.cfg.order_usd) == ("paper", "hyperliquid", 1000)
     unit = (ROOT / f"deploy/services/{bot}.service").read_text()
-    assert f"tbf.dexgap {venue} run" in unit and f"StateDirectory=trade-bot-{bot}\n" in unit
+    assert f"tbf.dexgap {venue} run" in unit and f"StateDirectory=trade-bot-{venue}gap\n" in unit
     port = unit.split("# tbf-metrics-port: ")[1].split()[0]
     assert unit.count(port) == 2
-    assert bot in (ROOT / "deploy/monitoring/alloy/config.alloy").read_text()
+    drop = re.search(r'unit!~\\"(.+?)\\"', (ROOT / "deploy/monitoring/alloy/config.alloy").read_text())[1].replace("\\\\\\\\", "\\")
+    assert re.fullmatch(drop, f"{bot}.service")
 
 
 def test_config_refuses_other_hedges_and_unsupported_exit(tmp_path):
-    base = (ROOT / "reyagap.toml").read_text()
+    base = (ROOT / "gap-reya.toml").read_text()
     for bad in (base.replace('"hyperliquid"', '"binance"'), base.replace("maker = 0.00000\n", ""), 'after_max_hold = "market"\n' + base):
         p = tmp_path / "x.toml"
         p.write_text(bad)

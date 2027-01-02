@@ -1,16 +1,19 @@
 # Reya の離した指値 + Hyperliquid のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/dexgap.md
 # tbf-metrics-port: 8805
-# tbf-precheck: -m tbf.dexgap reya config --config /opt/trade-bot-factory/reyagap.toml
+# tbf-precheck: -m tbf.dexgap reya config --config /opt/trade-bot-factory/gap-reya.toml
+# tbf-replaces: reyagap
 [Unit]
-Description=trade-bot-factory reyagap (Reya gap limit orders + Hyperliquid hedge, paper)
-After=network-online.target
+Description=trade-bot-factory gap-reya (Reya gap limit orders + Hyperliquid hedge, paper)
+# 前の名前のほうが止まってから起動する (記録の場所は前の名前のまま。持ち高と損益が続く)
+Conflicts=reyagap.service
+After=network-online.target reyagap.service
 Wants=network-online.target
 
 [Service]
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap reya run --config /opt/trade-bot-factory/reyagap.toml --state /var/lib/trade-bot-reyagap/state.json --metrics-port 8805
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap reya run --config /opt/trade-bot-factory/gap-reya.toml --state /var/lib/trade-bot-reyagap/state.json --metrics-port 8805
 Restart=always
 RestartSec=30
 TimeoutStopSec=30

@@ -1,4 +1,4 @@
-"""pdxgap の売買エンジンを、Paradex 以外の取引所の受信データで動かす。売買の決まりは pdxgap と同じ (docs/dexgap.md)"""
+"""gap-paradex の売買エンジンを、Paradex 以外の取引所の受信データで動かす。売買の決まりは gap-paradex と同じ (docs/dexgap.md)"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class TopBook(Book):
 
 class DexEngine(Engine):
     def __init__(self, venue, *a, **kw) -> None:
-        self.maker_venue, self.maker_label, self.bot = venue.name, venue.label, venue.name + "gap"
+        self.maker_venue, self.maker_label, self.bot = venue.name, venue.label, "gap-" + venue.name
         self._seq_top = 0
         self._rates: dict[str, tuple[int, float]] = {}   # 銘柄 -> (取った時刻, 1 時間に 1 枚が払う額 USD)
         super().__init__(*a, **kw)

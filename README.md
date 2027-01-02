@@ -35,7 +35,7 @@ sudo systemctl restart trade-bot@paper
 sudo AUTO_UPDATE=on bash /opt/trade-bot-factory/deploy/setup-bot-server.sh   # 任意: main が進むたびに自動で更新 (5 分おき)
 ```
 
-Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (pdxgap など) も、
+Grafana も置くなら [docs/vps.md](docs/vps.md) の「Grafana で見る」(最初の起動だけ手で行う。そのあとは、bot も常駐の道具 (gap-paradex など) も、
 main に入れば自動で起動して Grafana に出る)。
 
 **出先から Grafana を見る (Tailscale)** — 自分の端末同士だけがつながる網を作る。AWS のファイアウォールは SSH のみのままでよい:
@@ -316,7 +316,7 @@ uv run python -m tbf.pdxgap run       # 動かす (状態は data/pdxgap/。再�
 uv run python -m tbf.pdxgap report    # 集計
 ```
 
-設定は `pdxgap.toml`、サーバーでの常駐は `deploy/services/pdxgap.service` (main に入れば起動し、Grafana の「価格差 bot (paper)」と「Paradex 詳細」に出る)。
+設定は `gap-paradex.toml`、サーバーでの常駐は `deploy/services/gap-paradex.service` (main に入れば起動し、Grafana の「価格差 bot (paper)」と「Paradex 詳細」に出る)。
 手元でも上の `uv run` で同じものが動きます。詳細と live に残っていることは [docs/pdxgap.md](docs/pdxgap.md)。
 同じ仕組みを Reya・Nado・edgeX・Extended で 1 つずつ動かす bot は [docs/dexgap.md](docs/dexgap.md)。
 

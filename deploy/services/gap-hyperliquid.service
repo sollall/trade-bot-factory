@@ -1,9 +1,12 @@
 # Hyperliquid paper only. No credentials or exchange order endpoints.
 # tbf-metrics-port: 8798
-# tbf-precheck: -m tbf.astergap.bot config --venue hyperliquid --config /opt/trade-bot-factory/hlgap.toml
+# tbf-precheck: -m tbf.astergap.bot config --venue hyperliquid --config /opt/trade-bot-factory/gap-hyperliquid.toml
+# tbf-replaces: hlgap-paper
 [Unit]
 Description=trade-bot-factory Hyperliquid gap paper bot (5.0 percent)
-After=network-online.target
+# 前の名前のほうが止まってから起動する (記録の場所は前の名前のまま。持ち高と損益が続く)
+Conflicts=hlgap-paper.service
+After=network-online.target hlgap-paper.service
 Wants=network-online.target
 StartLimitIntervalSec=300
 StartLimitBurst=8
