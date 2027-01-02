@@ -112,8 +112,8 @@ ssh -L 3000:127.0.0.1:3000 ubuntu@<サーバー>      # http://localhost:3000  (
 | Bot 個別 | 専用ページが無い bot (btc_trend_funding_throttle・btc_vol_breakout・x2_multicoin など) を 1 つ選んで見る (資産・ドローダウン・持ち高・約定の履歴・約定の質・ログ)。上の `mode` と `bot` で切り替える。新しい bot も自動で選べる |
 | alt_pump_follow | 上は共通の数字。下に、いま持っているポジション、終わったポジションの履歴 (in と exit の時刻・価格、手数料を引いた損益)、届いた通知・見張り中の銘柄・買わなかった理由と、約定の履歴・約定の質・ログ |
 | monpump (paper) | 監視対象 (タグの日時・残り)、保有の明細 (建値・現在値・逆指値・含み損益)、資産、決済の成績、ログ |
-| 価格差 bot (paper) | pdxgap・reyagap・nadogap・edgexgap・extendedgap・hlgap・astergap の比較表と、7 つの主口座の保有一覧 (ポジションごとの含み損益つき)。bot 名を押すと、個別の損益、終わったポジションの履歴 (in と exit の時刻・価格・損益)、両脚の持ち高、指値に近い順、5 分ごとの最短距離が切り替わる。Aster は ±5.5%・±6% も比較 |
-| Paradex 詳細 | pdxgap の接続状況、板の欠け、約定・ヘッジの件数、未決済の持ち高と印。旧 pdxgap の URL を使用 |
+| 価格差 bot (paper) | gap-paradex・gap-reya・gap-nado・gap-edgex・gap-extended・gap-hyperliquid・gap-aster の比較表と、7 つの主口座の保有一覧 (ポジションごとの含み損益つき)。bot 名を押すと、個別の損益、終わったポジションの履歴 (in と exit の時刻・価格・損益)、両脚の持ち高、指値に近い順、5 分ごとの最短距離が切り替わる。Aster は ±5.5%・±6% も比較 |
+| Paradex 詳細 | gap-paradex の接続状況、板の欠け、約定・ヘッジの件数、未決済の持ち高と印。旧 pdxgap の URL を使用 |
 | lstdip (paper) | チェーンごとの 3 つの口座 (資金 1 つ、一度に 1 つ) の成績、見張りの記録とログ |
 | alusd-paper | 約8,381 alUSD を2経路と4経路で売る見積もり、ガス代を引いた手取りの差、直近の日次判定と失敗理由 |
 | redeem-paper | 直接償還の5経路の見送り理由、費用後の見込み、保有、合図と決済の回数、ETH・BTC 別の決済損益 |
@@ -146,7 +146,7 @@ Grafana も `127.0.0.1` でしか待ち受けないので、ファイアウォ�
 
 bot のログ (`journalctl -u trade-bot@paper -f` で見えるもの) も Grafana で見られます。同じ `up -d` で
 Loki (ログの保存、30 日) と Alloy (journald を読んで Loki に送る) が一緒に立ち上がります。
-送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`pdxgap`・`lstdip-*`・`arb-shadow` の unit だけです。
+送るのは `trade-bot*`・`delistwatch`・`monpump-paper`・`gap-paradex`・`lstdip-*`・`arb-shadow` の unit だけです。
 
 1. 左のメニューの Explore → 上のデータソースを「Loki」にする
 2. クエリに `{unit="trade-bot@paper.service"}` と入れる (全部なら `{job="systemd"}`)
@@ -224,7 +224,7 @@ sudo REF=<commit> bash /opt/trade-bot-factory/deploy/setup-bot-server.sh     # �
 
 ## 常駐の道具 (`deploy/services/`)
 
-bot (`bots/`) のほかに、ずっと動かしておく道具 (Paradex の離した指値のペーパー運用 `pdxgap` など) も、**main に入れるだけでサーバーで起動し、
+bot (`bots/`) のほかに、ずっと動かしておく道具 (Paradex の離した指値のペーパー運用 `gap-paradex` など) も、**main に入れるだけでサーバーで起動し、
 Grafana に出ます**。`setup-bot-server.sh` が更新のたびに、`deploy/services/*.service` を全部入れて起動するためです。
 
 - 足す: `deploy/services/<名前>.service` を置く。消す: そのファイルを消す (次の更新で止めて外します)
@@ -423,9 +423,10 @@ sudo -u tradebot sqlite3 /var/lib/trade-bot-live/bot.sqlite ".backup /var/lib/tr
 `tbf_bot_errors_1h`（0 件でも必須）、`tbf_bot_running`、`tbf_bot_equity_usd`、
 `tbf_bot_return_ratio`、`tbf_bot_drawdown_ratio`（下落幅を正の比率で表す）を出します。
 建玉は `tbf_bot_position_qty` に `instrument` を付けます。
-価格差 bot (pdxgap・reyagap・nadogap・edgexgap・extendedgap・hlgap・astergap)・monpump・lstdip はサービスのまま「Bot 一覧」の比較表に載せます。価格差 bot の名前を押すと「価格差 bot (paper)」がその bot を選んだ状態で開きます。monpump と lstdip はそれぞれの専用ページを開きます。
-astergap と hlgap の記録と比較条件は [Aster と Hyperliquid](astergap.md) にまとめています。
+bot の名前は種類を頭に付けます (`gap-<取引所>`・`lstdip-<チェーン>`)。名前順に並べると同じ種類が固まります。サーバーの記録の場所 (`/var/lib/trade-bot-*`) は、改名の前の名前のままです。
+価格差 bot (gap-paradex・gap-reya・gap-nado・gap-edgex・gap-extended・gap-hyperliquid・gap-aster)・monpump・lstdip はサービスのまま「Bot 一覧」の比較表に載せます。価格差 bot の名前を押すと「価格差 bot (paper)」がその bot を選んだ状態で開きます。monpump と lstdip はそれぞれの専用ページを開きます。
+gap-aster と gap-hyperliquid の記録と比較条件は [Aster と Hyperliquid](astergap.md) にまとめています。
 Reya・Nado・edgeX・Extended の bot は [取引所ごとの価格差 bot](dexgap.md) にまとめています。
-pdxgap の期間別リターンと評価額の計算方法は [pdxgap の paper 口座](pdxgap.md#paper-の仮想元本と成績) を参照してください。
+gap-paradex の期間別リターンと評価額の計算方法は [gap-paradex の paper 口座](pdxgap.md#paper-の仮想元本と成績) を参照してください。
 monpump は直近 180 秒に poll が完了していれば稼働中とし、エラー件数は起動後の直近 1 時間分です。
 日次リターンは未取得のため空欄です。

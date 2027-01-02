@@ -1,10 +1,10 @@
-# Reya の離した指値 + Hyperliquid のヘッジ (reyagap) の設定。使い方は docs/dexgap.md
+# Reya の離した指値 + Hyperliquid のヘッジ (gap-reya) の設定。使い方は docs/dexgap.md
 # "paper" = 公開データで仮想売買 (鍵不要)。"live" はまだ作っていないので、書くと起動を断る
 mode = "paper"
 hedge = "hyperliquid"
 # Hyperliquid の板の仲値からの距離。multigap で Reya に使っていた幅 (成績で選んだ値ではない)
 gap_pct = 0.005
-# 片側の指値の額の上限と、閉じていない持ち高の合計の上限 (USD)。pdxgap と同じ
+# 片側の指値の額の上限と、閉じていない持ち高の合計の上限 (USD)。gap-paradex と同じ
 order_usd = 1000
 max_open_usd = 30000
 # 出口の指値が板を跨ぐときは、跨がない所まで有利な側に寄せて置く

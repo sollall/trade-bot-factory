@@ -1,5 +1,5 @@
 """
-Hyperliquid をヘッジ先と基準の値段に使うための公開データ (鍵不要)。pdxgap が使う。
+Hyperliquid をヘッジ先と基準の値段に使うための公開データ (鍵不要)。gap-paradex が使う。
 
 - 対象は標準の perp。dexgap では設定 hl_dexes で、別の運営者の市場 (HIP-3) の xyz も足せる。銘柄の名前は "xyz:GOLD" の形で、
   手数料は銘柄ごとに違う (taker_fee)

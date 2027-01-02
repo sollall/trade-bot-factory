@@ -135,9 +135,9 @@ class Totals:
 class Engine:
     maker_venue = "paradex"
     maker_label = "Paradex"
-    bot = "pdxgap"          # Grafana での名前
+    bot = "gap-paradex"         # Grafana での名前
     on_hedge_bbo = None     # ヘッジ先の最良気配を受ける関数 (要る bot だけ)
-    paper_account = True    # 比較用の仮想口座をここで持つ (astergap・hlgap は自分で付ける)
+    paper_account = True    # 比較用の仮想口座をここで持つ (gap-aster・gap-hyperliquid は自分で付ける)
 
     def __init__(
         self, cfg: Config, md: MarketData, broker: Broker, sched: Scheduler,

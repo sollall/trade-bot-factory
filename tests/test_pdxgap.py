@@ -142,7 +142,7 @@ def test_ratio_check_excludes_different_assets():
 def test_defaults_follow_the_main_evaluation():
     c = Config()
     assert (c.order_usd, c.entry_fill_fraction, c.exit_fill_fraction) == (10000.0, 0.5, 0.5)
-    t = load_config("pdxgap.toml")
+    t = load_config("gap-paradex.toml")
     # ヘッジ先を Hyperliquid にした版の額は 1,000 USD (2027-01-02)
     assert (t.hedge, t.order_usd, t.entry_fill_fraction, t.exit_fill_fraction) == ("hyperliquid", 1000, 0.5, 0.5)
 
@@ -556,7 +556,7 @@ def test_live_mode_is_refused():
 
 
 def test_config_template_loads_and_rejects_unknown_keys():
-    c = load_config("pdxgap.toml")
+    c = load_config("gap-paradex.toml")
     assert c.mode == "paper" and c.gap_pct == 0.05 and c.paper == PaperParams(500, 1000)
     assert (c.fees.pdx_maker, c.fees.pdx_taker, c.fees.bn_taker) == (0.00005, 0.00045, 0.0005)
     with pytest.raises(ValueError, match="知らない"):
@@ -568,7 +568,7 @@ def test_config_template_loads_and_rejects_unknown_keys():
 def test_config_command_without_network():
     from tbf.pdxgap.__main__ import main
 
-    assert asyncio.run(main(["config", "--config", "pdxgap.toml"])) == 0
+    assert asyncio.run(main(["config", "--config", "gap-paradex.toml"])) == 0
 
 
 def test_callback_errors_are_fatal_not_reconnects():
@@ -634,8 +634,8 @@ def test_gap_metrics_show_distance_from_binance_without_fills():
     # 買い 95.00 まで最良買い 99 から 421 bps、売り 105.00 まで最良売り 101.5 から 345 bps
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="buy"} 421.05' in text
     assert 'pdxgap_order_distance_bps{market="XYZ-USD-PERP",side="sell"} 344.83' in text
-    assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="buy"} 421.05' in text
-    assert 'gap_paper_order_distance_bps{mode="paper",bot="pdxgap",symbol="XYZ",side="sell"} 344.83' in text
+    assert 'gap_paper_order_distance_bps{mode="paper",bot="gap-paradex",symbol="XYZ",side="buy"} 421.05' in text
+    assert 'gap_paper_order_distance_bps{mode="paper",bot="gap-paradex",symbol="XYZ",side="sell"} 344.83' in text
     assert 'gap_paper_order_distance_bps{' not in _paper_metrics(h, 12000)  # 古い基準値
     # 1 分たつと最大は窓から抜ける (格子で取り直した分だけ残る)
     h.bn(60_000, 100.0)
@@ -684,7 +684,7 @@ def test_dashboard_and_alerts_use_existing_metrics():
 def test_service_uses_venv_python():
     from pathlib import Path
 
-    unit = (Path(__file__).resolve().parent.parent / "deploy/services/pdxgap.service").read_text()
+    unit = (Path(__file__).resolve().parent.parent / "deploy/services/gap-paradex.service").read_text()
     # websockets は venv にしか入っていない (/usr/bin/python3 では import できない)
     assert "ExecStart=/opt/trade-bot-venv/bin/python -m tbf.pdxgap run" in unit
     assert "# tbf-metrics-port: 8792" in unit and "Environment=PDXGAP_METRICS_PORT=8792" in unit
@@ -726,11 +726,11 @@ def test_paper_bot_adopts_legacy_positions_and_pnl_without_recounting(tmp_path):
     account = resumed.eng.account
     assert account.capital == 1000 and account.equity == pytest.approx(1040 + expected)
     text = _paper_metrics(resumed, 5100)
-    labels = '{mode="paper",bot="pdxgap"}'
+    labels = '{mode="paper",bot="gap-paradex"}'
     assert f"tbf_bot_capital_usd{labels} 1000.0" in text
     assert f"tbf_bot_equity_usd{labels} {account.equity}" in text
     assert f"tbf_bot_return_ratio{labels} {account.equity / 1000 - 1}" in text
-    assert 'tbf_bot_info{mode="paper",bot="pdxgap",description=' in text
+    assert 'tbf_bot_info{mode="paper",bot="gap-paradex",description=' in text
     assert text.count('\ntbf_bot_position_qty{') == 1 and 'mode="live"' not in text
     assert 'pdxgap_excluded_episodes_total 1' in text
     assert f"gap_paper_excluded{labels} 1" in text
@@ -755,11 +755,11 @@ def test_paper_drawdown_survives_restart_and_missing_marks_do_not_change_peak():
     h.at(10000)
     assert account.equity == pytest.approx(peak - 15)
     assert account.max_dd == pytest.approx(15 / peak)
-    assert 'tbf_bot_drawdown_ratio{mode="paper",bot="pdxgap"}' in _paper_metrics(h, 10100)
+    assert 'tbf_bot_drawdown_ratio{mode="paper",bot="gap-paradex"}' in _paper_metrics(h, 10100)
     h.at(15000)  # Binance の気配が古い
     assert account.equity is None
     text = _paper_metrics(h, 15100)
-    assert 'pdxgap_equity_available{mode="paper",bot="pdxgap"} 0' in text
+    assert 'pdxgap_equity_available{mode="paper",bot="gap-paradex"} 0' in text
     for name in ("tbf_bot_equity_usd", "tbf_bot_drawdown_ratio", "tbf_bot_return_ratio", "pdxgap_open_pnl_usd"):
         assert name not in text
     h2 = H()
@@ -785,7 +785,7 @@ def test_paper_unknown_hedge_is_not_valued_even_with_current_prices():
     h.at(6000)
     assert h.eng.episodes[M].hedge_unknown_qty > 0
     text = _paper_metrics(h, 6000)
-    assert h.eng.account.equity == 1000 and 'gap_paper_left_out{mode="paper",bot="pdxgap"} 1' in text
+    assert h.eng.account.equity == 1000 and 'gap_paper_left_out{mode="paper",bot="gap-paradex"} 1' in text
     _close(h)
     assert h.eng.account.equity == 1000 and h.eng.totals.excluded_unknown == 1
 
@@ -793,7 +793,7 @@ def test_paper_unknown_hedge_is_not_valued_even_with_current_prices():
 def test_paper_feed_health_and_errors_are_not_hardcoded():
     h = H()
     h.start()
-    labels = '{mode="paper",bot="pdxgap"}'
+    labels = '{mode="paper",bot="gap-paradex"}'
     h.eng.counters.add("rest_errors")
     text = _paper_metrics(h, 600, decode_errors=2)
     assert f"tbf_bot_running{labels} 1" in text and f"tbf_bot_errors_1h{labels} 3" in text
@@ -842,7 +842,7 @@ def test_a_delisted_holding_is_left_out_instead_of_blanking_the_account():
     h.bn(9900, 96)
     h.at(10000)
     assert h.eng.account.equity == pytest.approx(1000 + h.eng.unrealized(h.eng.episodes[M])) and value is not None
-    assert 'gap_paper_left_out{mode="paper",bot="pdxgap"} 1' in _paper_metrics(h, 10000)
+    assert 'gap_paper_left_out{mode="paper",bot="gap-paradex"} 1' in _paper_metrics(h, 10000)
     h.eng.set_markets([INFO, other])  # 一覧に戻ったら、また評価する
     assert not h.eng.gone
 

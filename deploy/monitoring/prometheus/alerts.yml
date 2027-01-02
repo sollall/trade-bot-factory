@@ -46,7 +46,7 @@ groups:
   - name: services
     rules:
       - alert: ServiceDown
-        # 常駐の道具 (deploy/services/。pdxgap など) の /metrics が取れない = 止まっている
+        # 常駐の道具 (deploy/services/。gap-paradex など) の /metrics が取れない = 止まっている
         expr: up{service!=""} == 0
         for: 5m
         annotations:
@@ -60,18 +60,18 @@ groups:
         annotations:
           summary: "lstdip-{{ $labels.chain }}: プールを 15 分以上読めていません (その間の割安は記録されない)"
 
-  - name: pdxgap
+  - name: gap-paradex
     rules:
       - alert: PdxgapFeedStale
-        # 動いているのに、Paradex か Hyperliquid の WebSocket から 5 分何も来ていない (つなぎ直しが続いている。journalctl -u pdxgap)。
+        # 動いているのに、Paradex か Hyperliquid の WebSocket から 5 分何も来ていない (つなぎ直しが続いている。journalctl -u gap-paradex)。
         # 止まっていれば ServiceDown が出る。10 分つなぎ直せなければ自分で止まって起こし直される
         expr: (time() - pdxgap_feed_last_message_timestamp_seconds) > 300
         for: 2m
         annotations:
-          summary: "pdxgap の {{ $labels.feed }} から 5 分以上何も受け取っていません"
+          summary: "gap-paradex の {{ $labels.feed }} から 5 分以上何も受け取っていません"
       - alert: DexgapFeedStale
         # 取引所ごとの価格差 bot (docs/dexgap.md)。見方は上と同じ
-        expr: (time() - {__name__=~"(reya|nado|edgex|extended)gap_feed_last_message_timestamp_seconds"}) > 300
+        expr: (time() - dexgap_feed_last_message_timestamp_seconds) > 300
         for: 2m
         annotations:
           summary: "{{ $labels.job }} の {{ $labels.feed }} から 5 分以上何も受け取っていません"

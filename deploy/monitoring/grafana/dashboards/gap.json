@@ -64,45 +64,45 @@
         "name": "bot",
         "label": "bot",
         "type": "custom",
-        "query": "pdxgap,reyagap,nadogap,edgexgap,extendedgap,hlgap,astergap",
+        "query": "gap-aster,gap-edgex,gap-extended,gap-hyperliquid,gap-nado,gap-paradex,gap-reya",
         "current": {
-          "text": "pdxgap",
-          "value": "pdxgap"
+          "text": "gap-paradex",
+          "value": "gap-paradex"
         },
         "options": [
           {
-            "text": "pdxgap",
-            "value": "pdxgap",
+            "text": "gap-aster",
+            "value": "gap-aster",
+            "selected": false
+          },
+          {
+            "text": "gap-edgex",
+            "value": "gap-edgex",
+            "selected": false
+          },
+          {
+            "text": "gap-extended",
+            "value": "gap-extended",
+            "selected": false
+          },
+          {
+            "text": "gap-hyperliquid",
+            "value": "gap-hyperliquid",
+            "selected": false
+          },
+          {
+            "text": "gap-nado",
+            "value": "gap-nado",
+            "selected": false
+          },
+          {
+            "text": "gap-paradex",
+            "value": "gap-paradex",
             "selected": true
           },
           {
-            "text": "reyagap",
-            "value": "reyagap",
-            "selected": false
-          },
-          {
-            "text": "nadogap",
-            "value": "nadogap",
-            "selected": false
-          },
-          {
-            "text": "edgexgap",
-            "value": "edgexgap",
-            "selected": false
-          },
-          {
-            "text": "extendedgap",
-            "value": "extendedgap",
-            "selected": false
-          },
-          {
-            "text": "hlgap",
-            "value": "hlgap",
-            "selected": false
-          },
-          {
-            "text": "astergap",
-            "value": "astergap",
+            "text": "gap-reya",
+            "value": "gap-reya",
             "selected": false
           }
         ],
@@ -1248,7 +1248,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取引所ごとに 1 つの bot。指値の距離は pdxgap・hlgap・astergap が ±5%、reyagap が ±0.5%、nadogap が ±0.75%、edgexgap と extendedgap が ±1% です。評価を保留している間は資産・累計・DD が「—」になります。",
+      "description": "取引所ごとに 1 つの bot。指値の距離は gap-paradex・gap-hyperliquid・gap-aster が ±5%、gap-reya が ±0.5%、gap-nado が ±0.75%、gap-edgex と gap-extended が ±1% です。評価を保留している間は資産・累計・DD が「—」になります。",
       "gridPos": {
         "x": 0,
         "y": 20,
@@ -1263,7 +1263,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_errors_1h{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (tbf_bot_errors_1h{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1275,7 +1275,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (tbf_bot_running{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1287,7 +1287,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (tbf_bot_equity_usd{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1299,7 +1299,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (tbf_bot_return_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (tbf_bot_return_ratio{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1311,7 +1311,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} > 0))",
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"gap-.+\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"gap-.+\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"gap-.+\"} > 0))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1323,7 +1323,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} > 0))",
+          "expr": "max by (bot) ((tbf_bot_equity_usd{mode=\"paper\",bot=~\"gap-.+\"} - tbf_bot_equity_usd{mode=\"paper\",bot=~\"gap-.+\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=~\"gap-.+\"} > 0))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1335,7 +1335,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max by (bot) (tbf_bot_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "-max by (bot) (tbf_bot_drawdown_ratio{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1347,7 +1347,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max by (bot) (gap_paper_max_drawdown_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "-max by (bot) (gap_paper_max_drawdown_ratio{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1359,7 +1359,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (gap_paper_orders{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (gap_paper_orders{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1371,7 +1371,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (gap_paper_closed{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (gap_paper_closed{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1383,7 +1383,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot) (gap_paper_realized_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"})",
+          "expr": "max by (bot) (gap_paper_realized_usd{mode=\"paper\",bot=~\"gap-.+\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1451,32 +1451,32 @@
                   {
                     "type": "value",
                     "options": {
-                      "pdxgap": {
-                        "text": "pdxgap (Paradex)",
+                      "gap-paradex": {
+                        "text": "gap-paradex (Paradex)",
                         "index": 0
                       },
-                      "astergap": {
-                        "text": "astergap (Aster)",
+                      "gap-aster": {
+                        "text": "gap-aster (Aster)",
                         "index": 1
                       },
-                      "hlgap": {
-                        "text": "hlgap (Hyperliquid)",
+                      "gap-hyperliquid": {
+                        "text": "gap-hyperliquid (Hyperliquid)",
                         "index": 2
                       },
-                      "reyagap": {
-                        "text": "reyagap (Reya)",
+                      "gap-reya": {
+                        "text": "gap-reya (Reya)",
                         "index": 3
                       },
-                      "nadogap": {
-                        "text": "nadogap (Nado)",
+                      "gap-nado": {
+                        "text": "gap-nado (Nado)",
                         "index": 4
                       },
-                      "edgexgap": {
-                        "text": "edgexgap (edgeX)",
+                      "gap-edgex": {
+                        "text": "gap-edgex (edgeX)",
                         "index": 5
                       },
-                      "extendedgap": {
-                        "text": "extendedgap (Extended)",
+                      "gap-extended": {
+                        "text": "gap-extended (Extended)",
                         "index": 6
                       }
                     }
@@ -1881,7 +1881,7 @@
       "id": 75,
       "type": "table",
       "title": "保有中のポジション · 7 つの bot（残りの乖離と両脚の数量。マイナスは売り）",
-      "description": "各 bot の保有を銘柄ごとに表示します。数量は買いが正、売りが負です。ヘッジ先は Hyperliquid (hlgap と astergap だけ Binance) です。残りの乖離はヘッジ先を基準とします。古い価格は「—」です。",
+      "description": "各 bot の保有を銘柄ごとに表示します。数量は買いが正、売りが負です。ヘッジ先は Hyperliquid (gap-hyperliquid と gap-aster だけ Binance) です。残りの乖離はヘッジ先を基準とします。古い価格は「—」です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1894,7 +1894,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",venue=~\"paradex|hyperliquid|aster\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",leg=\"entry\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} != 0)",
+          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\",venue=~\"paradex|hyperliquid|aster\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\",leg=\"entry\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1906,7 +1906,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",venue=\"binance\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",leg=\"hedge\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} != 0)",
+          "expr": "round(max by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\",venue=\"binance\",leg=\"\"} or gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\",leg=\"hedge\"}), 1e-8) and on (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1918,7 +1918,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "count by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"} != 0)",
+          "expr": "count by (bot, market) (gap_paper_position_qty{mode=\"paper\",bot=~\"gap-.+\"} != 0)",
           "format": "table",
           "instant": true,
           "range": false
@@ -1930,7 +1930,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market, entry) (label_replace(tbf_bot_position_opened_timestamp_seconds{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\")) * 1000",
+          "expr": "max by (bot, market, entry) (label_replace(tbf_bot_position_opened_timestamp_seconds{mode=\"paper\",bot=~\"gap-.+\"}, \"market\", \"$1\", \"instrument\", \"(.+)\")) * 1000",
           "format": "table",
           "instant": true,
           "range": false
@@ -1942,7 +1942,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (label_replace(tbf_bot_position_price{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
+          "expr": "max by (bot, market) (label_replace(tbf_bot_position_price{mode=\"paper\",bot=~\"gap-.+\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1954,7 +1954,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (label_replace(tbf_bot_position_unrealized_usd{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
+          "expr": "max by (bot, market) (label_replace(tbf_bot_position_unrealized_usd{mode=\"paper\",bot=~\"gap-.+\"}, \"market\", \"$1\", \"instrument\", \"(.+)\"))",
           "format": "table",
           "instant": true,
           "range": false
@@ -1966,7 +1966,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",basis=\"mark\"})",
+          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"gap-.+\",basis=\"mark\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -1978,7 +1978,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap\",basis=\"book\"})",
+          "expr": "max by (bot, market) (gap_paper_remaining_gap_ratio{mode=\"paper\",bot=~\"gap-.+\",basis=\"book\"})",
           "format": "table",
           "instant": true,
           "range": false
@@ -2044,32 +2044,32 @@
                   {
                     "type": "value",
                     "options": {
-                      "pdxgap": {
-                        "text": "pdxgap",
+                      "gap-paradex": {
+                        "text": "gap-paradex",
                         "index": 0
                       },
-                      "astergap": {
-                        "text": "astergap",
+                      "gap-aster": {
+                        "text": "gap-aster",
                         "index": 1
                       },
-                      "hlgap": {
-                        "text": "hlgap",
+                      "gap-hyperliquid": {
+                        "text": "gap-hyperliquid",
                         "index": 2
                       },
-                      "reyagap": {
-                        "text": "reyagap",
+                      "gap-reya": {
+                        "text": "gap-reya",
                         "index": 3
                       },
-                      "nadogap": {
-                        "text": "nadogap",
+                      "gap-nado": {
+                        "text": "gap-nado",
                         "index": 4
                       },
-                      "edgexgap": {
-                        "text": "edgexgap",
+                      "gap-edgex": {
+                        "text": "gap-edgex",
                         "index": 5
                       },
-                      "extendedgap": {
-                        "text": "extendedgap",
+                      "gap-extended": {
+                        "text": "gap-extended",
                         "index": 6
                       }
                     }
@@ -3384,7 +3384,7 @@
       "id": 71,
       "type": "timeseries",
       "title": "累計実現損益 (USD) · 乖離率別 / 種類別 / 置き直し方別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3401,7 +3401,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_realized_usdt\",mode=\"paper\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "{__name__=~\"(astergap|hlgap|dexgap)_realized_usdt\",mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_realized_usd{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3412,7 +3412,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_class_realized_usdt\",mode=\"paper\",bot=\"$bot\"}",
+          "expr": "dexgap_class_realized_usdt{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "{{class}}",
           "refId": "B",
           "instant": false,
@@ -3423,7 +3423,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_variant_realized_usdt\",mode=\"paper\",bot=\"$bot\"}",
+          "expr": "dexgap_variant_realized_usdt{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "置き直し {{variant}}",
           "refId": "C",
           "instant": false,
@@ -3497,7 +3497,7 @@
       "id": 72,
       "type": "timeseries",
       "title": "累計決済件数 · 乖離率別 / 種類別 / 置き直し方別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3514,7 +3514,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_closed\",mode=\"paper\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "{__name__=~\"(astergap|hlgap|dexgap)_closed\",mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_closed{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3525,7 +3525,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_class_closed\",mode=\"paper\",bot=\"$bot\"}",
+          "expr": "dexgap_class_closed{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "{{class}}",
           "refId": "B",
           "instant": false,
@@ -3536,7 +3536,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_variant_closed\",mode=\"paper\",bot=\"$bot\"}",
+          "expr": "dexgap_variant_closed{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "置き直し {{variant}}",
           "refId": "C",
           "instant": false,
@@ -3610,7 +3610,7 @@
       "id": 73,
       "type": "timeseries",
       "title": "除外 · 乖離率別 / 種類別 / 置き直し方別",
-      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 edgexgap と extendedgap は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
+      "description": "選んだ bot の主口座を、指値の距離ごとに表示します。Aster は ±5.5% と ±6% の試算を併記します。 gap-edgex と gap-extended は、コインと株・商品などの内訳も表示します。 置き直し方は A = 5 秒ごと、B = Hyperliquid が動いたら、C = Binance も見る。ms は取り消しが効くまでの遅れの仮定です。本体は C-300ms、補正なしは、ふだんのずれを足さない口座です。",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -3627,7 +3627,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_excluded\",mode=\"paper\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
+          "expr": "{__name__=~\"(astergap|hlgap|dexgap)_excluded\",mode=\"paper\",bot=\"$bot\"} or on () label_replace(gap_paper_excluded{mode=\"paper\",bot=\"$bot\"}, \"gap_bp\", \"500\", \"\", \"\")",
           "legendFormat": "{{gap_bp}} bp",
           "refId": "A",
           "instant": false,
@@ -3638,7 +3638,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_class_excluded\",mode=\"paper\",bot=\"$bot\"}",
+          "expr": "dexgap_class_excluded{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "{{class}}",
           "refId": "B",
           "instant": false,
@@ -3649,7 +3649,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=\"${bot}_variant_excluded\",mode=\"paper\",bot=\"$bot\"}",
+          "expr": "dexgap_variant_excluded{mode=\"paper\",bot=\"$bot\"}",
           "legendFormat": "置き直し {{variant}}",
           "refId": "C",
           "instant": false,

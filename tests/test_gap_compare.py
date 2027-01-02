@@ -89,11 +89,11 @@ def test_hl_tick(p, tick, buy, sell):
 
 
 def test_hl_universe():
-    cfg = load_config(Path("hlgap.toml"), "hyperliquid")
+    cfg = load_config(Path("gap-hyperliquid.toml"), "hyperliquid")
     assert len(cfg.markets) == 10 and cfg.fees.pdx_maker == 0.00015
     assert streams(cfg.markets, "hyperliquid")[0] == ("hyperliquid", "wss://api.hyperliquid.xyz/ws")
     with pytest.raises(ValueError):
-        load_config(Path("hlgap.toml"))
+        load_config(Path("gap-hyperliquid.toml"))
     bn = [
         dict(
             symbol=S,

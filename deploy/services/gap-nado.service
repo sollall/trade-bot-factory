@@ -1,16 +1,19 @@
 # Nado の離した指値 + Hyperliquid のヘッジの paper (公開データで仮想売買。注文は出さない。鍵も不要)。中身は docs/dexgap.md
 # tbf-metrics-port: 8806
-# tbf-precheck: -m tbf.dexgap nado config --config /opt/trade-bot-factory/nadogap.toml
+# tbf-precheck: -m tbf.dexgap nado config --config /opt/trade-bot-factory/gap-nado.toml
+# tbf-replaces: nadogap
 [Unit]
-Description=trade-bot-factory nadogap (Nado gap limit orders + Hyperliquid hedge, paper)
-After=network-online.target
+Description=trade-bot-factory gap-nado (Nado gap limit orders + Hyperliquid hedge, paper)
+# 前の名前のほうが止まってから起動する (記録の場所は前の名前のまま。持ち高と損益が続く)
+Conflicts=nadogap.service
+After=network-online.target nadogap.service
 Wants=network-online.target
 
 [Service]
 User=tradebot
 Group=tradebot
 WorkingDirectory=/opt/trade-bot-factory
-ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap nado run --config /opt/trade-bot-factory/nadogap.toml --state /var/lib/trade-bot-nadogap/state.json --metrics-port 8806
+ExecStart=/opt/trade-bot-venv/bin/python -u -m tbf.dexgap nado run --config /opt/trade-bot-factory/gap-nado.toml --state /var/lib/trade-bot-nadogap/state.json --metrics-port 8806
 Restart=always
 RestartSec=30
 TimeoutStopSec=30

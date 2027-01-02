@@ -342,7 +342,7 @@ def main():
         report(StateStore(root / "state.json"))
     else:
         check = args.command == "check"
-        cfg = load_config(args.config or Path(name + ".toml"), args.venue)
+        cfg = load_config(args.config or Path(f"gap-{args.venue}.toml"), args.venue)
         asyncio.run(run(cfg, root, args.seconds or (30 if check else None), args.venue, compare, check))
 
 

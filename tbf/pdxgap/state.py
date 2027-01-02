@@ -46,7 +46,7 @@ class StateStore:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             os.close(fd)
-            raise SystemExit(f"{self.path} はもう別の pdxgap が使っている (同時に 2 つは動かさない)")
+            raise SystemExit(f"{self.path} はもう別のプロセスが使っている (同時に 2 つは動かさない)")
         self._lock_fd = fd
 
     def load(self) -> dict:

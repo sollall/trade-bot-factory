@@ -12,7 +12,7 @@ gap_pct = 0.05
 # 片側の指値の額の上限 (USD)
 order_usd = 1000
 # 閉じていない Paradex の持ち高の合計の上限 (USD)。約定のたびに見て、超える分の入口の約定は作らない。
-# astergap・hlgap と同じ額
+# gap-aster・gap-hyperliquid と同じ額
 max_open_usd = 30000
 # 置き直しの間隔 (秒)
 grid_sec = 5

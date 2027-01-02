@@ -18,7 +18,8 @@ from tbf.pdxgap.state import StateStore
 CAP = 1_000
 GAPS_BP = (500, 550, 600)
 PRIMARY_BP = 500
-BOTS = {"aster": "astergap", "hyperliquid": "hlgap"}
+BOTS = {"aster": "gap-aster", "hyperliquid": "gap-hyperliquid"}
+LEGACY = {"aster": "astergap", "hyperliquid": "hlgap"}  # 数字の名前の頭と手元の記録の場所。前の記録が続くよう変えない
 VENUES = {"aster": "Aster", "hyperliquid": "Hyperliquid"}
 NO_DATA_MS = 600_000
 
@@ -86,8 +87,8 @@ class Monitor:
             for s in self.snapshots:
                 val = getter(s)
                 if val is not None:
-                    values.append(({"gap_bp": round(s["gap_pct"] * 10000), "mode": "paper"}, val))
-            output.metric(BOTS[self.venue] + "_" + name, help_, "gauge", values)
+                    values.append(({"gap_bp": round(s["gap_pct"] * 10000), "mode": "paper", "bot": BOTS[self.venue]}, val))
+            output.metric(LEGACY[self.venue] + "_" + name, help_, "gauge", values)
         if self.primary is not None:
             self._account_metrics(output)
         return output.text()
@@ -247,7 +248,7 @@ def main():
         ap.error("invalid period or port")
     bot = BOTS[args.venue]
     cases = plans(
-        args.config or Path(bot + ".toml"), args.dir or Path("data") / (bot + "-paper"), args.venue
+        args.config or Path(bot + ".toml"), args.dir or Path("data") / (LEGACY[args.venue] + "-paper"), args.venue
     )
     if args.command == "report":
         report(cases, args.hours, args.json, args.venue)

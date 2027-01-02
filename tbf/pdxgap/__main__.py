@@ -4,7 +4,7 @@ Paradex に Hyperliquid から離した指値を置き、刺さったら Hyperli
   python -m tbf.pdxgap run                    動かす (Ctrl-C / SIGTERM で止める)。状態は --state のファイルに残し、再起動しても続く
   python -m tbf.pdxgap report [--hours 24]    run の記録を集計
   python -m tbf.pdxgap config                 設定ファイルが読めるかだけ確かめる (通信しない)
-共通オプション: --config pdxgap.toml --state data/pdxgap/state.json
+共通オプション: --config gap-paradex.toml --state data/pdxgap/state.json
 run のオプション: --metrics-port <番号> で 127.0.0.1:<番号>/metrics に Grafana 用の数字を出す
 環境変数: PDXGAP_CONFIG / PDXGAP_STATE / PDXGAP_METRICS_PORT
 Binance の値段は比較の記録にだけ使う
@@ -363,7 +363,7 @@ async def cmd_run(cfg: Config, state_path: str, metrics_port: int, maker) -> int
 async def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="python -m tbf.pdxgap", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["check", "run", "report", "config"])
-    ap.add_argument("--config", default=os.environ.get("PDXGAP_CONFIG", "pdxgap.toml"))
+    ap.add_argument("--config", default=os.environ.get("PDXGAP_CONFIG", "gap-paradex.toml"))
     ap.add_argument("--state", default=os.environ.get("PDXGAP_STATE", "data/pdxgap/state.json"))
     ap.add_argument("--hours", type=float, default=0, help="report の期間 (0 = 全部)")
     ap.add_argument("--seconds", type=float, default=30, help="check で WebSocket を読む秒数")

@@ -1,7 +1,7 @@
 {
   "uid": "trade-bot-factory-pdxgap",
-  "title": "Paradex 詳細 (pdxgap)",
-  "description": "pdxgap 固有の配信・約定・持ち高の詳細。成績と指値までの距離は上部の「価格差 bot」で確認できます。",
+  "title": "Paradex 詳細 (gap-paradex)",
+  "description": "gap-paradex 固有の配信・約定・持ち高の詳細。成績と指値までの距離は上部の「価格差 bot」で確認できます。",
   "schemaVersion": 39,
   "version": 10,
   "editable": true,
@@ -78,7 +78,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_running{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_running{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -157,7 +157,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -221,7 +221,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_return_ratio{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_return_ratio{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -306,7 +306,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"pdxgap\"} > 0)",
+          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"} offset 1d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"gap-paradex\"} > 0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -390,7 +390,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"pdxgap\"} > 0)",
+          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"} offset 7d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"gap-paradex\"} > 0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -475,7 +475,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"} offset 30d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"pdxgap\"} > 0)",
+          "expr": "(tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"} - tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"} offset 30d) / (tbf_bot_capital_usd{mode=\"paper\",bot=\"gap-paradex\"} > 0)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -560,7 +560,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -624,7 +624,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-max(max_over_time(tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"pdxgap\"}[30d]))",
+          "expr": "-max(max_over_time(tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"gap-paradex\"}[30d]))",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -688,7 +688,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_errors_1h{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_errors_1h{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -755,7 +755,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_equity_usd{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "資産"
         },
         {
@@ -765,7 +765,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_peak_equity_usd{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_peak_equity_usd{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "最高値"
         },
         {
@@ -775,7 +775,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_capital_usd{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_capital_usd{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "割当資金"
         }
       ],
@@ -905,7 +905,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "-tbf_bot_drawdown_ratio{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "ドローダウン"
         }
       ],
@@ -978,7 +978,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "tbf_bot_position_qty{mode=\"paper\",bot=\"pdxgap\"}",
+          "expr": "tbf_bot_position_qty{mode=\"paper\",bot=\"gap-paradex\"}",
           "legendFormat": "{{instrument}}"
         }
       ],
@@ -1033,7 +1033,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (instrument) (label_join(gap_paper_position_qty{mode=\"paper\",bot=\"pdxgap\"}, \"instrument\", \" @\", \"market\", \"venue\") or on (mode, bot) tbf_bot_position_qty{mode=\"paper\",bot=\"pdxgap\"}) != 0",
+          "expr": "max by (instrument) (label_join(gap_paper_position_qty{mode=\"paper\",bot=\"gap-paradex\"}, \"instrument\", \" @\", \"market\", \"venue\") or on (mode, bot) tbf_bot_position_qty{mode=\"paper\",bot=\"gap-paradex\"}) != 0",
           "format": "table",
           "instant": true,
           "range": false
@@ -1180,7 +1180,7 @@
     {
       "id": 919,
       "type": "row",
-      "title": "ここから下は pdxgap (Paradex) だけの数字 (接続・できごと・閉じていない取得)",
+      "title": "ここから下は gap-paradex (Paradex) だけの数字 (接続・できごと・閉じていない取得)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1193,7 +1193,7 @@
     {
       "id": 52,
       "type": "stat",
-      "title": "pdxgap",
+      "title": "gap-paradex",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1210,7 +1210,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "up{job=\"pdxgap\"}",
+          "expr": "up{job=\"gap-paradex\"}",
           "legendFormat": "動作",
           "refId": "A"
         },
@@ -1276,8 +1276,8 @@
       },
       "links": [
         {
-          "title": "pdxgap の成績と指値までの距離",
-          "url": "/d/trade-bot-factory-gap?var-bot=pdxgap&${__url_time_range}",
+          "title": "gap-paradex の成績と指値までの距離",
+          "url": "/d/trade-bot-factory-gap?var-bot=gap-paradex&${__url_time_range}",
           "targetBlank": false
         }
       ]

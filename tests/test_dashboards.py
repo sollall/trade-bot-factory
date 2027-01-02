@@ -38,7 +38,7 @@ INDIVIDUAL = {  # 個別ページと、上部で見る bot の絞り方
     "bot": 'mode="$mode", bot="$bot"',
     "monpump": 'mode="paper", bot="monpump"',
     "gap": 'mode="paper",bot="$bot"',
-    "pdxgap": 'mode="paper",bot="pdxgap"',
+    "pdxgap": 'mode="paper",bot="gap-paradex"',
     "lstdip": 'mode="paper", bot="$bot"',
     "alt_pump_follow": 'mode="$mode", bot="alt_pump_follow"',
 }
@@ -353,14 +353,16 @@ def test_monpump_page_uses_metrics_that_exist(tmp_path):
 def test_gap_paper_accounts_share_one_page_with_no_duplicate_service_rows():
     (bot,) = GAP["templating"]["list"]
     assert bot["name"] == "bot" and not bot["multi"] and not bot["includeAll"]
-    assert {opt["value"] for opt in bot["options"]} == set("pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap".split("|"))
-    assert bot["current"]["value"] == "pdxgap"
+    names = [opt["value"] for opt in bot["options"]]
+    units = {p.stem for p in (ROOT / "deploy/services").glob("gap-*.service")}
+    assert names == sorted(units) and len(names) == 7 and bot["query"].split(",") == names
+    assert bot["current"]["value"] == "gap-paradex"
     table = _panel(OVERVIEW, "bot の比較")
-    assert f'"page", "{GAP["uid"]}", "bot", "(pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap)"' in table["targets"][0]["expr"]
+    assert f'"page", "{GAP["uid"]}", "bot", "gap-.+"' in table["targets"][0]["expr"]
     assert "var-bot=${__data.fields.bot}" in json.dumps(table["fieldConfig"])
     tools = _panel(OVERVIEW, "常駐の道具")
     for target in tools["targets"]:
-        assert all(f'service!="{s}"' in target["expr"] for s in ("pdxgap", "astergap-paper", "hlgap-paper", "reyagap", "nadogap", "edgexgap", "extendedgap", "monpump-paper"))
+        assert all(s in target["expr"] for s in ('service!~"gap-.+"', 'service!="monpump-paper"'))
     # 旧 URL は配信・約定など Paradex 専用の詳細を残す。
     detail = PAGES["pdxgap"]
     assert detail["uid"] == "trade-bot-factory-pdxgap"
@@ -379,13 +381,13 @@ def test_gap_panels_isolate_the_primary_paper_account_and_keep_comparisons():
             assert 'mode="paper",bot="$bot"' in expr and "or vector(0)" not in expr
             assert all(f'"{name}"' in src for name in re.findall(r"\bgap_paper_[a-z0-9_]+", expr))
             if "乖離率別" in panel["title"] and target["refId"] == "B":
-                assert re.fullmatch(r'\{__name__="\$\{bot\}_class_(realized_usdt|closed|excluded)",mode="paper",bot="\$bot"\}', expr)
+                assert re.fullmatch(r'dexgap_class_(realized_usdt|closed|excluded)\{mode="paper",bot="\$bot"\}', expr)
                 assert target["legendFormat"] == "{{class}}" and "pdxgap_class_" in src
             elif "乖離率別" in panel["title"] and target["refId"] == "C":
-                assert re.fullmatch(r'\{__name__="\$\{bot\}_variant_(realized_usdt|closed|excluded)",mode="paper",bot="\$bot"\}', expr)
+                assert re.fullmatch(r'dexgap_variant_(realized_usdt|closed|excluded)\{mode="paper",bot="\$bot"\}', expr)
                 assert target["legendFormat"] == "置き直し {{variant}}" and "pdxgap_variant_" in src
             elif "乖離率別" in panel["title"]:
-                assert '__name__="${bot}_' in expr and '",mode="paper"}' in expr and 'gap_bp="500"' not in expr
+                assert '__name__=~"(astergap|hlgap|dexgap)_' in expr and '",mode="paper",bot="$bot"}' in expr and 'gap_bp="500"' not in expr
                 assert "or on ()" in expr  # 同じ主口座を 2 回表示しない
             else:
                 assert "${bot}_" not in expr
@@ -427,7 +429,7 @@ def test_gap_page_starts_with_a_comparison_of_the_seven_bots():
     for t in compare["targets"]:
         expr = t["expr"]
         assert t["instant"] and "max by (bot) (" in expr and "$bot" not in expr and "gap_bp" not in expr
-        assert set(re.search(r'bot=~"([a-z|]+)"', expr)[1].split("|")) == bots
+        assert set(re.findall(r'bot=~"([^"]+)"', expr)) == {"gap-.+"} and all(re.fullmatch("gap-.+", b) for b in bots)
         assert all(f'"{name}"' in src for name in re.findall(r"\bgap_paper_[a-z0-9_]+", expr))
     name = next(o for o in compare["fieldConfig"]["overrides"] if o["matcher"]["options"] == "bot")
     link, = next(p["value"] for p in name["properties"] if p["id"] == "links")
@@ -440,14 +442,14 @@ def test_gap_open_positions_pair_legs_by_bot_and_market_even_when_one_side_is_fl
     a, b, count, *money, by_mark, by_book = table["targets"]
     for t in (a, b, count):
         assert t["instant"] and not t["range"] and t["format"] == "table"
-        assert 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap"' in t["expr"]
+        assert 'gap_paper_position_qty{mode="paper",bot=~"gap-.+"' in t["expr"]
         assert "$bot" not in t["expr"] and "$market" not in t["expr"]
     # 保有中の組だけを選び、0 の脚もそのまま表示。両側とも 0 の銘柄は載せない。
     assert 'venue=~"paradex|hyperliquid|aster"' in a["expr"]
     assert 'venue="binance"' in b["expr"]
     assert 'leg="entry"' in a["expr"] and 'leg="hedge"' in b["expr"]
     assert all('leg=""' in t["expr"] for t in (a, b))
-    active = 'gap_paper_position_qty{mode="paper",bot=~"pdxgap|reyagap|nadogap|edgexgap|extendedgap|hlgap|astergap"} != 0'
+    active = 'gap_paper_position_qty{mode="paper",bot=~"gap-.+"} != 0'
     for leg in (a, b):
         assert leg["expr"].startswith("round(max by (bot, market)")
         assert leg["expr"].endswith(f"and on (bot, market) ({active})")

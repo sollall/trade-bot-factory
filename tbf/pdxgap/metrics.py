@@ -1,5 +1,5 @@
 """
-pdxgap の数字を Prometheus の形式で出す (Grafana で見る。deploy/monitoring/)。127.0.0.1 でだけ待ち受ける。
+gap-paradex の数字を Prometheus の形式で出す (Grafana で見る。deploy/monitoring/)。127.0.0.1 でだけ待ち受ける。
 価格差 bot の paper 口座・入口指値の距離は 3 市場共通の形式でも出す。
 """
 
@@ -75,10 +75,10 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
     if eng.account:
         priced = all(eng.left_out(ep) or eng.account_mark(ep, nowms) is not None for ep in eng.episodes.values())
         _paper_bot(out, eng, feeds, nowms, priced, distances)
-    if eng.bot == "pdxgap":
+    if eng.bot == "gap-paradex":
         return out.text()
-    # Paradex 以外の取引所 (tbf/dexgap)。この道具だけの数字は、混ざらないよう bot の名前を頭に付ける
-    label = {"mode": eng.cfg.mode, "gap_bp": f"{eng.cfg.gap_pct * 1e4:g}"}
+    # Paradex 以外の取引所 (tbf/dexgap)。数字の名前の頭は dexgap_ にそろえ、どの bot かはラベル (bot と、Prometheus が付ける job) で分ける
+    label = {"mode": eng.cfg.mode, "bot": eng.bot, "gap_bp": f"{eng.cfg.gap_pct * 1e4:g}"}
     m("pdxgap_realized_usdt", "Realized paper PnL", "gauge", [(label, t.pnl)])
     m("pdxgap_closed", "Closed episodes including exclusions", "gauge", [(label, t.episodes)])
     m("pdxgap_excluded", "Closed episodes excluded from PnL", "gauge", [(label, t.excluded_unknown)])
@@ -104,7 +104,7 @@ def render(eng: Engine, feeds: list[FeedStatus], now: Callable[[], float] = time
     if lead is not None:
         m("pdxgap_lead_connected", "1 なら先読みの Binance を受けている (0 でも Hyperliquid だけで動く)", "gauge", [({}, 1 if lead.connected else 0)])
         m("pdxgap_lead_markets", "先読みの Binance に対応がある銘柄の数", "gauge", [({}, eng.fast.bn_markets)])
-    text = re.sub(r"^(# (?:HELP|TYPE) )?pdxgap_", rf"\g<1>{eng.bot}_", out.text(), flags=re.M)
+    text = re.sub(r"^(# (?:HELP|TYPE) )?pdxgap_", r"\g<1>dexgap_", out.text(), flags=re.M)
     return text.replace("Paradex", eng.maker_label).replace("pdxgap", eng.bot)
 
 
